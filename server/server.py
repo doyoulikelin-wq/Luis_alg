@@ -104,6 +104,22 @@ def profile_revision(stored):
     return hashlib.sha256((stored or 'null').encode()).hexdigest()
 
 
+def current_daily_fortune(value, observation, received):
+    if not isinstance(value, dict) or set(value) != {'day', 'timezone', 'score', 'suitable', 'avoid'}:
+        return None
+    zone = advisory.observation_zone(value)
+    if zone is None or (observation is not None and advisory.observation_zone(observation) != zone):
+        return None
+    local = received.astimezone(zone)
+    if value['day'] != shape_context.civil_pillars(local)['day'] or type(value['score']) is not int or not 0 <= value['score'] <= 100:
+        return None
+    for phrases in (value['suitable'], value['avoid']):
+        if not isinstance(phrases, list) or len(phrases) != 2 or not all(
+                isinstance(item, str) and re.fullmatch(r'[\u3400-\u4dbf\u4e00-\u9fff]{4}', item) for item in phrases):
+            return None
+    return dict(value, observed_at=local.isoformat())
+
+
 def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
     started = time.monotonic()
     started_at = db.stamp()
@@ -155,6 +171,9 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 if fresh['profile']!=account['profile']:raise Fault(409,'profile_changed','资料刚刚更新，请重新发送。')
             options={'username':account['username'], 'lookup': lambda terms: db.memory(con,acct,thread,terms,uid),
                      'observation_context': body.get('observation_context')}
+            if 'daily_fortune' in body and body.get('profile_revision') == revision:
+                options['daily_fortune'] = current_daily_fortune(
+                    body['daily_fortune'], body.get('observation_context'), advisory.instant(started_at))
             if stream is not None:
                 stream.start(client)
                 def publish(chunk):

@@ -104,8 +104,12 @@ class PrivateServiceTests(unittest.TestCase):
         self.assertEqual(saved,profile_call('GET'))
         self.assertEqual(saved,profile_call('PUT',{'profile':p}))
         changed=profile_call('PUT',{'profile':dict(p,gender='male')})
-        payload={'client_id':'m1','content':'今天的喜用','profile_revision':saved['profile_revision']}
-        with patch.object(server.advisory,'answer',return_value=('合成回答',[])) as answer:
+        card = dict(day='庚申', timezone='Asia/Shanghai', score=72, suitable=['整理思路','稳步推进'],
+                    avoid=['仓促决定','重复确认'])
+        payload={'client_id':'m1','content':'我的首页运势分数是多少','profile_revision':saved['profile_revision'],
+                 'daily_fortune':card}
+        with (patch.object(db, 'stamp', return_value='2026-12-12T14:59:59Z'),
+              patch.object(server.advisory,'answer',return_value=('合成回答',[])) as answer):
             with self.assertRaises(db.Fault) as error:server.save_turn(c,token,'u',thread,payload)
             self.assertEqual(error.exception.code,'profile_changed')
             self.assertFalse(c.execute('SELECT 1 FROM messages').fetchone())
@@ -113,6 +117,28 @@ class PrivateServiceTests(unittest.TestCase):
             replay=server.save_turn(c,token,'u',thread,payload)
             self.assertEqual(live,replay)
             answer.assert_called_once()
+            self.assertEqual(answer.call_args.kwargs['daily_fortune']['score'], 72)
+            server.save_turn(c,token,'u',thread,{'client_id':'m2','content':'今天宜什么？','daily_fortune':card})
+            self.assertIsNone(answer.call_args.kwargs.get('daily_fortune'))
+            with c:
+                c.execute("UPDATE accounts SET profile=NULL WHERE id='u'")
+            server.save_turn(c,token,'u',thread,dict(payload,client_id='m3',profile_revision=missing))
+            self.assertIsNone(answer.call_args.args[2])
+            self.assertEqual(answer.call_args.kwargs['daily_fortune']['score'], 72)
+
+    def test_daily_card_date_zone_and_four_character_phrases(self):
+        card = dict(day='庚申', timezone='Asia/Shanghai', score=0, suitable=['整理思路','稳步推进'],
+                    avoid=['仓促决定','重复确认'])
+        before = server.advisory.instant('2026-12-12T14:59:59Z')
+        cutover = server.advisory.instant('2026-12-12T15:00:00Z')
+        self.assertEqual(server.current_daily_fortune(card, None, before)['score'], 0)
+        self.assertIsNone(server.current_daily_fortune(card, None, cutover))
+        self.assertEqual(server.current_daily_fortune(dict(card, day='辛酉', score=100), None, cutover)['score'], 100)
+        self.assertIsNone(server.current_daily_fortune(card, {'timezone':'America/New_York'}, before))
+        for changes in ({'score':True}, {'score':101}, {'score':-1}, {'score':50.5}, {'timezone':'invalid'},
+                        {'suitable':['一条']}, {'avoid':['保持耐心','这是一段额外说明']}, {'text':'其他字段'}):
+            with self.subTest(changes=changes):
+                self.assertIsNone(server.current_daily_fortune(dict(card, **changes), None, before))
 
 
     def test_profile_longitude_legacy_clients_explicit_clear_and_bounds(self):

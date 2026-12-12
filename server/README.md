@@ -13,6 +13,7 @@ Python 3.11 标准库。生产入口 `https://8.160.185.134/guigui/api/v1`，sys
 
 - `GET /profile`、`PUT /profile` 读写本人出生资料，返回 `profile` 以及对应的 `profile_revision`。`calendar` 取 `solar` 或 `lunar`，`leap_month`、`hour_known` 为布尔，`birth_timezone` 为 IANA 标识。未知时辰保存三柱，排运性别未选可传空字符串。
 - `GET /conversations` 包含本人全部会话。`POST /conversations` 新建。`GET /conversations/{id}/messages` 返回整段对话。`POST /conversations/{id}/messages` 接收 `client_id`、`content` 及可选的 `analysis_input`、`profile_revision`、`observation_context`。后者携带观测地 IANA 时区 `timezone` 和排盘有效截止时间 `valid_until`。档案版本冲突时，客户端取最新档案重新排盘，以同一 `client_id` 重试。同会话同 `client_id` 的已完成回复会复用存档。消息的 `citations` 只含非空 `book` 和 `chapter`。
+- App 可在同一消息中携带本人首页已显示的 `daily_fortune` 和对应的 `profile_revision`。简报字段为 `day`（流日干支）、`timezone`（观察地 IANA 时区）、`score`（0–100 的整数）、`suitable` 与 `avoid`（各两个四字中文短语）。服务按收件时刻和当地 23:00 换日核对干支，同时核对消息中提供的观察时区。简报过期、无对应档案版本或格式无效时忽略该字段。未填写出生档案的账号可随当前空档案版本提交通用简报。只问首页分数、宜忌及其含义时，回答引用当轮页面内容；同时询问本命或流日关系时结合已有排盘查证。其他问答沿用原流程。
 - 新版 App 发送消息时使用 `Accept: text/event-stream`。先收到带 `client_id` 的 `start`，随后每个 `delta` 带一段正文 `text`。只有事务提交后才发出 `done`，其中包含完整的 `user_message`、`message` 及引用。完成过的请求重试时可直接收到 `start` 和原答的 `done`。流开启前失败返回普通 HTTP 错误，开启后失败发出带 `status` 与 `error` 的 `error` 事件。断流前尚未完成的助手回复不会写入长期记忆。旧版客户端继续使用原 JSON 接口。
 - `GET /memory/search?q=文本` 在账号完整原文中查询。服务保存全部问答。模型输入包含当前会话最近轮次、从整份个人档案按问题检索的片段及最近其他会话的片段。归属验证在服务器执行。
 - `POST /analysis` 接收 `hour_known` 和 Blessed 的 `analysis_input`。`natal`、`current` 分别保留各自的状态、解释和完整五行方案。每个方案记录共同元素、主次，不同方案可替代。未知时辰返回 `hour_unknown`；不为缺失的时柱生成个人喜用。

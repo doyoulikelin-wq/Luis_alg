@@ -18,6 +18,56 @@ def upstream(parts):
 
 
 class CompanionConversationTests(unittest.TestCase):
+    def test_home_card_only_reaches_writer_for_this_users_current_card(self):
+        card = dict(day='庚申', timezone='Asia/Shanghai', observed_at='2026-12-12T10:15:00+08:00',
+                    score=72, suitable=['整理思路','稳步推进'], avoid=['仓促决定','重复确认'])
+        memory = {'current_thread':[
+            {'role':'user','content':'聊聊前一张简报','at':'2026-12-11T14:59:00Z'},
+            {'role':'user','content':'我今天首页多少分？','at':'2026-12-11T15:10:00Z'}]}
+        cases = [('那今天宜什么？', True, 'self', True),
+                 ('翻译“我今天多少分”', True, 'text_task', False),
+                 ('我朋友今天适合做什么？', True, 'other', False),
+                 ('明天的运势几分？', True, 'none', False),
+                 ('帮我回忆刚才说的事', False, 'none', False)]
+        for question, asked, subject, expected in cases:
+            with self.subTest(question=question):
+                route = {'route':'chat','chart_request':subject,'asks_daily_fortune':asked}
+                with (patch.object(chat, 'model_json', return_value=route) as router,
+                      patch.object(streaming, 'model_text', side_effect=upstream(['合成回答'])) as writer,
+                      patch.object(chat, 'analyze') as gx):
+                    chat.answer(question, memory, None, None, on_delta=lambda _:None, daily_fortune=card)
+                self.assertEqual(router.call_count, 1)
+                self.assertEqual(writer.call_count, 1)
+                gx.assert_not_called()
+                self.assertEqual([r['same_card_day'] for r in router.call_args.args[1]['recent']], [False, True])
+                system, payload = writer.call_args.args[:2]
+                if expected:
+                    self.assertEqual(payload['daily_fortune'], dict(card,scope='general'))
+                    self.assertIn('页面文字', system)
+                    self.assertIn('通用简报', system)
+                else:
+                    self.assertNotIn('daily_fortune', payload)
+
+    def test_home_score_and_chart_question_keep_the_verified_flow(self):
+        from test_gx_sync import AT, FLOW, PROFILE, WINDOW, ObservationClock, response, sample
+        card = dict(day=FLOW['day'],timezone=WINDOW['timezone'],observed_at=AT,
+                    score=72,suitable=['梳理思路','核对账目'],avoid=['急于求成','临时改约'])
+        route={'asks_daily_fortune':True,'checks_flow_day':True,'route':'chat','reading_focus':['day']}
+        with (patch.object(chat,'datetime',ObservationClock),
+              patch.object(chat,'model_json',return_value=route) as router,
+              patch.object(chat,'remote',return_value=response()) as gx,
+              patch.object(streaming,'model_text',side_effect=upstream(['合成回答'])) as writer):
+            chat.answer('首页今天打了几分，今天的流日和我的原局有哪些关系？',
+                        {'archive':[]},PROFILE,sample(),observation_context=WINDOW,
+                        on_delta=lambda _:None,daily_fortune=card)
+        router.assert_called_once()
+        gx.assert_called_once()
+        writer.assert_called_once()
+        payload=writer.call_args.args[1]
+        self.assertEqual(payload['route'],'personal')
+        self.assertEqual(payload['daily_fortune'],dict(card,scope='personal'))
+        self.assertEqual(payload['chart_reading']['periods']['day']['pillar']['ganzhi'],FLOW['day'])
+
     def check_chat_stream(self, question, memory, parts, *, setup_requested=False, delivery_language=None):
         """Exercise the real router-to-composer path with model I/O replaced."""
         expected_memory = deepcopy(memory)
