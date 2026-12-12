@@ -1,0 +1,77 @@
+"""Read-only pieces of the conversation memory algorithm. The caller owns the SQLite connection."""
+import heapq
+import math
+import re
+import time
+from datetime import datetime, timezone
+
+
+class Fault(Exception):
+    def __init__(self, status, code, message):
+        self.status, self.code, self.message = status, code, message
+        super().__init__(code)
+
+
+def stamp(epoch=None):
+    return datetime.fromtimestamp(time.time() if epoch is None else epoch, timezone.utc).isoformat(timespec='seconds').replace('+00:00','Z')
+
+
+def grams(s):
+    chunks=re.findall(r'[a-z0-9]+|[\u3400-\u9fff]+',s.lower())
+    return {g for ch in chunks for g in ([ch] if ch.isascii() or len(ch)==1 else [ch[i:i+n] for n in (2,3) for i in range(len(ch)-n+1)])}
+
+
+def memory(con, account, thread, question, current_id):
+    # All prior messages are candidates across the owner's entire archive. Recent
+    # turns remain in conversation order and lexical retrieval uses Chinese n-grams.
+    fields = 'm.rowid AS seq,m.id,m.conversation,m.role,m.content,m.created_at'
+    owned = f'SELECT {fields} FROM messages m JOIN conversations c ON c.id=m.conversation WHERE c.account=? AND m.id<>?'
+    # Preserve every original turn across every private conversation when the
+    # whole account fits. The budget includes per-row JSON and metadata overhead.
+    total = con.execute('SELECT COALESCE(SUM(length(m.content)+96),0) FROM messages m JOIN conversations c '
+                        'ON c.id=m.conversation WHERE c.account=? AND m.id<>?', (account, current_id)).fetchone()[0]
+    if total <= 48000:
+        return {'archive': [{'role': r['role'], 'content': r['content'], 'at': r['created_at'],
+                             'thread': r['conversation'], 'is_current': r['conversation']==thread}
+                            for r in con.execute(owned + ' ORDER BY m.rowid', (account, current_id))]}
+    recent = list(reversed(con.execute(owned + ' AND m.conversation=? ORDER BY m.rowid DESC LIMIT 18',
+                                      (account, current_id, thread)).fetchall()))
+    skip = {row['id'] for row in recent}
+    query = grams(question)
+    best = []
+    # Stream the entire archive. Only the best matching turns are kept in memory,
+    # so account age does not increase per-request memory usage.
+    for row in con.execute(owned, (account, current_id)):
+        if row['id'] in skip:
+            continue
+        overlap = query & grams(row['content'])
+        if overlap:
+            score = sum(len(w) for w in overlap) / math.sqrt(max(1, math.log(4 + len(row['content']))))
+            entry = (score, row['seq'], row)
+            if len(best) < 9:
+                heapq.heappush(best, entry)
+            elif entry[:2] > best[0][:2]:
+                heapq.heapreplace(best, entry)
+    selected = {}
+    for _, seq, row in best:
+        selected[seq] = row
+        for condition in ('m.rowid<? ORDER BY m.rowid DESC', 'm.rowid>? ORDER BY m.rowid ASC'):
+            neighbor = con.execute(owned + ' AND m.conversation=? AND ' + condition + ' LIMIT 1',
+                                   (account, current_id, row['conversation'], seq)).fetchone()
+            if neighbor and neighbor['id'] not in skip:
+                selected[neighbor['seq']] = neighbor
+    for row in con.execute(owned + ' AND m.conversation<>? ORDER BY m.rowid DESC LIMIT 6',
+                           (account, current_id, thread)):
+        selected[row['seq']] = row
+
+    def excerpt(row, limit):
+        value = row['content']
+        if len(value) > limit:
+            starts = list(range(0, len(value) - limit, max(1, limit // 2))) + [len(value) - limit]
+            start = max(starts, key=lambda i: sum(len(g) for g in (query & grams(value[i:i + limit]))))
+            value = ('…' if start else '') + value[start:start + limit] + ('…' if start + limit < len(value) else '')
+        return {'role': row['role'], 'content': value, 'at': row['created_at'],
+                'thread': row['conversation'], 'is_current': row['conversation']==thread}
+
+    return {'past_excerpts': [excerpt(selected[key], 600) for key in sorted(selected)],
+            'current_thread': [excerpt(row, 1500) for row in recent]}

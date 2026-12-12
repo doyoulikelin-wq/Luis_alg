@@ -1,0 +1,1940 @@
+{
+  "schema": "gx.universal-source-locations.v1",
+  "title": "穷通宝鉴",
+  "sources": {
+    "U013Q-JIA-SP-R": {
+      "file": "U013Q-JIA-SP-R_工作录文.txt",
+      "sha256": "60070445652ccb77e5c318c5f45dca452f4f8bd7c9151c65648f788d94119887",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-JIA-SU-R": {
+      "file": "U013Q-JIA-SU-R_工作录文.txt",
+      "sha256": "5d44d904c0be61217458ef2c2be2ca50507486252eb4099f4846c8f1f53baabe",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-JIA-AU-R": {
+      "file": "U013Q-JIA-AU-R_工作录文.txt",
+      "sha256": "67936ae1c4d60aab22956c40cd7d1d83a5a4ae979808c6ca45385a7b5fc8c564",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-JIA-WI-R": {
+      "file": "U013Q-JIA-WI-R_工作录文.txt",
+      "sha256": "53b12a7df42b18a45ce2dbcefd6c6c914a8f1f6038eb7ef07d2b404afa9cec03",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U001": {
+      "file": "U001_穷通宝鉴_乙木春夏_工作录文.txt",
+      "sha256": "0ac9b08390bf5ec35f0bd69fea71b0248c6c0fb6fe4825c4a77fdbc389ba6faf",
+      "source_url": "https://zh.wikisource.org/wiki/穷通宝鉴",
+      "edition": "维基文库工作电子录文，2026-10-17 工作副本"
+    },
+    "U002": {
+      "file": "U002_穷通宝鉴_乙木秋冬_工作录文.txt",
+      "sha256": "66fa651dc62f65fd30a492c40b6055d4584e837c6535225a0a370fad47664d16",
+      "source_url": "https://zh.wikisource.org/wiki/穷通宝鉴",
+      "edition": "维基文库工作电子录文，2026-10-17 工作副本"
+    },
+    "U013Q-BING-SP": {
+      "file": "U013Q-BING-SP_工作录文.txt",
+      "sha256": "c15c07134d13f6ca044417b7e93a5c7a771c7242bafc9e5c2aeaf6465d0c76c1",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-BING-SU": {
+      "file": "U013Q-BING-SU_工作录文.txt",
+      "sha256": "8c7e58bcd996db2955086ea7ce93abfe600584ad92c6bcc5caf35f717bb14e38",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-BING-AU": {
+      "file": "U013Q-BING-AU_工作录文.txt",
+      "sha256": "892aed52e2d2a3fc1fa55c519cca475cdcb3c17198ea1591b068491a446ea5a0",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-BING-WI": {
+      "file": "U013Q-BING-WI_工作录文.txt",
+      "sha256": "b09bbc6cf82d11e5d94f195930e5847436242449fbd18d8dded6ee3ff8d45e47",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-DING-SP": {
+      "file": "U013Q-DING-SP_工作录文.txt",
+      "sha256": "682c66a7efb9f78a4703512b19067dd2ed5141f33126bad581bb9724d205833d",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-DING-SU": {
+      "file": "U013Q-DING-SU_工作录文.txt",
+      "sha256": "a259c04c2e229ba55b6e0e1cc76fd89c35609e9772c2fd2777bed9ad7b452a4a",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-DING-AU": {
+      "file": "U013Q-DING-AU_工作录文.txt",
+      "sha256": "7725b8e7bf6e4c94fee52923c5094f625863d29d360617f10dbbd97a8956affe",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-DING-WI": {
+      "file": "U013Q-DING-WI_工作录文.txt",
+      "sha256": "b34978fdfe06fd6c7600d1810c9b6ba1d723b5b608f9e31c7fae37eac18ef1a7",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-WU-SP": {
+      "file": "U013Q-WU-SP_工作录文.txt",
+      "sha256": "2027e90c1eb39b61275e4a767d969f529d49c6bfb5e70bc3aaeea24933cef7ff",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-WU-SU": {
+      "file": "U013Q-WU-SU_工作录文.txt",
+      "sha256": "c7379adf3bfaec3b691074dd276752ecca9fa8798d415c1500388e3800a2bfdb",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-WU-AU": {
+      "file": "U013Q-WU-AU_工作录文.txt",
+      "sha256": "c3d9e195952611f18a23007986e07ea6d7712cc1ce482cc619b1f0b7e84f4af9",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-WU-WI": {
+      "file": "U013Q-WU-WI_工作录文.txt",
+      "sha256": "eba61d0397bd6cf0953eb147cfa4308524ef5065e6f418d7aea970d6396484e0",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-JI-SP": {
+      "file": "U013Q-JI-SP_工作录文.txt",
+      "sha256": "fb0a9272a9934ff4136a9f3759982993c1114dd27a7ffc6e4ee398edce277080",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-JI-SU": {
+      "file": "U013Q-JI-SU_工作录文.txt",
+      "sha256": "c28e2643d775168775fa9b48e5e2563b81eb347f7bc1bcbfe810c84be69ef756",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-JI-AU": {
+      "file": "U013Q-JI-AU_工作录文.txt",
+      "sha256": "9c8a656ef07e5b7ca139e6cd6b02a9dadbc38de7a4b17d6afad48f2d5411a6be",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-JI-WI": {
+      "file": "U013Q-JI-WI_工作录文.txt",
+      "sha256": "09a0494a4ec7366c5701223b036ce69be1a9c621b01abb359b12c15cdac2afe0",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-GENG-SP": {
+      "file": "U013Q-GENG-SP_工作录文.txt",
+      "sha256": "31c4d1defbdfcd5043f1700dab8c18ecebb546e09e16e5554a466533e75a7f8c",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-GENG-SU": {
+      "file": "U013Q-GENG-SU_工作录文.txt",
+      "sha256": "8c2eb8399f24160689093bb95a0e21adf0ca44066464902143f2c4771627c698",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-GENG-AU": {
+      "file": "U013Q-GENG-AU_工作录文.txt",
+      "sha256": "e69142187218cbb48590456a1caf3a3005489533f9b0f45fc18d66cbe3f83e82",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-GENG-WI": {
+      "file": "U013Q-GENG-WI_工作录文.txt",
+      "sha256": "d35a4f80e6ae1dbda7ef34bf5bbd1ed63c96d61e113e264cac45cee8ad6abe0a",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-XIN-SP": {
+      "file": "U013Q-XIN-SP_工作录文.txt",
+      "sha256": "f72a811efdf310a9265a63141420d47ed9d4fc4e10692d9641041da5920ee3a6",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-XIN-SU": {
+      "file": "U013Q-XIN-SU_工作录文.txt",
+      "sha256": "b7a1e3f46fb223aa0117746886a9b83255c23949e6fa635d0ce9deda0d2cfa19",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-XIN-AU": {
+      "file": "U013Q-XIN-AU_工作录文.txt",
+      "sha256": "381b4650671f50c1754948fea1b83aff67c1c7daec8904e4365291b165070d73",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-XIN-WI": {
+      "file": "U013Q-XIN-WI_工作录文.txt",
+      "sha256": "53e300b1c9b0693d0876435e51b702fe8994a254299bfaedf214bb8dacec0310",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-REN-SP": {
+      "file": "U013Q-REN-SP_工作录文.txt",
+      "sha256": "6e254dc66774f72fe49ec261bdc958cb6a4ef986b3385372f0be5162b21bf980",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-REN-SU": {
+      "file": "U013Q-REN-SU_工作录文.txt",
+      "sha256": "d7af2f5efc5434c99f5ce38ece919df1fc4f52f2a79ac24a92d8980bddfc6f64",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-REN-AU": {
+      "file": "U013Q-REN-AU_工作录文.txt",
+      "sha256": "227b2e23e18759bb31cdde45fbae8e9caf3ef57d091164095473c81ff5002292",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-REN-WI": {
+      "file": "U013Q-REN-WI_工作录文.txt",
+      "sha256": "deda478c7504e1d5fa030f396c4796a2043f00f0f6fb96a6e177e11c73cd88c7",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-GUI-SP": {
+      "file": "U013Q-GUI-SP_工作录文.txt",
+      "sha256": "01191ba1548223e74ee11c547da04ed53d51a8a4358819e0c55e3860302dda7c",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-GUI-SU": {
+      "file": "U013Q-GUI-SU_工作录文.txt",
+      "sha256": "7f0e67b67044ef6af7d076dba5133e96ca07da2eea6063d0d92e4bbfafb5c013",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-GUI-AU": {
+      "file": "U013Q-GUI-AU_工作录文.txt",
+      "sha256": "1150b208fae453c412b6359b481a7675fed2085406c1e3d6f1831e4cc263a9f8",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    },
+    "U013Q-GUI-WI": {
+      "file": "U013Q-GUI-WI_工作录文.txt",
+      "sha256": "7ac7084c82c8219ba39b362fef7ba8816d51ed4de9011b3d4eb7b587eb6414ec",
+      "source_url": "https://zh.wikisource.org/w/index.php?title=穷通宝鉴&oldid=2294674",
+      "edition": "维基文库工作电子录文，oldid 2294674，2026-10-18 工作副本"
+    }
+  },
+  "cells": {
+    "甲寅": {
+      "pair": "丙癸",
+      "relationship": "chapter_context",
+      "source": "U013Q-JIA-SP-R",
+      "section": "三春甲木",
+      "passage_id": "U013Q-JIA-SP-R-P02",
+      "source_line": 213,
+      "file_line": 10,
+      "quote_start": 0,
+      "quote_end": 38,
+      "quote_sha256": "4d4a798f2ad30f9323ebfbc5d13b0d296f51a6d3afcc671be1aad23d54c0eae8"
+    },
+    "甲卯": {
+      "pair": "庚丁",
+      "relationship": "chapter_context",
+      "source": "U013Q-JIA-SP-R",
+      "section": "三春甲木",
+      "passage_id": "U013Q-JIA-SP-R-P07",
+      "source_line": 222,
+      "file_line": 20,
+      "quote_start": 0,
+      "quote_end": 28,
+      "quote_sha256": "1a478fcbb6d1816e2a50827094c76f2a740f125d92177c286341a26b7fa997ed"
+    },
+    "甲辰": {
+      "pair": "庚丁",
+      "relationship": "different_pair",
+      "source": "U013Q-JIA-SP-R",
+      "section": "三春甲木",
+      "passage_id": "U013Q-JIA-SP-R-P09",
+      "source_line": 226,
+      "file_line": 24,
+      "quote_start": 0,
+      "quote_end": 20,
+      "quote_sha256": "a6ff033ab8954069df14b04cdee2aa2cdb3f62c9bb28fb833c5902b95f41b222"
+    },
+    "甲巳": {
+      "pair": "癸庚",
+      "relationship": "different_pair",
+      "source": "U013Q-JIA-SU-R",
+      "section": "三夏甲木",
+      "passage_id": "U013Q-JIA-SU-R-P01",
+      "source_line": 242,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 17,
+      "quote_sha256": "ed019140c5399b01a50d357566a1b21e9897a45f1735f83748849a248f03b830"
+    },
+    "甲午": {
+      "pair": "癸庚",
+      "relationship": "different_pair",
+      "source": "U013Q-JIA-SU-R",
+      "section": "三夏甲木",
+      "passage_id": "U013Q-JIA-SU-R-P05",
+      "source_line": 250,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 27,
+      "quote_sha256": "88ac175c424b210e9dc1af87a041b02ef74d3d30b11da0a1bddb4cba80c1c2e3"
+    },
+    "甲未": {
+      "pair": "癸庚",
+      "relationship": "different_pair",
+      "source": "U013Q-JIA-SU-R",
+      "section": "三夏甲木",
+      "passage_id": "U013Q-JIA-SU-R-P05",
+      "source_line": 250,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 49,
+      "quote_sha256": "cd1d9ebdbe9e40e503298a903689f2431290f9a4b430a89552c498bd7edcfb54"
+    },
+    "甲申": {
+      "pair": "丁庚",
+      "relationship": "explicit_pair",
+      "source": "U013Q-JIA-AU-R",
+      "section": "三秋甲木",
+      "passage_id": "U013Q-JIA-AU-R-P06",
+      "source_line": 284,
+      "file_line": 18,
+      "quote_start": 0,
+      "quote_end": 21,
+      "quote_sha256": "4e7e679766aebef8b657f11fa273afb49d6ce7504d96cc71caa3ea70b55cd71e"
+    },
+    "甲酉": {
+      "pair": "丁庚",
+      "relationship": "different_pair",
+      "source": "U013Q-JIA-AU-R",
+      "section": "三秋甲木",
+      "passage_id": "U013Q-JIA-AU-R-P07",
+      "source_line": 286,
+      "file_line": 20,
+      "quote_start": 0,
+      "quote_end": 25,
+      "quote_sha256": "bd163c8077987ac4682a31996758facd4b892b2cacb8aec21a6670682d07db49"
+    },
+    "甲戌": {
+      "pair": "癸丁",
+      "relationship": "chapter_context",
+      "source": "U013Q-JIA-AU-R",
+      "section": "三秋甲木",
+      "passage_id": "U013Q-JIA-AU-R-P14",
+      "source_line": 299,
+      "file_line": 34,
+      "quote_start": 0,
+      "quote_end": 42,
+      "quote_sha256": "ecd3b0594feceb8c6a5bde13a9586056bdc96a77172ae76195a1a2fdfc9311f0"
+    },
+    "甲亥": {
+      "pair": "庚丁",
+      "relationship": "chapter_context",
+      "source": "U013Q-JIA-WI-R",
+      "section": "三冬甲木",
+      "passage_id": "U013Q-JIA-WI-R-P01",
+      "source_line": 321,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 15,
+      "quote_sha256": "1f241f7164870945d6e9c3d893d6da25bdfaa74c01d85d279ccded388029c5f4"
+    },
+    "甲子": {
+      "pair": "丁庚",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-JIA-WI-R",
+      "section": "三冬甲木",
+      "passage_id": "U013Q-JIA-WI-R-P05",
+      "source_line": 329,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 21,
+      "quote_sha256": "8bd4816983043cd625a85978092e93f03501869c876d5a190fd77e12e14f0fe2",
+      "review_note": "本段给出了丁、庚的先后，同时点名丙作佐助，不能把庚解释成唯一佐神。"
+    },
+    "甲丑": {
+      "pair": "丁庚",
+      "relationship": "different_order",
+      "source": "U013Q-JIA-WI-R",
+      "section": "三冬甲木",
+      "passage_id": "U013Q-JIA-WI-R-P09",
+      "source_line": 337,
+      "file_line": 24,
+      "quote_start": 0,
+      "quote_end": 47,
+      "quote_sha256": "5813586dca76c0535c9e6cb3c852d5f71370077bd9eff3709595a33d219d0536"
+    },
+    "乙寅": {
+      "pair": "丙癸",
+      "relationship": "explicit_pair",
+      "source": "U001",
+      "section": "三春乙木",
+      "passage_id": "U001-L350",
+      "source_line": 350,
+      "file_line": 11,
+      "quote_start": 0,
+      "quote_end": 45,
+      "quote_sha256": "a66bc40571b95fd1bc76018d76794735936e26eadbd1504d6750929a09a4e327"
+    },
+    "乙卯": {
+      "pair": "丙癸",
+      "relationship": "explicit_pair",
+      "source": "U001",
+      "section": "三春乙木",
+      "passage_id": "U001-L356",
+      "source_line": 356,
+      "file_line": 17,
+      "quote_start": 0,
+      "quote_end": 39,
+      "quote_sha256": "7045ff571557944f4705e213ee0ad07083bbbfc51613ec00cf997b38203668da"
+    },
+    "乙辰": {
+      "pair": "丙癸",
+      "relationship": "different_order",
+      "source": "U001",
+      "section": "三春乙木",
+      "passage_id": "U001-L366",
+      "source_line": 366,
+      "file_line": 27,
+      "quote_start": 0,
+      "quote_end": 15,
+      "quote_sha256": "6a28011ac840aa3ea929622d48d5b4066e92e5ae564281db5d16fd6716413585"
+    },
+    "乙巳": {
+      "pair": "癸辛",
+      "relationship": "conditional_or_variant",
+      "source": "U001",
+      "section": "三夏乙木",
+      "passage_id": "U001-L384",
+      "source_line": 384,
+      "file_line": 45,
+      "quote_start": 0,
+      "quote_end": 44,
+      "quote_sha256": "a7a8d3c25c2e831f0ecac5bdcd45fdba30da6ccd4b3b5101fcfacd03e857a45b",
+      "review_note": "癸为本月主用，原段同时讨论丙与庚辛，取辛还涉及透出条件。"
+    },
+    "乙午": {
+      "pair": "癸辛",
+      "relationship": "conditional_or_variant",
+      "source": "U001",
+      "section": "三夏乙木",
+      "passage_id": "U001-L390",
+      "source_line": 390,
+      "file_line": 51,
+      "quote_start": 0,
+      "quote_end": 60,
+      "quote_sha256": "82fe054f47616734862745c98db778182a592e673cb058217c4bf682958748f4"
+    },
+    "乙未": {
+      "pair": "癸甲",
+      "relationship": "conditional_or_variant",
+      "source": "U001",
+      "section": "三夏乙木",
+      "passage_id": "U001-L397",
+      "source_line": 397,
+      "file_line": 59,
+      "quote_start": 0,
+      "quote_end": 49,
+      "quote_sha256": "135af7eec0dd6fe4ca8a4172d6acb0886df3682cf209d95fc327000791c1b274"
+    },
+    "乙申": {
+      "pair": "丙癸",
+      "relationship": "conditional_or_variant",
+      "source": "U002",
+      "section": "三秋乙木",
+      "passage_id": "U002-L416",
+      "source_line": 416,
+      "file_line": 7,
+      "quote_start": 0,
+      "quote_end": 32,
+      "quote_sha256": "f0d3ea34ea784ff487660144cecf1a7fa83af8b849baf92966b8917b5cc8273a",
+      "review_note": "三秋概述与七月专段取用不同。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U002",
+          "section": "三秋乙木",
+          "passage_id": "U002-L418",
+          "source_line": 418,
+          "file_line": 9,
+          "quote_start": 56,
+          "quote_end": 100,
+          "quote_sha256": "96c2ec543af7b9d9d7bb6729382cd9532f66c43d3cf5b75552cc1b3012283ebf"
+        }
+      ]
+    },
+    "乙酉": {
+      "pair": "丙癸",
+      "relationship": "conditional_or_variant",
+      "source": "U002",
+      "section": "三秋乙木",
+      "passage_id": "U002-L426",
+      "source_line": 426,
+      "file_line": 17,
+      "quote_start": 0,
+      "quote_end": 74,
+      "quote_sha256": "4b0571776d37e668c1650824ba45ed8b0d34fa6e7a4aac3131a0d8ea2d2f1065"
+    },
+    "乙戌": {
+      "pair": "癸甲",
+      "relationship": "conditional_or_variant",
+      "source": "U002",
+      "section": "三秋乙木",
+      "passage_id": "U002-L439",
+      "source_line": 439,
+      "file_line": 31,
+      "quote_start": 0,
+      "quote_end": 54,
+      "quote_sha256": "6379e935e4c2824ec24fdee315288f628a292f56e6f7bb428a209e6ccec8940d"
+    },
+    "乙亥": {
+      "pair": "丙戊",
+      "relationship": "conditional_or_variant",
+      "source": "U002",
+      "section": "三冬乙木",
+      "passage_id": "U002-L448",
+      "source_line": 448,
+      "file_line": 39,
+      "quote_start": 0,
+      "quote_end": 26,
+      "quote_sha256": "5815e97391ff13c18e4b67cab0c88e82e7b75dd1a24345b6ea43cd031cc53af8",
+      "review_note": "十月通论所列次序在木局逢癸的说明中发生变化。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U002",
+          "section": "三冬乙木",
+          "passage_id": "U002-L450",
+          "source_line": 450,
+          "file_line": 41,
+          "quote_start": 72,
+          "quote_end": 111,
+          "quote_sha256": "5ddebbdf478f5ae3dade86c6dcbfdef01f59c5048e48a3ec37ed598f0113335d"
+        }
+      ]
+    },
+    "乙子": {
+      "pair": "丙戊",
+      "relationship": "chapter_context",
+      "source": "U002",
+      "section": "三冬乙木",
+      "passage_id": "U002-L452",
+      "source_line": 452,
+      "file_line": 43,
+      "quote_start": 0,
+      "quote_end": 47,
+      "quote_sha256": "7bf317f2e03e2520543b74a81c14c928a35e98c4fbc5503b3ce5162899f9f867"
+    },
+    "乙丑": {
+      "pair": "丙甲",
+      "relationship": "chapter_context",
+      "source": "U002",
+      "section": "三冬乙木",
+      "passage_id": "U002-L459",
+      "source_line": 459,
+      "file_line": 51,
+      "quote_start": 0,
+      "quote_end": 23,
+      "quote_sha256": "b2d406cfd14f54df560ee148b7d17b9c4ebfa8ed4c882fe1e8d39f32e2bbdb06",
+      "review_note": "仅定位三冬乙木一章。工作录文标记十一月、十二月存在版本差异，此处未核对影像。"
+    },
+    "丙寅": {
+      "pair": "壬庚",
+      "relationship": "explicit_pair",
+      "source": "U013Q-BING-SP",
+      "section": "三春丙火",
+      "passage_id": "U013Q-BING-SP-P04",
+      "source_line": 493,
+      "file_line": 14,
+      "quote_start": 0,
+      "quote_end": 25,
+      "quote_sha256": "a49d24e3077962e1e923ddbb5f991d15660078523fea54028af2d5ea32e5d7e8"
+    },
+    "丙卯": {
+      "pair": "壬庚",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-BING-SP",
+      "section": "三春丙火",
+      "passage_id": "U013Q-BING-SP-P15",
+      "source_line": 514,
+      "file_line": 36,
+      "quote_start": 0,
+      "quote_end": 43,
+      "quote_sha256": "65daba92a90617e71ef663c3b150aff2a83e01726efdd164ad3340b7857c62ec"
+    },
+    "丙辰": {
+      "pair": "壬甲",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-BING-SP",
+      "section": "三春丙火",
+      "passage_id": "U013Q-BING-SP-P23",
+      "source_line": 529,
+      "file_line": 52,
+      "quote_start": 0,
+      "quote_end": 29,
+      "quote_sha256": "6f0ce2166e396145eb070e6baef985b2a8b041b358d8d4df4c39ace7a01c7555"
+    },
+    "丙巳": {
+      "pair": "壬庚",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-BING-SU",
+      "section": "三夏丙火",
+      "passage_id": "U013Q-BING-SU-P04",
+      "source_line": 544,
+      "file_line": 14,
+      "quote_start": 0,
+      "quote_end": 61,
+      "quote_sha256": "5d2b6fef0002e1bec04d13eb5eb946980be13f49eec6f6a57355ff9553cd6776",
+      "review_note": "原段写庚能发水源；四月总论泛指金，缺壬另有替代。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-BING-SU",
+          "section": "三夏丙火",
+          "passage_id": "U013Q-BING-SU-P05",
+          "source_line": 546,
+          "file_line": 16,
+          "quote_start": 0,
+          "quote_end": 31,
+          "quote_sha256": "498bf5e48fdaf3c8d36e0d5837e12dc00b14b5f696a69e39157936c9c85871cf"
+        }
+      ]
+    },
+    "丙午": {
+      "pair": "壬庚",
+      "relationship": "chapter_context",
+      "source": "U013Q-BING-SU",
+      "section": "三夏丙火",
+      "passage_id": "U013Q-BING-SU-P10",
+      "source_line": 555,
+      "file_line": 26,
+      "quote_start": 0,
+      "quote_end": 43,
+      "quote_sha256": "b4a54acee4461262ed9a9801dfe70606327d30c2b9b3338decc4cd2d2bd6b72c"
+    },
+    "丙未": {
+      "pair": "壬庚",
+      "relationship": "explicit_pair",
+      "source": "U013Q-BING-SU",
+      "section": "三夏丙火",
+      "passage_id": "U013Q-BING-SU-P16",
+      "source_line": 567,
+      "file_line": 38,
+      "quote_start": 0,
+      "quote_end": 22,
+      "quote_sha256": "563c7a6b6a10b06c1396a77b997e443c0444ca11d8af6c2a0e9688b743497e87"
+    },
+    "丙申": {
+      "pair": "壬甲",
+      "relationship": "chapter_context",
+      "source": "U013Q-BING-AU",
+      "section": "三秋丙火",
+      "passage_id": "U013Q-BING-AU-P01",
+      "source_line": 581,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 47,
+      "quote_sha256": "507ade3356c620fe1eda5916986cbf43f5a39e2b3b3e1ac97141363add45b773"
+    },
+    "丙酉": {
+      "pair": "壬甲",
+      "relationship": "chapter_context",
+      "source": "U013Q-BING-AU",
+      "section": "三秋丙火",
+      "passage_id": "U013Q-BING-AU-P05",
+      "source_line": 589,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 28,
+      "quote_sha256": "c39773895587432ef029a861a43ead485b70901895857b3b17ad95c37f122c42"
+    },
+    "丙戌": {
+      "pair": "甲壬",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-BING-AU",
+      "section": "三秋丙火",
+      "passage_id": "U013Q-BING-AU-P11",
+      "source_line": 600,
+      "file_line": 28,
+      "quote_start": 0,
+      "quote_end": 39,
+      "quote_sha256": "c241cd97fb08154f065bcbc3e6c209212ea8fb0c207ecc833a33a67dfbbee016",
+      "review_note": "该段在壬缺席时另取癸，具体辅用有条件。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-BING-AU",
+          "section": "三秋丙火",
+          "passage_id": "U013Q-BING-AU-P11",
+          "source_line": 600,
+          "file_line": 28,
+          "quote_start": 39,
+          "quote_end": 62,
+          "quote_sha256": "1cbf8f18b19424557185595cd5957035d35f70383a13c660121001cf1f9ef9a2"
+        }
+      ]
+    },
+    "丙亥": {
+      "pair": "甲戊",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-BING-WI",
+      "section": "三冬丙火",
+      "passage_id": "U013Q-BING-WI-P03",
+      "source_line": 617,
+      "file_line": 12,
+      "quote_start": 0,
+      "quote_end": 29,
+      "quote_sha256": "e2423174c262302b2e7c1c563008be043d0fe1c03d8a996fff6d35ec0c89ef61"
+    },
+    "丙子": {
+      "pair": "甲戊",
+      "relationship": "different_pair",
+      "source": "U013Q-BING-WI",
+      "section": "三冬丙火",
+      "passage_id": "U013Q-BING-WI-P05",
+      "source_line": 621,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 27,
+      "quote_sha256": "ae6cf289665d960592002d796ae4f5f6e1acd9b88d5bba2fc3f93b8771788a2e"
+    },
+    "丙丑": {
+      "pair": "甲壬",
+      "relationship": "different_order",
+      "source": "U013Q-BING-WI",
+      "section": "三冬丙火",
+      "passage_id": "U013Q-BING-WI-P11",
+      "source_line": 632,
+      "file_line": 28,
+      "quote_start": 0,
+      "quote_end": 34,
+      "quote_sha256": "a5c9cb4256506797cb73c2bdc78ce127dfbbb7c43bc407921d6444cf05dbf4e0"
+    },
+    "丁寅": {
+      "pair": "庚甲",
+      "relationship": "chapter_context",
+      "source": "U013Q-DING-SP",
+      "section": "三春丁火",
+      "passage_id": "U013Q-DING-SP-P01",
+      "source_line": 647,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 32,
+      "quote_sha256": "d98445fe2c9c7a3a351f08afcbcf8f9a78774dac82f7ce9d460008661a33aeb5"
+    },
+    "丁卯": {
+      "pair": "庚甲",
+      "relationship": "explicit_pair",
+      "source": "U013Q-DING-SP",
+      "section": "三春丁火",
+      "passage_id": "U013Q-DING-SP-P09",
+      "source_line": 663,
+      "file_line": 24,
+      "quote_start": 0,
+      "quote_end": 29,
+      "quote_sha256": "6e45801473e9ba2f5a9218254a67c8a165a2a174e7d78e84be938706b34c9922"
+    },
+    "丁辰": {
+      "pair": "甲庚",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-DING-SP",
+      "section": "三春丁火",
+      "passage_id": "U013Q-DING-SP-P14",
+      "source_line": 672,
+      "file_line": 34,
+      "quote_start": 0,
+      "quote_end": 29,
+      "quote_sha256": "b9443c710a0e2697d59df7f79db0f681c1598df0d47182dd939c95d5af20c991",
+      "review_note": "一般月论和地支成木局时的第一取用不同。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-DING-SP",
+          "section": "三春丁火",
+          "passage_id": "U013Q-DING-SP-P15",
+          "source_line": 674,
+          "file_line": 36,
+          "quote_start": 0,
+          "quote_end": 11,
+          "quote_sha256": "49171d8a0b1d14a7b84e6d701e1a0365f1e1476f098dfe22f983633bd68d0f17"
+        }
+      ]
+    },
+    "丁巳": {
+      "pair": "甲庚",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-DING-SU",
+      "section": "三夏丁火",
+      "passage_id": "U013Q-DING-SU-P01",
+      "source_line": 683,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 38,
+      "quote_sha256": "b3e90763a85101a562d0c516ab25111da6b26667cdc6b2bde75bc2f4b7fc48b9"
+    },
+    "丁午": {
+      "pair": "壬甲",
+      "relationship": "chapter_context",
+      "source": "U013Q-DING-SU",
+      "section": "三夏丁火",
+      "passage_id": "U013Q-DING-SU-P05",
+      "source_line": 691,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 17,
+      "quote_sha256": "6167d89bbfa9d4a519e7df80ee080e776d611c396cadf193debba6a82de37c01"
+    },
+    "丁未": {
+      "pair": "甲壬",
+      "relationship": "explicit_pair",
+      "source": "U013Q-DING-SU",
+      "section": "三夏丁火",
+      "passage_id": "U013Q-DING-SU-P13",
+      "source_line": 705,
+      "file_line": 32,
+      "quote_start": 0,
+      "quote_end": 32,
+      "quote_sha256": "fdb596a6b438c9fee762a5a3c09e4bec2e779786f3e73fda4931df8ea2e6ace1"
+    },
+    "丁申": {
+      "pair": "甲庚",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-DING-AU",
+      "section": "三秋丁火",
+      "passage_id": "U013Q-DING-AU-P06",
+      "source_line": 729,
+      "file_line": 18,
+      "quote_start": 0,
+      "quote_end": 98,
+      "quote_sha256": "b8766312ad20b02149069b6804d212118ce6183670fc14ff8c9417d7661ab6bc",
+      "review_note": "本月专段与秋季总论对七月列出的用干组合不同。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-DING-AU",
+          "section": "三秋丁火",
+          "passage_id": "U013Q-DING-AU-P02",
+          "source_line": 721,
+          "file_line": 10,
+          "quote_start": 0,
+          "quote_end": 60,
+          "quote_sha256": "9fae2fafa5ef567b3312acabc1c506b9eb8457f6d91cc189bc63106d667705e5"
+        }
+      ]
+    },
+    "丁酉": {
+      "pair": "甲庚",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-DING-AU",
+      "section": "三秋丁火",
+      "passage_id": "U013Q-DING-AU-P02",
+      "source_line": 721,
+      "file_line": 10,
+      "quote_start": 0,
+      "quote_end": 67,
+      "quote_sha256": "1052f5ee1ac42edf4381fb614a3a3a87da05a8540dd2c20739c7669ed4c498c2"
+    },
+    "丁戌": {
+      "pair": "甲庚",
+      "relationship": "chapter_context",
+      "source": "U013Q-DING-AU",
+      "section": "三秋丁火",
+      "passage_id": "U013Q-DING-AU-P02",
+      "source_line": 721,
+      "file_line": 10,
+      "quote_start": 0,
+      "quote_end": 67,
+      "quote_sha256": "1052f5ee1ac42edf4381fb614a3a3a87da05a8540dd2c20739c7669ed4c498c2"
+    },
+    "丁亥": {
+      "pair": "甲庚",
+      "relationship": "explicit_pair",
+      "source": "U013Q-DING-WI",
+      "section": "三冬丁火",
+      "passage_id": "U013Q-DING-WI-P07",
+      "source_line": 751,
+      "file_line": 20,
+      "quote_start": 0,
+      "quote_end": 24,
+      "quote_sha256": "6868e623fd0a1a3fecf4a7ee0123ae48f3fa557ea56a31f8c1be426ca6717068"
+    },
+    "丁子": {
+      "pair": "甲庚",
+      "relationship": "explicit_pair",
+      "source": "U013Q-DING-WI",
+      "section": "三冬丁火",
+      "passage_id": "U013Q-DING-WI-P07",
+      "source_line": 751,
+      "file_line": 20,
+      "quote_start": 0,
+      "quote_end": 24,
+      "quote_sha256": "6868e623fd0a1a3fecf4a7ee0123ae48f3fa557ea56a31f8c1be426ca6717068"
+    },
+    "丁丑": {
+      "pair": "甲庚",
+      "relationship": "explicit_pair",
+      "source": "U013Q-DING-WI",
+      "section": "三冬丁火",
+      "passage_id": "U013Q-DING-WI-P07",
+      "source_line": 751,
+      "file_line": 20,
+      "quote_start": 0,
+      "quote_end": 24,
+      "quote_sha256": "6868e623fd0a1a3fecf4a7ee0123ae48f3fa557ea56a31f8c1be426ca6717068"
+    },
+    "戊寅": {
+      "pair": "丙癸",
+      "relationship": "chapter_context",
+      "source": "U013Q-WU-SP",
+      "section": "三春戊土",
+      "passage_id": "U013Q-WU-SP-P02",
+      "source_line": 785,
+      "file_line": 10,
+      "quote_start": 0,
+      "quote_end": 53,
+      "quote_sha256": "a490bd480c9ed4c4c99eda50114b5ec537f60a400d7ae4baaaa3542e9dec4537"
+    },
+    "戊卯": {
+      "pair": "丙癸",
+      "relationship": "chapter_context",
+      "source": "U013Q-WU-SP",
+      "section": "三春戊土",
+      "passage_id": "U013Q-WU-SP-P02",
+      "source_line": 785,
+      "file_line": 10,
+      "quote_start": 0,
+      "quote_end": 53,
+      "quote_sha256": "a490bd480c9ed4c4c99eda50114b5ec537f60a400d7ae4baaaa3542e9dec4537"
+    },
+    "戊辰": {
+      "pair": "甲丙",
+      "relationship": "chapter_context",
+      "source": "U013Q-WU-SP",
+      "section": "三春戊土",
+      "passage_id": "U013Q-WU-SP-P06",
+      "source_line": 793,
+      "file_line": 18,
+      "quote_start": 0,
+      "quote_end": 35,
+      "quote_sha256": "4a5d29b1093c597b461b3c6d2ed824432201fe9588e2da38ac9dc832f0927639"
+    },
+    "戊巳": {
+      "pair": "甲癸",
+      "relationship": "chapter_context",
+      "source": "U013Q-WU-SU",
+      "section": "三夏戊土",
+      "passage_id": "U013Q-WU-SU-P01",
+      "source_line": 807,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 50,
+      "quote_sha256": "3b1600a11245b698f0e4a9ff664a8ec0de8211754932acaea0098315a11c3cbb"
+    },
+    "戊午": {
+      "pair": "壬甲",
+      "relationship": "explicit_pair",
+      "source": "U013Q-WU-SU",
+      "section": "三夏戊土",
+      "passage_id": "U013Q-WU-SU-P07",
+      "source_line": 819,
+      "file_line": 20,
+      "quote_start": 0,
+      "quote_end": 30,
+      "quote_sha256": "bf8b3b40b0b95d1df8c2af2d3b44a36acd1b6869c8dc0acc745a52256cd16624"
+    },
+    "戊未": {
+      "pair": "癸甲",
+      "relationship": "chapter_context",
+      "source": "U013Q-WU-SU",
+      "section": "三夏戊土",
+      "passage_id": "U013Q-WU-SU-P12",
+      "source_line": 829,
+      "file_line": 30,
+      "quote_start": 0,
+      "quote_end": 22,
+      "quote_sha256": "f253d8564cfe00f56ee7260e4cbebc395891c0062729d6a4c972333ec1a19c25"
+    },
+    "戊申": {
+      "pair": "丙甲",
+      "relationship": "different_pair",
+      "source": "U013Q-WU-AU",
+      "section": "三秋戊土",
+      "passage_id": "U013Q-WU-AU-P01",
+      "source_line": 843,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 25,
+      "quote_sha256": "48e3a06ff4984f31bc77ff8331ef87d54b22cbf71fffb0f89c190016cc252db1"
+    },
+    "戊酉": {
+      "pair": "丙癸",
+      "relationship": "explicit_pair",
+      "source": "U013Q-WU-AU",
+      "section": "三秋戊土",
+      "passage_id": "U013Q-WU-AU-P04",
+      "source_line": 849,
+      "file_line": 14,
+      "quote_start": 0,
+      "quote_end": 30,
+      "quote_sha256": "38d7140bec0bef92aaa72e30713677a6aa30407a18ff80c1e8041ed6b80555ca"
+    },
+    "戊戌": {
+      "pair": "甲癸",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-WU-AU",
+      "section": "三秋戊土",
+      "passage_id": "U013Q-WU-AU-P08",
+      "source_line": 857,
+      "file_line": 22,
+      "quote_start": 0,
+      "quote_end": 57,
+      "quote_sha256": "4690944684d718852bd7eb909fd82d0af145499c8f56bd176a95b44ad28156de",
+      "review_note": "原段在见金时另列癸、丙的次序。"
+    },
+    "戊亥": {
+      "pair": "丙甲",
+      "relationship": "different_order",
+      "source": "U013Q-WU-WI",
+      "section": "三冬戊土",
+      "passage_id": "U013Q-WU-WI-P01",
+      "source_line": 870,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 32,
+      "quote_sha256": "dfdf833aec67412c064e8d24543f1d24ca99ba6e666c2ab5976424c6447e5a90"
+    },
+    "戊子": {
+      "pair": "丙甲",
+      "relationship": "explicit_pair",
+      "source": "U013Q-WU-WI",
+      "section": "三冬戊土",
+      "passage_id": "U013Q-WU-WI-P05",
+      "source_line": 878,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 19,
+      "quote_sha256": "4c6a808936d84d5f315e950629ce9173a37b9519f8f64808ecc308328347321e",
+      "review_note": "通论直接支持冬月的丙、甲本格取用；火旺或从财等专段只作条件背景。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-WU-WI",
+          "section": "三冬戊土",
+          "passage_id": "U013Q-WU-WI-P06",
+          "source_line": 880,
+          "file_line": 18,
+          "quote_start": 0,
+          "quote_end": 32,
+          "quote_sha256": "5fec36c219c126f3e047d35ebba743507359dc910218edfdbd10bba141831a8f"
+        },
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-WU-WI",
+          "section": "三冬戊土",
+          "passage_id": "U013Q-WU-WI-P07",
+          "source_line": 882,
+          "file_line": 20,
+          "quote_start": 0,
+          "quote_end": 18,
+          "quote_sha256": "4c1b167d450deced816972daf2a6e695e4c779f356dd0d6e2d7c4fe0063c32a9"
+        }
+      ]
+    },
+    "戊丑": {
+      "pair": "丙甲",
+      "relationship": "explicit_pair",
+      "source": "U013Q-WU-WI",
+      "section": "三冬戊土",
+      "passage_id": "U013Q-WU-WI-P05",
+      "source_line": 878,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 19,
+      "quote_sha256": "4c6a808936d84d5f315e950629ce9173a37b9519f8f64808ecc308328347321e",
+      "review_note": "通论直接支持冬月的丙、甲本格取用；火旺或从财等专段只作条件背景。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-WU-WI",
+          "section": "三冬戊土",
+          "passage_id": "U013Q-WU-WI-P06",
+          "source_line": 880,
+          "file_line": 18,
+          "quote_start": 0,
+          "quote_end": 32,
+          "quote_sha256": "5fec36c219c126f3e047d35ebba743507359dc910218edfdbd10bba141831a8f"
+        },
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-WU-WI",
+          "section": "三冬戊土",
+          "passage_id": "U013Q-WU-WI-P07",
+          "source_line": 882,
+          "file_line": 20,
+          "quote_start": 0,
+          "quote_end": 18,
+          "quote_sha256": "4c1b167d450deced816972daf2a6e695e4c779f356dd0d6e2d7c4fe0063c32a9"
+        }
+      ]
+    },
+    "己寅": {
+      "pair": "丙庚",
+      "relationship": "chapter_context",
+      "source": "U013Q-JI-SP",
+      "section": "三春己土",
+      "passage_id": "U013Q-JI-SP-P01",
+      "source_line": 895,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 27,
+      "quote_sha256": "74b1df963bebf33f390cf994879733a2d986137e9fe201b5d97db968b040ac06"
+    },
+    "己卯": {
+      "pair": "丙癸",
+      "relationship": "different_pair",
+      "source": "U013Q-JI-SP",
+      "section": "三春己土",
+      "passage_id": "U013Q-JI-SP-P05",
+      "source_line": 903,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 43,
+      "quote_sha256": "7ca67a65d1592027535f028c30ebe92f29f532c6801c322d48e0b17da566cb2e"
+    },
+    "己辰": {
+      "pair": "丙甲",
+      "relationship": "different_pair",
+      "source": "U013Q-JI-SP",
+      "section": "三春己土",
+      "passage_id": "U013Q-JI-SP-P12",
+      "source_line": 916,
+      "file_line": 30,
+      "quote_start": 0,
+      "quote_end": 41,
+      "quote_sha256": "24f83aa4e191398a2803738a0f327342317e2e612bb17c456260668105a90ee8"
+    },
+    "己巳": {
+      "pair": "癸辛",
+      "relationship": "different_pair",
+      "source": "U013Q-JI-SU",
+      "section": "三夏己土",
+      "passage_id": "U013Q-JI-SU-P01",
+      "source_line": 929,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 53,
+      "quote_sha256": "d6d91068293676d323526e2b769233f74e2aea665c84a1ed4474ad141782c1bc"
+    },
+    "己午": {
+      "pair": "癸辛",
+      "relationship": "different_pair",
+      "source": "U013Q-JI-SU",
+      "section": "三夏己土",
+      "passage_id": "U013Q-JI-SU-P01",
+      "source_line": 929,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 53,
+      "quote_sha256": "d6d91068293676d323526e2b769233f74e2aea665c84a1ed4474ad141782c1bc"
+    },
+    "己未": {
+      "pair": "癸辛",
+      "relationship": "different_pair",
+      "source": "U013Q-JI-SU",
+      "section": "三夏己土",
+      "passage_id": "U013Q-JI-SU-P01",
+      "source_line": 929,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 53,
+      "quote_sha256": "d6d91068293676d323526e2b769233f74e2aea665c84a1ed4474ad141782c1bc"
+    },
+    "己申": {
+      "pair": "丙癸",
+      "relationship": "different_order",
+      "source": "U013Q-JI-AU",
+      "section": "三秋己土",
+      "passage_id": "U013Q-JI-AU-P01",
+      "source_line": 946,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 68,
+      "quote_sha256": "c3553bd5c2607411c3a17cc737544639ad9f40a012c1fade8ee24d71231b6bc3"
+    },
+    "己酉": {
+      "pair": "丙癸",
+      "relationship": "different_order",
+      "source": "U013Q-JI-AU",
+      "section": "三秋己土",
+      "passage_id": "U013Q-JI-AU-P01",
+      "source_line": 946,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 68,
+      "quote_sha256": "c3553bd5c2607411c3a17cc737544639ad9f40a012c1fade8ee24d71231b6bc3"
+    },
+    "己戌": {
+      "pair": "甲癸",
+      "relationship": "chapter_context",
+      "source": "U013Q-JI-AU",
+      "section": "三秋己土",
+      "passage_id": "U013Q-JI-AU-P07",
+      "source_line": 958,
+      "file_line": 20,
+      "quote_start": 0,
+      "quote_end": 34,
+      "quote_sha256": "d610d341bebb2564f9a67eccfc75e02e37b0f541d58e492f56def0a765db7916"
+    },
+    "己亥": {
+      "pair": "丙甲",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-JI-WI",
+      "section": "三冬己土",
+      "passage_id": "U013Q-JI-WI-P01",
+      "source_line": 969,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 64,
+      "quote_sha256": "f27677aadfbde63162a1aa8f715dd6556b2da05c6861b452fb3eddc0038c485b"
+    },
+    "己子": {
+      "pair": "丙戊",
+      "relationship": "different_pair",
+      "source": "U013Q-JI-WI",
+      "section": "三冬己土",
+      "passage_id": "U013Q-JI-WI-P01",
+      "source_line": 969,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 44,
+      "quote_sha256": "0c15f165dbd4c59301d09bed2153f352048babe37e23d32bba6d09e65c472bc4"
+    },
+    "己丑": {
+      "pair": "丙甲",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-JI-WI",
+      "section": "三冬己土",
+      "passage_id": "U013Q-JI-WI-P01",
+      "source_line": 969,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 44,
+      "quote_sha256": "0c15f165dbd4c59301d09bed2153f352048babe37e23d32bba6d09e65c472bc4"
+    },
+    "庚寅": {
+      "pair": "丙甲",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-GENG-SP",
+      "section": "三春庚金",
+      "passage_id": "U013Q-GENG-SP-P01",
+      "source_line": 1004,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 47,
+      "quote_sha256": "67370f108a5c17a1ee7c56de7f9743620ceee54f1630516a6fec5b4699ea5eab",
+      "review_note": "甲用于土厚的情形，同章另有因火势改取土的条件。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-GENG-SP",
+          "section": "三春庚金",
+          "passage_id": "U013Q-GENG-SP-P04",
+          "source_line": 1010,
+          "file_line": 14,
+          "quote_start": 0,
+          "quote_end": 7,
+          "quote_sha256": "349473bf296d485e9a390e8f01ee58a66fbce6b37fcbd8ea49b229c43b9f0191"
+        }
+      ]
+    },
+    "庚卯": {
+      "pair": "丁甲",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-GENG-SP",
+      "section": "三春庚金",
+      "passage_id": "U013Q-GENG-SP-P09",
+      "source_line": 1020,
+      "file_line": 24,
+      "quote_start": 0,
+      "quote_end": 60,
+      "quote_sha256": "bd5a2c4477e283a841e9f933a2fc088a647f3cb5f934e38cf217c7852d1e50e1",
+      "review_note": "甲的作用是引丁，庚亦参与处理甲；缺丁时改用丙。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-GENG-SP",
+          "section": "三春庚金",
+          "passage_id": "U013Q-GENG-SP-P09",
+          "source_line": 1020,
+          "file_line": 24,
+          "quote_start": 60,
+          "quote_end": 74,
+          "quote_sha256": "fdb66f191a24916f0391d52dcd52d957fc82a17f4e04519fb31d210ae80b1ed1"
+        }
+      ]
+    },
+    "庚辰": {
+      "pair": "甲丁",
+      "relationship": "explicit_pair",
+      "source": "U013Q-GENG-SP",
+      "section": "三春庚金",
+      "passage_id": "U013Q-GENG-SP-P16",
+      "source_line": 1033,
+      "file_line": 38,
+      "quote_start": 0,
+      "quote_end": 34,
+      "quote_sha256": "47985164607f7eb7c4b28d5a69c40bdb51495c578fdc2c04848568350006d976"
+    },
+    "庚巳": {
+      "pair": "壬戊",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-GENG-SU",
+      "section": "三夏庚金",
+      "passage_id": "U013Q-GENG-SU-P04",
+      "source_line": 1057,
+      "file_line": 14,
+      "quote_start": 0,
+      "quote_end": 24,
+      "quote_sha256": "9fef8e433c7e6d2ac780bd7d14ca80e3d525be31c3976badadad327a5535d608"
+    },
+    "庚午": {
+      "pair": "壬庚",
+      "relationship": "different_pair",
+      "source": "U013Q-GENG-SU",
+      "section": "三夏庚金",
+      "passage_id": "U013Q-GENG-SU-P06",
+      "source_line": 1061,
+      "file_line": 18,
+      "quote_start": 0,
+      "quote_end": 25,
+      "quote_sha256": "0e377e1aacbd015f113d17be11c8698e3d85f29b94b5f8a3111958c9d2b24255"
+    },
+    "庚未": {
+      "pair": "壬甲",
+      "relationship": "different_pair",
+      "source": "U013Q-GENG-SU",
+      "section": "三夏庚金",
+      "passage_id": "U013Q-GENG-SU-P09",
+      "source_line": 1066,
+      "file_line": 24,
+      "quote_start": 0,
+      "quote_end": 25,
+      "quote_sha256": "22573616e29f3cf1619d265d5e42100012c837aaa85d4052895b3d4bf1f67742"
+    },
+    "庚申": {
+      "pair": "丁甲",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-GENG-AU",
+      "section": "三秋庚金",
+      "passage_id": "U013Q-GENG-AU-P01",
+      "source_line": 1075,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 59,
+      "quote_sha256": "68173dd01da6577f8f61948447d7e871d8aaaa93ec1fd1d6a6cc0e580f3ae13d",
+      "review_note": "七月通论与土局专条给出相反次序。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-GENG-AU",
+          "section": "三秋庚金",
+          "passage_id": "U013Q-GENG-AU-P04",
+          "source_line": 1081,
+          "file_line": 14,
+          "quote_start": 0,
+          "quote_end": 11,
+          "quote_sha256": "7f7447c8228d0377d93178b7ad4177300bca7d33babecd018e11efbf9e5e3952"
+        }
+      ]
+    },
+    "庚酉": {
+      "pair": "丁甲",
+      "relationship": "chapter_context",
+      "source": "U013Q-GENG-AU",
+      "section": "三秋庚金",
+      "passage_id": "U013Q-GENG-AU-P05",
+      "source_line": 1083,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 20,
+      "quote_sha256": "501fc8827f31d17de720fd73b962e30a7c4e64acef2c65df9fafdecde0c9dcdd"
+    },
+    "庚戌": {
+      "pair": "甲壬",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-GENG-AU",
+      "section": "三秋庚金",
+      "passage_id": "U013Q-GENG-AU-P11",
+      "source_line": 1094,
+      "file_line": 28,
+      "quote_start": 0,
+      "quote_end": 34,
+      "quote_sha256": "dacb69d0cb7f214f4d9b0f6a298210d7b5779342dab63da418505b2605c26292",
+      "review_note": "甲、壬针对土厚，地支成水局时另有取用。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-GENG-AU",
+          "section": "三秋庚金",
+          "passage_id": "U013Q-GENG-AU-P13",
+          "source_line": 1098,
+          "file_line": 32,
+          "quote_start": 0,
+          "quote_end": 33,
+          "quote_sha256": "02b88ae1acc8b415d7d29b2aa46ab9519e786acef4f369500d63ea22be54c094"
+        }
+      ]
+    },
+    "庚亥": {
+      "pair": "丁丙",
+      "relationship": "chapter_context",
+      "source": "U013Q-GENG-WI",
+      "section": "三冬庚金",
+      "passage_id": "U013Q-GENG-WI-P01",
+      "source_line": 1107,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 20,
+      "quote_sha256": "1893221357623677edfadf4e37f80b745e65e67336e543c128c3f70785e0172f"
+    },
+    "庚子": {
+      "pair": "丁甲",
+      "relationship": "chapter_context",
+      "source": "U013Q-GENG-WI",
+      "section": "三冬庚金",
+      "passage_id": "U013Q-GENG-WI-P05",
+      "source_line": 1115,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 23,
+      "quote_sha256": "0e39af61451e5861eaf86fcca3ea0b23dc5ec8acf72c7ba2172c6035ac694aa4"
+    },
+    "庚丑": {
+      "pair": "丙甲",
+      "relationship": "different_pair",
+      "source": "U013Q-GENG-WI",
+      "section": "三冬庚金",
+      "passage_id": "U013Q-GENG-WI-P10",
+      "source_line": 1124,
+      "file_line": 26,
+      "quote_start": 0,
+      "quote_end": 41,
+      "quote_sha256": "c5f545ba98f06968aa7a668077b5024233cdd9c4ff166552560765423f999fc8"
+    },
+    "辛寅": {
+      "pair": "己壬",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-XIN-SP",
+      "section": "三春辛金",
+      "passage_id": "U013Q-XIN-SP-P04",
+      "source_line": 1142,
+      "file_line": 14,
+      "quote_start": 0,
+      "quote_end": 19,
+      "quote_sha256": "82c759f96b07644249ec438fbb49fb71a15ec8cd2c2c5ab96937284e6f14ddeb",
+      "review_note": "同段的先后用干与君佐称谓不同。"
+    },
+    "辛卯": {
+      "pair": "壬甲",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-XIN-SP",
+      "section": "三春辛金",
+      "passage_id": "U013Q-XIN-SP-P07",
+      "source_line": 1148,
+      "file_line": 20,
+      "quote_start": 0,
+      "quote_end": 64,
+      "quote_sha256": "8cbf9a0d6bba42697f9240ebaafa0655a54e89619184c3ffd262edab8ed145c0"
+    },
+    "辛辰": {
+      "pair": "壬甲",
+      "relationship": "explicit_pair",
+      "source": "U013Q-XIN-SP",
+      "section": "三春辛金",
+      "passage_id": "U013Q-XIN-SP-P14",
+      "source_line": 1160,
+      "file_line": 34,
+      "quote_start": 0,
+      "quote_end": 25,
+      "quote_sha256": "7a87be4c625ba1e11250c36f3a0498dc049bb3520f08399da9283ea81c50932e"
+    },
+    "辛巳": {
+      "pair": "壬庚",
+      "relationship": "chapter_context",
+      "source": "U013Q-XIN-SU",
+      "section": "三夏辛金",
+      "passage_id": "U013Q-XIN-SU-P01",
+      "source_line": 1171,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 24,
+      "quote_sha256": "f442719b37f63e7f06a47c393832a40edec65e0f40767c058c4d6eb5afec9b6e"
+    },
+    "辛午": {
+      "pair": "壬己",
+      "relationship": "chapter_context",
+      "source": "U013Q-XIN-SU",
+      "section": "三夏辛金",
+      "passage_id": "U013Q-XIN-SU-P05",
+      "source_line": 1179,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 70,
+      "quote_sha256": "c0ab40ee8ac55668e10e9380542714369d766c1a72e2e34ae7c4e62d8ce0f6c9"
+    },
+    "辛未": {
+      "pair": "壬庚",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-XIN-SU",
+      "section": "三夏辛金",
+      "passage_id": "U013Q-XIN-SU-P09",
+      "source_line": 1186,
+      "file_line": 24,
+      "quote_start": 0,
+      "quote_end": 30,
+      "quote_sha256": "caa868e642cbfe9c0834a9f2d3f9ddf3cbeecbb8a90f1ec4be0cfd7f5e1e7179",
+      "review_note": "本段随后根据甲、庚、戊、己的情况分别讨论，末句另作归纳。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-XIN-SU",
+          "section": "三夏辛金",
+          "passage_id": "U013Q-XIN-SU-P09",
+          "source_line": 1186,
+          "file_line": 24,
+          "quote_start": 133,
+          "quote_end": 156,
+          "quote_sha256": "62fb8ed803ee3e96eaec391840bc57b1ab5dd122ab71327725107419935b6cec"
+        }
+      ]
+    },
+    "辛申": {
+      "pair": "壬甲",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-XIN-AU",
+      "section": "三秋辛金",
+      "passage_id": "U013Q-XIN-AU-P03",
+      "source_line": 1199,
+      "file_line": 12,
+      "quote_start": 0,
+      "quote_end": 45,
+      "quote_sha256": "51992c56fab9fa6409d393d920437c1961024d2247ac185d4c0ca2c15e312af1"
+    },
+    "辛酉": {
+      "pair": "壬甲",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-XIN-AU",
+      "section": "三秋辛金",
+      "passage_id": "U013Q-XIN-AU-P05",
+      "source_line": 1203,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 66,
+      "quote_sha256": "a78b46cf30eaf7c0f32d328d420fc05c922725d0459c7ad39137ac26e752e46f"
+    },
+    "辛戌": {
+      "pair": "壬甲",
+      "relationship": "explicit_pair",
+      "source": "U013Q-XIN-AU",
+      "section": "三秋辛金",
+      "passage_id": "U013Q-XIN-AU-P14",
+      "source_line": 1220,
+      "file_line": 34,
+      "quote_start": 0,
+      "quote_end": 30,
+      "quote_sha256": "d6f398233192a0647bca8818e6bcaf53464e1c61147766ed652c61c9e3ebce06"
+    },
+    "辛亥": {
+      "pair": "丙壬",
+      "relationship": "different_order",
+      "source": "U013Q-XIN-WI",
+      "section": "三冬辛金",
+      "passage_id": "U013Q-XIN-WI-P01",
+      "source_line": 1238,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 43,
+      "quote_sha256": "93ec86e7218f30dc4fce04af2e8f3e1546f72ee29d534fd018c7d7fb567a08ee"
+    },
+    "辛子": {
+      "pair": "丙壬",
+      "relationship": "chapter_context",
+      "source": "U013Q-XIN-WI",
+      "section": "三冬辛金",
+      "passage_id": "U013Q-XIN-WI-P04",
+      "source_line": 1244,
+      "file_line": 14,
+      "quote_start": 0,
+      "quote_end": 55,
+      "quote_sha256": "6f9ff3f5851f76c31a1aa0b87f5250d3d0b348adbae1ea8a8d224ad4e53e554c"
+    },
+    "辛丑": {
+      "pair": "丙壬",
+      "relationship": "explicit_pair",
+      "source": "U013Q-XIN-WI",
+      "section": "三冬辛金",
+      "passage_id": "U013Q-XIN-WI-P08",
+      "source_line": 1251,
+      "file_line": 22,
+      "quote_start": 0,
+      "quote_end": 30,
+      "quote_sha256": "1db381305369fbfe95e73fb33998bf2f13825718af789a40bfa154f2152a901f"
+    },
+    "壬寅": {
+      "pair": "庚丙",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-REN-SP",
+      "section": "三春壬水",
+      "passage_id": "U013Q-REN-SP-P02",
+      "source_line": 1281,
+      "file_line": 10,
+      "quote_start": 0,
+      "quote_end": 25,
+      "quote_sha256": "ff05c28391ca38485bcfb832d26cf6a3c796280c7ffc7e8c72cb71bcf3eabc32"
+    },
+    "壬卯": {
+      "pair": "庚戊",
+      "relationship": "different_pair",
+      "source": "U013Q-REN-SP",
+      "section": "三春壬水",
+      "passage_id": "U013Q-REN-SP-P07",
+      "source_line": 1291,
+      "file_line": 20,
+      "quote_start": 0,
+      "quote_end": 43,
+      "quote_sha256": "44a8474b794948170ed172f7187905123a8daa84910e9c4b61d55750300f9cea"
+    },
+    "壬辰": {
+      "pair": "甲庚",
+      "relationship": "explicit_pair",
+      "source": "U013Q-REN-SP",
+      "section": "三春壬水",
+      "passage_id": "U013Q-REN-SP-P12",
+      "source_line": 1300,
+      "file_line": 30,
+      "quote_start": 0,
+      "quote_end": 31,
+      "quote_sha256": "4b7929625611ff48fb07b843b786a6f968ee8a995c45e4eb129d44412194cce7"
+    },
+    "壬巳": {
+      "pair": "壬辛",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-REN-SU",
+      "section": "三夏壬水",
+      "passage_id": "U013Q-REN-SU-P01",
+      "source_line": 1311,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 42,
+      "quote_sha256": "eb18b1b19d279fe9e97b6c020b470d993bdc88eb3047e71953087ecc9723b42a",
+      "review_note": "同句既列壬、辛的取用先后，又另称庚作辅助。"
+    },
+    "壬午": {
+      "pair": "庚癸",
+      "relationship": "different_order",
+      "source": "U013Q-REN-SU",
+      "section": "三夏壬水",
+      "passage_id": "U013Q-REN-SU-P07",
+      "source_line": 1323,
+      "file_line": 20,
+      "quote_start": 0,
+      "quote_end": 34,
+      "quote_sha256": "ec49d80321e1bc536bb6b3617693cda14f643c2f931f42f54ece219362c9cc68"
+    },
+    "壬未": {
+      "pair": "辛甲",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-REN-SU",
+      "section": "三夏壬水",
+      "passage_id": "U013Q-REN-SU-P11",
+      "source_line": 1330,
+      "file_line": 28,
+      "quote_start": 0,
+      "quote_end": 44,
+      "quote_sha256": "d053eee3702352b20ba5a4c9ceccad36e9882db6c9b1eb52b3d11dfec070f3c8",
+      "review_note": "原段两次列举取用时，癸和甲所在次序不同。"
+    },
+    "壬申": {
+      "pair": "戊丁",
+      "relationship": "explicit_pair",
+      "source": "U013Q-REN-AU",
+      "section": "三秋壬水",
+      "passage_id": "U013Q-REN-AU-P04",
+      "source_line": 1343,
+      "file_line": 14,
+      "quote_start": 0,
+      "quote_end": 15,
+      "quote_sha256": "3769008a288eab321687fda7628a6f291dbe35a45a5d2190215cafec5dc12d7c"
+    },
+    "壬酉": {
+      "pair": "甲庚",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-REN-AU",
+      "section": "三秋壬水",
+      "passage_id": "U013Q-REN-AU-P10",
+      "source_line": 1354,
+      "file_line": 26,
+      "quote_start": 0,
+      "quote_end": 15,
+      "quote_sha256": "81d9cd74b9595bb96eeddff49938761a1227788f42d5de4d946f8023114c7a82",
+      "review_note": "同一月论的用金与甲木缺席有关；另一种支组合还会转为用戊。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-REN-AU",
+          "section": "三秋壬水",
+          "passage_id": "U013Q-REN-AU-P09",
+          "source_line": 1353,
+          "file_line": 24,
+          "quote_start": 0,
+          "quote_end": 25,
+          "quote_sha256": "48727b8f41a0538a488f9a4fd75c91d9d6c99b773934e5cc40ce367945079d70"
+        },
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-REN-AU",
+          "section": "三秋壬水",
+          "passage_id": "U013Q-REN-AU-P07",
+          "source_line": 1349,
+          "file_line": 20,
+          "quote_start": 0,
+          "quote_end": 21,
+          "quote_sha256": "8fa7c043f3b3a465dea8f876b1cf2c4554bc2d158d4de6d15f02af4aeb749ad9"
+        }
+      ]
+    },
+    "壬戌": {
+      "pair": "甲丙",
+      "relationship": "explicit_pair",
+      "source": "U013Q-REN-AU",
+      "section": "三秋壬水",
+      "passage_id": "U013Q-REN-AU-P14",
+      "source_line": 1362,
+      "file_line": 34,
+      "quote_start": 0,
+      "quote_end": 15,
+      "quote_sha256": "04ae56441b3e1a5ed13ec5cf75e0c11418d6c281d31fa25736795ff73dafd60e"
+    },
+    "壬亥": {
+      "pair": "戊丙",
+      "relationship": "chapter_context",
+      "source": "U013Q-REN-WI",
+      "section": "三冬壬水",
+      "passage_id": "U013Q-REN-WI-P01",
+      "source_line": 1369,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 61,
+      "quote_sha256": "44b636a0c35d4224fcfaece0e564a682cc04a7f2012694ea374273136a8ee68a",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-REN-WI",
+          "section": "三冬壬水",
+          "passage_id": "U013Q-REN-WI-P03",
+          "source_line": 1373,
+          "file_line": 12,
+          "quote_start": 37,
+          "quote_end": 52,
+          "quote_sha256": "52b2be78b27a6da37f0a237de51850d345a1f9d80f090bcf9eb3d2c068a8626b"
+        }
+      ],
+      "review_note": "十月专段并列戊、丙，未明确指定二者的尊佐次序。"
+    },
+    "壬子": {
+      "pair": "戊丙",
+      "relationship": "explicit_pair",
+      "source": "U013Q-REN-WI",
+      "section": "三冬壬水",
+      "passage_id": "U013Q-REN-WI-P05",
+      "source_line": 1377,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 36,
+      "quote_sha256": "259000f958d61c72a7de1d7692a03893c1b232dabe2fbc24bc56609148958481"
+    },
+    "壬丑": {
+      "pair": "丙甲",
+      "relationship": "chapter_context",
+      "source": "U013Q-REN-WI",
+      "section": "三冬壬水",
+      "passage_id": "U013Q-REN-WI-P14",
+      "source_line": 1394,
+      "file_line": 34,
+      "quote_start": 0,
+      "quote_end": 24,
+      "quote_sha256": "5136c6a66b86f49143de4b33ecbf87cdd9c2dd4c987429fd70d69a879e873db6"
+    },
+    "癸寅": {
+      "pair": "辛丙",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-GUI-SP",
+      "section": "三春癸水",
+      "passage_id": "U013Q-GUI-SP-P01",
+      "source_line": 1404,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 50,
+      "quote_sha256": "6e856713e7973c3e738f5a9db528a5990b82f7a0015267e1ec0ab63a294d2150",
+      "review_note": "同月另一段以庚列在辛之后，并另外论丙。",
+      "other_passages": [
+        {
+          "relationship": "conditional_or_variant",
+          "source": "U013Q-GUI-SP",
+          "section": "三春癸水",
+          "passage_id": "U013Q-GUI-SP-P04",
+          "source_line": 1410,
+          "file_line": 14,
+          "quote_start": 0,
+          "quote_end": 21,
+          "quote_sha256": "5d11339bacd30d61060fe346e7250db5f90c039a820b83d3ae937e2f49fe798e"
+        }
+      ]
+    },
+    "癸卯": {
+      "pair": "庚辛",
+      "relationship": "explicit_pair",
+      "source": "U013Q-GUI-SP",
+      "section": "三春癸水",
+      "passage_id": "U013Q-GUI-SP-P06",
+      "source_line": 1414,
+      "file_line": 18,
+      "quote_start": 0,
+      "quote_end": 32,
+      "quote_sha256": "4a39a59ff110b4674cfb82bb64278bf82c0367f204437a512e5b4644cb983a60"
+    },
+    "癸辰": {
+      "pair": "丙辛",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-GUI-SP",
+      "section": "三春癸水",
+      "passage_id": "U013Q-GUI-SP-P09",
+      "source_line": 1419,
+      "file_line": 24,
+      "quote_start": 0,
+      "quote_end": 48,
+      "quote_sha256": "dff047956ac632dd71d060075b3558c8493da7d4c9aea831b14642f2adff25e4"
+    },
+    "癸巳": {
+      "pair": "辛壬",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-GUI-SU",
+      "section": "三夏癸水",
+      "passage_id": "U013Q-GUI-SU-P01",
+      "source_line": 1430,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 42,
+      "quote_sha256": "f0dc251b8420f603e1185bb3b7da25341dddc2f0acae93c60d799300aa27b4d3"
+    },
+    "癸午": {
+      "pair": "庚壬",
+      "relationship": "chapter_context",
+      "source": "U013Q-GUI-SU",
+      "section": "三夏癸水",
+      "passage_id": "U013Q-GUI-SU-P03",
+      "source_line": 1434,
+      "file_line": 12,
+      "quote_start": 0,
+      "quote_end": 65,
+      "quote_sha256": "29971c56f1752bd22eef1dc0e5bfe676adada0fd093722efb1f391d193922bb0"
+    },
+    "癸未": {
+      "pair": "庚辛",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-GUI-SU",
+      "section": "三夏癸水",
+      "passage_id": "U013Q-GUI-SU-P06",
+      "source_line": 1439,
+      "file_line": 18,
+      "quote_start": 0,
+      "quote_end": 77,
+      "quote_sha256": "19e7b8f85645d22d54887a0e0e30d59e6274870d41b331ae22a1843095411c65"
+    },
+    "癸申": {
+      "pair": "丁甲",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-GUI-AU",
+      "section": "三秋癸水",
+      "passage_id": "U013Q-GUI-AU-P01",
+      "source_line": 1446,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 83,
+      "quote_sha256": "2eaa4672089a46231f64f0059a193f704d4f0ea067e4db46a1030562b5ea2956"
+    },
+    "癸酉": {
+      "pair": "辛丙",
+      "relationship": "explicit_pair",
+      "source": "U013Q-GUI-AU",
+      "section": "三秋癸水",
+      "passage_id": "U013Q-GUI-AU-P04",
+      "source_line": 1452,
+      "file_line": 14,
+      "quote_start": 0,
+      "quote_end": 34,
+      "quote_sha256": "14ef6bc5e53c87076cf8a8260306c48c2fb9285767a5210f69c3bda9e5ea6411"
+    },
+    "癸戌": {
+      "pair": "辛甲",
+      "relationship": "conditional_or_variant",
+      "source": "U013Q-GUI-AU",
+      "section": "三秋癸水",
+      "passage_id": "U013Q-GUI-AU-P07",
+      "source_line": 1457,
+      "file_line": 20,
+      "quote_start": 0,
+      "quote_end": 68,
+      "quote_sha256": "bf8d4da9adf1a1c0d7eab6e6c3e177db99498e6039fd352fe5b0f9b302870824"
+    },
+    "癸亥": {
+      "pair": "丙庚",
+      "relationship": "different_pair",
+      "source": "U013Q-GUI-WI",
+      "section": "三冬癸水",
+      "passage_id": "U013Q-GUI-WI-P01",
+      "source_line": 1466,
+      "file_line": 8,
+      "quote_start": 0,
+      "quote_end": 30,
+      "quote_sha256": "24dcf24837a54352727eefb8609b5e60beb439ff4987199df3aeb868b6022a8f"
+    },
+    "癸子": {
+      "pair": "丙辛",
+      "relationship": "explicit_pair",
+      "source": "U013Q-GUI-WI",
+      "section": "三冬癸水",
+      "passage_id": "U013Q-GUI-WI-P05",
+      "source_line": 1474,
+      "file_line": 16,
+      "quote_start": 0,
+      "quote_end": 48,
+      "quote_sha256": "211cb8c0a377b902b009ddb060c7feb6ac91a5806b27eadb19807b6eed687acf"
+    },
+    "癸丑": {
+      "pair": "丙辛",
+      "relationship": "chapter_context",
+      "source": "U013Q-GUI-WI",
+      "section": "三冬癸水",
+      "passage_id": "U013Q-GUI-WI-P10",
+      "source_line": 1483,
+      "file_line": 26,
+      "quote_start": 0,
+      "quote_end": 61,
+      "quote_sha256": "0f04765a3631cb0762233336d4e0e856f0e52211a848c3d7680450c8e873641c"
+    }
+  }
+}

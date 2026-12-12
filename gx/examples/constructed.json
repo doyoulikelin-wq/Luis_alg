@@ -1,0 +1,6 @@
+{
+  "schema": "gx-universal-input-2.1",
+  "input_origin": "constructed_test",
+  "pillars": ["甲子", "丙寅", "甲子", "甲子", "乙卯", "丙午", "庚寅", "甲子", "甲子"],
+  "k": 1
+}

@@ -1,0 +1,1203 @@
+{
+  "works": [
+    {
+      "id": "ziping-zhenquan",
+      "title": "子平真诠",
+      "kind": "book",
+      "coverage": "full",
+      "note": "上海世界图书馆发行本含原书正文及同册附编《伟人星命录》《民国万年历》，卷尾有刊记。另有同书不同录本与逐章文字。",
+      "editions": [
+        {
+          "title": "上海世界图书馆发行本",
+          "items": [
+            {
+              "path": "outputs/Part1_整盘取用与算法解释_研究增量_rev180/06_原典/子平真诠_上海世界图书馆发行本_NLC所藏_年代未定.pdf",
+              "label": "秘本子平真诠及两种附编 · 合订影印本",
+              "coverage": "full",
+              "note": "287 页。可见原书题名、原序、正文；同册附编《伟人星命录》见 PDF 133、145、157，《民国万年历》见 PDF 169 至285等页（版心题“新增万年书”），286 为刊记。"
+            }
+          ]
+        },
+        {
+          "title": "上海世界图书馆本 · 校读文本",
+          "items": [
+            {
+              "path": "档案原文/子平真诠 · 論十得時不旺失時不弱（影印本繁体录文）.txt",
+              "label": "论十得时不旺失时不弱",
+              "coverage": "full",
+              "note": "与已收《子平真诠》同本；项目手工转录；旧时误抄排除。PDF 21–23。"
+            }
+          ]
+        },
+        {
+          "title": "常先·易古籍书库 · 网页录文",
+          "items": [
+            {
+              "path": "work/rev61_food_finance/root_source_web_read_receipt.txt",
+              "label": "两章合存的原文件",
+              "coverage": "partial",
+              "note": "保留同一网站的两篇章内录文，按一条合存原件关联。"
+            },
+            {
+              "path": "work/rev61_food_finance/source_web_read_receipt.txt",
+              "label": "五章合存的原文件",
+              "coverage": "partial",
+              "note": "保留同一网站的五篇章内录文，部分章次有缺段。"
+            },
+            {
+              "path": "档案原文/子平真诠 · 论十得时不旺失时不弱（常先网页录文）.txt",
+              "label": "论十得时不旺失时不弱",
+              "coverage": "full",
+              "note": "网页标示的全部正文段均存档（交付保存 3/3 段）。已列两份网页汇存的一章；对应已收上海世界图书馆本"
+            },
+            {
+              "path": "档案原文/子平真诠 · 论用神格局高低（常先网页录文）.txt",
+              "label": "论用神格局高低",
+              "coverage": "full",
+              "note": "网页标示的全部正文段均存档（交付保存 7/7 段）。已列两份网页汇存的一章；对应已收上海世界图书馆本"
+            },
+            {
+              "path": "档案原文/子平真诠 · 论食神（常先网页录文）.txt",
+              "label": "论食神",
+              "coverage": "partial",
+              "note": "仅存正文节录（交付保存 11/12 段）。已列两份网页汇存的一章；对应已收上海世界图书馆本"
+            },
+            {
+              "path": "档案原文/子平真诠 · 论伤官（常先网页录文）.txt",
+              "label": "论伤官",
+              "coverage": "partial",
+              "note": "仅存正文节录（交付保存 6/10 段）。已列两份网页汇存的一章；对应已收上海世界图书馆本"
+            },
+            {
+              "path": "档案原文/子平真诠 · 论财取运（常先网页录文）.txt",
+              "label": "论财取运",
+              "coverage": "full",
+              "note": "网页标示的全部正文段均存档（交付保存 7/7 段）。已列两份网页汇存的一章；对应已收上海世界图书馆本"
+            },
+            {
+              "path": "档案原文/子平真诠 · 论用神成败救应（常先网页录文）.txt",
+              "label": "论用神成败救应",
+              "coverage": "full",
+              "note": "网页标示的全部正文段均存档（交付保存 5/5 段）。已列两份网页汇存的一章；对应已收上海世界图书馆本"
+            },
+            {
+              "path": "档案原文/子平真诠 · 论用精配气候得失（常先网页录文）.txt",
+              "label": "论用精配气候得失",
+              "coverage": "partial",
+              "note": "仅存正文节录（交付保存 6/9 段）。已列两份网页汇存的一章；对应已收上海世界图书馆本"
+            },
+            {
+              "path": "档案原文/《子平真诠》论建禄月刦（常先·易古籍书库录文）〔网页存本节录〕.txt",
+              "label": "论建禄月刦",
+              "coverage": "full",
+              "note": "网页页首列 12 个正文段，所存阅读件逐段可数 12 段。此项范围以该版本本章为单位。"
+            },
+            {
+              "path": "档案原文/《子平真诠》论行动 · 世界图书馆本（常先录文）〔网页存本节录〕.txt",
+              "label": "论行动",
+              "coverage": "partial",
+              "note": "网页页首列 14 个正文段，所存阅读件逐段可数 13 段。此项范围以该版本本章为单位。"
+            },
+            {
+              "path": "档案原文/《子平真诠》论杂格·世界图书馆本（常先录文）〔网页存本节录〕.txt",
+              "label": "论杂格",
+              "coverage": "full",
+              "note": "网页页首列 15 个正文段，所存阅读件逐段可数 15 段。此项范围以该版本本章为单位。"
+            }
+          ]
+        },
+        {
+          "title": "常先·易古籍书库 · 古代原文提取本",
+          "items": [
+            {
+              "path": "档案原文/《子平真诠》论行运 · 古代原文提取本（常先录文）〔网页存本节录〕.txt",
+              "label": "论行运",
+              "coverage": "full",
+              "note": "网页页首列 13 个正文段，所存阅读件逐段可数 13 段。此项范围以该版本本章为单位。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ziping-zhenquan-pingzhu",
+      "title": "子平真诠评注",
+      "kind": "book",
+      "coverage": "partial",
+      "note": "徐乐吾评注本作为独立注著归目。留存两个电子版本的若干章节、序例与页段。",
+      "editions": [
+        {
+          "title": "时者典籍电子录文",
+          "items": [
+            {
+              "path": "档案原文/《子平真诠评注》卷五·格局例证（时者典籍）〔网页存本节录〕.txt",
+              "label": "《子平真诠评注》卷五·格局例证（时者典籍）",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            },
+            {
+              "path": "档案原文/《子平真诠评注》卷五·论食神及其取运（时者典籍）〔网页存本节录〕.txt",
+              "label": "《子平真诠评注》卷五·论食神及其取运（时者典籍）",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            }
+          ]
+        },
+        {
+          "title": "电子排印本 · PDF 网页存文",
+          "items": [
+            {
+              "path": "档案原文/《子平真诠评注》序与凡例（电子排印本）〔网页存本节录〕.txt",
+              "label": "《子平真诠评注》序与凡例（电子排印本）",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            },
+            {
+              "path": "档案原文/《子平真诠评注》电子排印本 · PDF第83–85页及114–117页节录〔网页存本节录〕.txt",
+              "label": "《子平真诠评注》电子排印本 · PDF第83–85页及114–117页节录",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            },
+            {
+              "path": "档案原文/《子平真诠评注》电子排印本 · 正官、财、偏官等页段〔网页存本节录〕.txt",
+              "label": "《子平真诠评注》电子排印本 · 正官、财、偏官等页段",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sanming-tonghui",
+      "title": "三命通会",
+      "kind": "book",
+      "coverage": "full",
+      "note": "两份扫描合齐全书十二卷。94145 收卷一至三、七至九；42998 收卷四至六、十至十二。原书卷一至卷十二均按版心核见，末有卷十二终与刊记。",
+      "editions": [
+        {
+          "title": "上海文明书局印行本 · 国图藏",
+          "items": [
+            {
+              "path": "work/rev244_public_source_downloads/NLC416-13jh000156-94145.pdf",
+              "label": "第一册 · 卷一至三、七至九（94145）",
+              "coverage": "partial",
+              "note": "上海文明书局印行。455页，收卷一至三、七至九。版心核见 PDF 20、80、155、215、275、365；PDF 452 为卷九终。"
+            },
+            {
+              "path": "work/rev219_reforming_metal_whole_research/source/NLC416-13jh000624-42998.pdf",
+              "label": "第二册 · 卷四至六、十至十二（42998）",
+              "coverage": "partial",
+              "note": "上海文明书局印行。345页，收卷四至六、十至十二。版心核见 PDF 5、65、125、200、245、305；PDF 343 为卷十二终。"
+            },
+            {
+              "path": "档案原文/《三命通会》卷六·从革（国图42998影印转录，含校读注）.txt",
+              "label": "卷六 · 从革（含校读注）",
+              "coverage": "partial",
+              "note": "影印本附属原文转录，含原交付的字形校读注"
+            }
+          ]
+        },
+        {
+          "title": "识典古籍 · 电子录文",
+          "items": [
+            {
+              "path": "档案原文/《三命通会》论十干化气（识典古籍录文）〔网页存本节录〕.txt",
+              "label": "论十干化气",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            }
+          ]
+        },
+        {
+          "title": "四库全书本 · 未标点录文",
+          "items": [
+            {
+              "path": "档案原文/《三命通会》四库全书本卷二·河图洪范五行、天干阴阳生死及地支〔网页存本节录〕.txt",
+              "label": "《三命通会》四库全书本卷二·河图洪范五行、天干阴阳生死及地支",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            },
+            {
+              "path": "档案原文/《三命通会》四库全书本卷二·十干化气与逐月理化〔网页存本节录〕.txt",
+              "label": "《三命通会》四库全书本卷二·十干化气与逐月理化",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            }
+          ]
+        },
+        {
+          "title": "维基文库 · 标点录文",
+          "items": [
+            {
+              "path": "档案原文/《三命通会》卷二·论天干阴阳生死（维基文库标点录文）〔网页存本节录〕.txt",
+              "label": "《三命通会》卷二·论天干阴阳生死（维基文库标点录文）",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            },
+            {
+              "path": "档案原文/《三命通会》卷二·太岁、岁运与十干化合等（维基文库标点录文）〔网页存本节录〕.txt",
+              "label": "《三命通会》卷二·太岁、岁运与十干化合等（维基文库标点录文）",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ditiansui-chanwei",
+      "title": "滴天髓阐微",
+      "kind": "book",
+      "coverage": "full",
+      "note": "交付任氏《滴天髓阐微》四卷影印本，可读至卷四“贞元”结尾。另有两个网页录文版本。",
+      "editions": [
+        {
+          "title": "民国影印本",
+          "items": [
+            {
+              "path": "work/rev248_follow_primary_and_Ren_source/SSID-11335994_滴天髓闡微.pdf",
+              "label": "1947年影印本 · 卷一至卷四",
+              "coverage": "full",
+              "note": "民国三十六年（1947）版权页可见，卷四末章“贞元”结束于 PDF 513，卷后电子目录亦止于“贞元”。"
+            }
+          ]
+        },
+        {
+          "title": "劝学网录文",
+          "items": [
+            {
+              "path": "档案原文/《滴天髓阐微》下篇·从象（劝学网录文）〔网页存本节录〕.txt",
+              "label": "下篇 · 从象",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            }
+          ]
+        },
+        {
+          "title": "维基文库录文",
+          "items": [
+            {
+              "path": "档案原文/《滴天髓阐微》任氏曰及命例（维基文库卷上录文）〔网页存本节录〕.txt",
+              "label": "卷上 · 任氏曰及命例",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mingli-yueyan",
+      "title": "命理约言",
+      "kind": "book",
+      "coverage": "full",
+      "note": "题名页为《精选命理约言》，正文终至《辩讹》诸篇，继有刊记与末页。全本指这部精选刊本。",
+      "editions": [
+        {
+          "title": "扫描本",
+          "items": [
+            {
+              "path": "work/mingli_yueyan_reference.pdf",
+              "label": "精选命理约言 · 185页影印",
+              "coverage": "full",
+              "note": "题名页为《精选命理约言》，正文终至《辩讹》诸篇，继有刊记与末页。全本指这部精选刊本。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gensuifengshen",
+      "title": "跟着《封神》去打卡",
+      "kind": "article",
+      "coverage": "full",
+      "note": "文章刊在同一张“漫游世界”第14版，版头、正文与配图完整。可读该篇整版，未交付整期报纸。",
+      "editions": [
+        {
+          "title": "报纸版面 · 漫游世界",
+          "items": [
+            {
+              "path": "work/rev273_national_region_source_batch/source_research/People_fcyym_20230901_page14.pdf",
+              "label": "跟着《封神》去打卡 · 第14版原版",
+              "coverage": "full",
+              "note": "文章刊在同一张“漫游世界”第14版，版头、正文与配图完整。可读该篇整版，未交付整期报纸。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "zhongguo-dabaike-dili",
+      "title": "中国大百科全书·中国地理",
+      "kind": "book",
+      "coverage": "unverified",
+      "note": "该1127页电子重排文件题“中国地理”，正文从A的“阿城市”至Z的“左营区”末署吴壮达，卷尾空页。是否完整复现原印本条目和图版待核。",
+      "editions": [
+        {
+          "title": "地理资料重排本",
+          "items": [
+            {
+              "path": "work/rev273_national_region_source_batch/source_research/Qinghai_encyclopedia_reflow.pdf",
+              "label": "中国地理 · A至Z电子重排文件",
+              "coverage": "unverified",
+              "note": "该1127页电子重排文件题“中国地理”，正文从A的“阿城市”至Z的“左营区”末署吴壮达，卷尾空页。是否完整复现原印本条目和图版待核。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tianxia-jiuzhou-sohu",
+      "title": "中国古代“天下九州”是怎么来的？你的老家在哪个州？",
+      "kind": "article",
+      "coverage": "full",
+      "note": "交付保存了搜狐原始 HTML。",
+      "editions": [
+        {
+          "title": "搜狐 · 原始网页",
+          "items": [
+            {
+              "path": "work/rev330_modern_seven_region_source_data/source/Sohu2020_GD_HK_MO_candidate_raw.html",
+              "label": "中国古代“天下九州”是怎么来的？你的老家在哪个州？",
+              "coverage": "full",
+              "note": "交付保存了搜狐原始 HTML。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fujian-lanting",
+      "title": "福建在蓝厅等你！",
+      "kind": "article",
+      "coverage": "full",
+      "note": "福州新闻网文章的全文文本留存。",
+      "editions": [
+        {
+          "title": "福州新闻网 · 正文存档",
+          "items": [
+            {
+              "path": "work/rev70_region_Rn_source_increment/source/FJ_complete_article_web_extract_snapshot.txt",
+              "label": "福建在蓝厅等你！",
+              "coverage": "full",
+              "note": "福州新闻网文章的全文文本留存。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nlsat-ijcar-2012",
+      "title": "Solving Nonlinear Arithmetic · IJCAR 2012 会议演示",
+      "kind": "other",
+      "coverage": "full",
+      "note": "Dejan Jovanović 与 Leonardo de Moura 在 IJCAR 2012 的 31 页演示稿。题名页至末页“Future Work”均在档。",
+      "editions": [
+        {
+          "title": "IJCAR 2012 · 报告幻灯片",
+          "items": [
+            {
+              "path": "work/rev325_Qianlong_directed_clash/reference_only_material/NLSat_IJCAR2012_primary_author.pdf",
+              "label": "Solving Nonlinear Arithmetic · 31页演示稿",
+              "coverage": "full",
+              "note": "Dejan Jovanović 与 Leonardo de Moura 在 IJCAR 2012 的 31 页演示稿。题名页至末页“Future Work”均在档。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "programming-z3",
+      "title": "Programming Z3",
+      "kind": "article",
+      "coverage": "full",
+      "note": "由作者编写的技术教程，存有完整 HTML 文档。",
+      "editions": [
+        {
+          "title": "官方在线教程",
+          "items": [
+            {
+              "path": "work/rev325_Qianlong_directed_clash/reference_only_material/Programming_Z3_official.html",
+              "label": "Programming Z3",
+              "coverage": "full",
+              "note": "由作者编写的技术教程，存有完整 HTML 文档。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "z3-arithmetic",
+      "title": "Z3 Arithmetic",
+      "kind": "other",
+      "coverage": "full",
+      "note": "Z3 官方指南中专论算术的页面，按独立技术说明归目。",
+      "editions": [
+        {
+          "title": "Z3 官方指南",
+          "items": [
+            {
+              "path": "work/rev325_Qianlong_directed_clash/reference_only_material/Z3_Arithmetic_official_guide.html",
+              "label": "Z3 Arithmetic",
+              "coverage": "full",
+              "note": "Z3 官方指南中专论算术的页面，按独立技术说明归目。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "geonames-about",
+      "title": "GeoNames 地名数据库来源说明",
+      "kind": "other",
+      "coverage": "full",
+      "note": "保存 GeoNames 官方 About 页面。",
+      "editions": [
+        {
+          "title": "GeoNames · HTML 原文件",
+          "items": [
+            {
+              "path": "work/rev67_national_region_points/source/GeoNames_about.html",
+              "label": "GeoNames 地名数据库来源说明",
+              "coverage": "full",
+              "note": "保存 GeoNames 官方 About 页面。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "geonames-readme",
+      "title": "GeoNames 地名资料摘取文件说明",
+      "kind": "other",
+      "coverage": "full",
+      "note": "保存 GeoNames 官方发布的数据字段和文件格式说明。",
+      "editions": [
+        {
+          "title": "GeoNames · 官方说明文本",
+          "items": [
+            {
+              "path": "work/rev67_national_region_points/source/readme.txt",
+              "label": "GeoNames 地名资料摘取文件说明",
+              "coverage": "full",
+              "note": "保存 GeoNames 官方发布的数据字段和文件格式说明。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shangshu",
+      "title": "尚书",
+      "kind": "book",
+      "coverage": "partial",
+      "note": "存《禹贡》的九州、导山导水及治绩等段落。",
+      "editions": [
+        {
+          "title": "维基文库录文",
+          "items": [
+            {
+              "path": "档案原文/《尚书·禹贡》九州、导山导水与治绩〔网页存本节录〕.txt",
+              "label": "禹贡",
+              "coverage": "partial",
+              "note": "存《禹贡》的九州、导山导水及治绩等段落。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qingshigao",
+      "title": "清史稿",
+      "kind": "book",
+      "coverage": "partial",
+      "note": "留存地理志和藩部传三个卷次的段落。",
+      "editions": [
+        {
+          "title": "维基文库录文",
+          "items": [
+            {
+              "path": "档案原文/《清史稿》卷五十七·地理四·黑龙江〔网页存本节录〕.txt",
+              "label": "卷五十七 · 地理四 · 黑龙江",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            },
+            {
+              "path": "档案原文/《清史稿》卷八十·地理二十七·西藏〔网页存本节录〕.txt",
+              "label": "卷八十 · 地理二十七 · 西藏",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            },
+            {
+              "path": "档案原文/《清史稿》卷五百二十五·藩部八·西藏〔网页存本节录〕.txt",
+              "label": "卷五百二十五 · 藩部八 · 西藏",
+              "coverage": "partial",
+              "note": "有来源的网页录文节录"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dagong-2022",
+      "title": "陕文投主体与相关债项2022年度跟踪评级报告",
+      "kind": "other",
+      "coverage": "partial",
+      "note": "大公国际资信评估报告，保留陕西地域文化段四行。",
+      "editions": [
+        {
+          "title": "2022年报告 · 网页留存",
+          "items": [
+            {
+              "path": "档案原文/《陕文投主体与相关债项2022年度跟踪评级报告》陕西地域文化段〔网页存本节录〕.txt",
+              "label": "陕文投主体与相关债项2022年度跟踪评级报告",
+              "coverage": "partial",
+              "note": "大公国际资信评估报告，保留陕西地域文化段四行。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "zhuhaidelu",
+      "title": "珠海的路",
+      "kind": "book",
+      "coverage": "partial",
+      "note": "杨长征、郑柳婷、王瑶、周运清著。保存修订版的书名页及部分原文。",
+      "editions": [
+        {
+          "title": "羊城晚报出版社 · 修订版",
+          "items": [
+            {
+              "path": "档案原文/杨长征等《珠海的路》修订版〔网页存本节录〕.txt",
+              "label": "珠海的路",
+              "coverage": "partial",
+              "note": "杨长征、郑柳婷、王瑶、周运清著。保存修订版的书名页及部分原文。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "guizhou-tongzhi",
+      "title": "贵州通志",
+      "kind": "book",
+      "coverage": "partial",
+      "note": "存卷首序文与志例的段落。",
+      "editions": [
+        {
+          "title": "卷首网页录文",
+          "items": [
+            {
+              "path": "档案原文/《贵州通志》卷首·序文与志例〔网页存本节录〕.txt",
+              "label": "贵州通志",
+              "coverage": "partial",
+              "note": "存卷首序文与志例的段落。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "xiashang-shihua",
+      "title": "夏商史话",
+      "kind": "book",
+      "coverage": "partial",
+      "note": "交付孟世凯《夏商史话》连载第03篇的文字全文。原书仅该选文。",
+      "editions": [
+        {
+          "title": "搜狐 · 读史连载",
+          "items": [
+            {
+              "path": "档案原文/大禹治水成功，天下划定九州，夏王朝统一中国（《夏商史话》选文）〔网页存本节录〕.txt",
+              "label": "连载03 · 大禹治水成功，天下划定九州，夏王朝统一中国",
+              "coverage": "full",
+              "note": "网络连载第03篇的编辑导语、段落及文末编选说明齐。读到该篇全文；孟世凯《夏商史话》整书仅此选文。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "xiangshan-xianzhi",
+      "title": "香山县志",
+      "kind": "book",
+      "coverage": "partial",
+      "note": "明嘉靖《香山县志》卷一《风土志》由《珠海的路》转引，保存179字，末段截断。",
+      "editions": [
+        {
+          "title": "嘉靖本原文 · 据《珠海的路》转引",
+          "items": [
+            {
+              "path": "档案原文/明嘉靖《香山县志》卷一《风土志》〔《珠海的路》转引节录〕.txt",
+              "label": "卷一 · 风土志",
+              "coverage": "partial",
+              "note": "明嘉靖《香山县志》卷一《风土志》由《珠海的路》转引，保存179字，末段截断。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shanxi-province-formation",
+      "title": "从先秦的雍州到元代的行省：陕西省是这样形成的",
+      "kind": "article",
+      "coverage": "full",
+      "note": "从记者导语到朱士光所述省域形成原因的末段，已核对原网页正文和页脚。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/从先秦的雍州到元代的行省：陕西省是这样形成的〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "从记者导语到朱士光所述省域形成原因的末段，已核对原网页正文和页脚。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "erya-shuolue",
+      "title": "《尔雅》说略（人民论坛网）",
+      "kind": "article",
+      "coverage": "partial",
+      "note": "两个保存分页的文字已合并，未见全部分页正文。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/《尔雅》说略（人民论坛网）〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "partial",
+              "note": "两个保存分页的文字已合并，未见全部分页正文。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "benxi-jianzhi",
+      "title": "本溪市建置沿革（本溪市史志办）",
+      "kind": "article",
+      "coverage": "full",
+      "note": "本溪市史志办网页“建置沿革”的正文起止完整。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/本溪市建置沿革（本溪市史志办）〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "本溪市史志办网页“建置沿革”的正文起止完整。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "zashuo-jiuzhou-2",
+      "title": "冯大诚《杂说九州（2）冀州以及并州和幽州》",
+      "kind": "article",
+      "coverage": "full",
+      "note": "已核对该期正文起段、末段和页脚。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/冯大诚《杂说九州（2）冀州以及并州和幽州》〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "已核对该期正文起段、末段和页脚。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "zashuo-jiuzhou-6",
+      "title": "冯大诚《杂说九州（6）豫州》",
+      "kind": "article",
+      "coverage": "full",
+      "note": "已核对该期正文起段、末段和页脚。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/冯大诚《杂说九州（6）豫州》〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "已核对该期正文起段、末段和页脚。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "zashuo-jiuzhou-7",
+      "title": "冯大诚《杂说九州（7）梁州和雍州》",
+      "kind": "article",
+      "coverage": "unverified",
+      "note": "留存冯大诚本篇至结尾讨论，原网页页尾标记未留，全文待核。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/冯大诚《杂说九州（7）梁州和雍州》〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "unverified",
+              "note": "留存冯大诚本篇至结尾讨论，原网页页尾标记未留，全文待核。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "liaoning-history",
+      "title": "辽宁省情与历史源流（辽宁省发展改革委）",
+      "kind": "article",
+      "coverage": "partial",
+      "note": "留存该机构网页的省情和历史源流若干段落。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/辽宁省情与历史源流（辽宁省发展改革委）〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "partial",
+              "note": "留存该机构网页的省情和历史源流若干段落。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "yuegangao",
+      "title": "对粤港澳大湾区，总书记这样强调",
+      "kind": "article",
+      "coverage": "full",
+      "note": "原网页文字从题名到正文末尾及页脚可核。整理件合并重复引文署注；网页插图和视频另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/对粤港澳大湾区，总书记这样强调〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "原网页文字从题名到正文末尾及页脚可核。整理件合并重复引文署注；网页插图和视频另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "xitong-bazi",
+      "title": "西风独醉《为什么不同省份出生的人，虽然同八字但是命运不同？》",
+      "kind": "article",
+      "coverage": "full",
+      "note": "新浪原页保留西风独醉署名、独立篇题、完整文字及页脚。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/西风独醉《为什么不同省份出生的人，虽然同八字但是命运不同？》〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "新浪原页保留西风独醉署名、独立篇题、完整文字及页脚。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "yugong-jiuzhou",
+      "title": "禹贡九州知多少",
+      "kind": "article",
+      "coverage": "full",
+      "note": "已核对原网页正文的首末和页脚。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/禹贡九州知多少〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "已核对原网页正文的首末和页脚。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wenhua-shaanxi",
+      "title": "中国之窗：陕西——文化陕西",
+      "kind": "article",
+      "coverage": "partial",
+      "note": "网站显示全文约2.2万字，交付阅读件约1.02万字符，证实只有部分正文。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/中国之窗：陕西——文化陕西〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "partial",
+              "note": "网站显示全文约2.2万字，交付阅读件约1.02万字符，证实只有部分正文。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "chengshi-wuxing",
+      "title": "Amos《城市有五行吗？一场从未统一的术数地理之争》",
+      "kind": "article",
+      "coverage": "full",
+      "note": "先弟投研 Amos 署名文章，正文起止和页脚齐。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/Amos《城市有五行吗？一场从未统一的术数地理之争》〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "先弟投研 Amos 署名文章，正文起止和页脚齐。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gansu-shengqing",
+      "title": "甘肃省情介绍（民航西北地区管理局）",
+      "kind": "article",
+      "coverage": "unverified",
+      "note": "留存甘肃省情介绍正文三段；缺少可比对的原页面结束标志。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/甘肃省情介绍（民航西北地区管理局）〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "unverified",
+              "note": "留存甘肃省情介绍正文三段；缺少可比对的原页面结束标志。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shangshu-jiaoshi-intro",
+      "title": "刘起釪《尚书校释译论》书籍介绍",
+      "kind": "article",
+      "coverage": "full",
+      "note": "已核对书介作者评述的首末；被介绍的刘起釪著作未以此项交付。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/刘起釪《尚书校释译论》书籍介绍〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "已核对书介作者评述的首末；被介绍的刘起釪著作未以此项交付。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "yugong-writing-lecture",
+      "title": "赵敏俐《中华民族大一统的文化地理建构——〈尚书·禹贡〉的早期书写研究》讲座纪要",
+      "kind": "article",
+      "coverage": "full",
+      "note": "交付对象是讲座纪要，起止及页脚可核。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/赵敏俐《中华民族大一统的文化地理建构——〈尚书·禹贡〉的早期书写研究》讲座纪要〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "交付对象是讲座纪要，起止及页脚可核。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nanming-fange",
+      "title": "陈江《南溟泛舸——历史上过往于海南与南海的船只》",
+      "kind": "article",
+      "coverage": "full",
+      "note": "海南省博物馆刊登的陈江署名文章，原网页正文本身完整。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/陈江《南溟泛舸——历史上过往于海南与南海的船只》〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "海南省博物馆刊登的陈江署名文章，原网页正文本身完整。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qianjiang-overview",
+      "title": "潜江基本市情（潜江市人民政府）",
+      "kind": "article",
+      "coverage": "full",
+      "note": "潜江市政府原网页正文及页脚可核。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/潜江基本市情（潜江市人民政府）〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "潜江市政府原网页正文及页脚可核。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qianjiang-history",
+      "title": "潜江历史沿革（潜江市人民政府）",
+      "kind": "article",
+      "coverage": "full",
+      "note": "潜江历史沿革网页正文及页脚可核。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/潜江历史沿革（潜江市人民政府）〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "潜江历史沿革网页正文及页脚可核。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kaobian-yugong",
+      "title": "简承禾《山川原委，皆可案圖以稽——清聖祖考辨〈禹貢〉山川示例》",
+      "kind": "article",
+      "coverage": "partial",
+      "note": "留存简承禾学术论文若干页的文章正文与附录材料，文献编号和页码有间断。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/简承禾《山川原委，皆可案圖以稽——清聖祖考辨〈禹貢〉山川示例》〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "partial",
+              "note": "留存简承禾学术论文若干页的文章正文与附录材料，文献编号和页码有间断。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shangshu-book-introduction",
+      "title": "《中华传统文化百部经典·尚书》图书简介（钱宗武编著，国家图书馆出版社）",
+      "kind": "article",
+      "coverage": "full",
+      "note": "国家图书馆出版社图书简介全文仅一段。被介绍的著作未以此项交付。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/《中华传统文化百部经典·尚书》图书简介（钱宗武编著，国家图书馆出版社）〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "国家图书馆出版社图书简介全文仅一段。被介绍的著作未以此项交付。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kangxi-jianghe",
+      "title": "吴晓杰《清代不为人知的一战，康熙皇帝用笔墨将江河源头化为认同起点》",
+      "kind": "article",
+      "coverage": "full",
+      "note": "已核对吴晓杰署名文章的正文首末。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/吴晓杰《清代不为人知的一战，康熙皇帝用笔墨将江河源头化为认同起点》〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "已核对吴晓杰署名文章的正文首末。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shaanxi-diming",
+      "title": "陕西省（中华文史网·地名区划）",
+      "kind": "article",
+      "coverage": "full",
+      "note": "中华文史网地名区划的“陕西省”词条正文仅一段。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/陕西省（中华文史网·地名区划）〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "中华文史网地名区划的“陕西省”词条正文仅一段。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gudai-jiuzhou",
+      "title": "古代的“九州”指的都是哪里？看看你的家乡属于哪个州",
+      "kind": "article",
+      "coverage": "full",
+      "note": "鉴赏史署名的2025年搜狐文章，首段与结尾提问及页脚已核。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/古代的“九州”指的都是哪里？看看你的家乡属于哪个州〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "鉴赏史署名的2025年搜狐文章，首段与结尾提问及页脚已核。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "jingdian-zhongguo-tongshi-intro",
+      "title": "一口气读懂中国史：从小读历史的孩子，人生注定不会平庸（《经典中国通史》书介）",
+      "kind": "article",
+      "coverage": "full",
+      "note": "交付原网页留有全篇至“THE END”。阅读件省去订购信息及题尾，按书介正文全文计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/一口气读懂中国史：从小读历史的孩子，人生注定不会平庸（《经典中国通史》书介）〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "交付原网页留有全篇至“THE END”。阅读件省去订购信息及题尾，按书介正文全文计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mentougou-history",
+      "title": "中国国家人文地理：北京门头沟（新华网）",
+      "kind": "article",
+      "coverage": "partial",
+      "note": "存新华网所刊第3分页的正文，页面另列后续分页。来源栏署“中国国家人文地理”，此项按该网页篇目计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/中国国家人文地理：北京门头沟（新华网）〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "partial",
+              "note": "存新华网所刊第3分页的正文，页面另列后续分页。来源栏署“中国国家人文地理”，此项按该网页篇目计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "yingkou-history",
+      "title": "营口历史沿革（营口市人民政府）",
+      "kind": "article",
+      "coverage": "full",
+      "note": "营口市政府原网页“历史沿革”的正文和页脚齐。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/营口历史沿革（营口市人民政府）〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "营口市政府原网页“历史沿革”的正文和页脚齐。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "yangzhou-jiuzhou",
+      "title": "扬州（九州）条目",
+      "kind": "article",
+      "coverage": "partial",
+      "note": "保留维基百科“扬州（九州）”条目的若干段落及表格，正文未收齐。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/扬州（九州）条目〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "partial",
+              "note": "保留维基百科“扬州（九州）”条目的若干段落及表格，正文未收齐。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "yuhua-jiuzhou",
+      "title": "郑士利《禹划九州》",
+      "kind": "article",
+      "coverage": "full",
+      "note": "2021年署名郑士利的网页文章。正文自“九州”至末项“平原”，随后是标签与上下篇。 文字版；网页插图的完整性另计。",
+      "editions": [
+        {
+          "title": "网页正文存档",
+          "items": [
+            {
+              "path": "档案原文/郑士利《禹划九州》〔网页存本节录〕.txt",
+              "label": "正文",
+              "coverage": "full",
+              "note": "2021年署名郑士利的网页文章。正文自“九州”至末项“平原”，随后是标签与上下篇。 文字版；网页插图的完整性另计。"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
