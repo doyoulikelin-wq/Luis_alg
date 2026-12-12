@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS lab_sessions (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
  account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, title TEXT NOT NULL,
  base_profile TEXT, pillars TEXT NOT NULL, chart_source TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL, latest_activity TEXT);
 CREATE INDEX IF NOT EXISTS lab_sessions_account ON lab_sessions(account,seq);
 CREATE TABLE IF NOT EXISTS lab_turns (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
@@ -38,18 +38,55 @@ CREATE TABLE IF NOT EXISTS lab_anchors (
  FOREIGN KEY(session_id,turn_id) REFERENCES lab_turns(session_id,id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS lab_comments (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, session_id TEXT NOT NULL,
- turn_id TEXT NOT NULL, content TEXT NOT NULL, refs TEXT NOT NULL, client_id TEXT, created_at TEXT NOT NULL,
+ turn_id TEXT NOT NULL, content TEXT NOT NULL, refs TEXT NOT NULL, client_id TEXT, created_at TEXT NOT NULL, edited_at TEXT,
  UNIQUE(session_id,client_id),
  FOREIGN KEY(session_id,turn_id) REFERENCES lab_turns(session_id,id) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS lab_comments_session ON lab_comments(session_id,seq);
 """
-SESSION_SELECT = ('SELECT s.*,a.username FROM lab_sessions s JOIN accounts a ON a.id=s.account ')
+SESSION_SELECT = """
+SELECT s.*, a.username,
+ (SELECT count(*) FROM lab_turns WHERE session_id=s.id) AS turn_count,
+ (SELECT count(*) FROM lab_comments WHERE session_id=s.id) AS comment_count,
+ (SELECT substr(user,1,80) FROM lab_turns WHERE session_id=s.id ORDER BY seq LIMIT 1) AS first_question
+FROM lab_sessions s JOIN accounts a ON a.id=s.account
+"""
 LEASE_SECONDS = 600
 POSITIONS = ('year', 'month', 'day', 'hour')
 
 
 def initialize(con):
     con.executescript(SCHEMA)
+    if 'edited_at' not in {r[1] for r in con.execute('PRAGMA table_info(lab_comments)')}:
+        con.execute('ALTER TABLE lab_comments ADD COLUMN edited_at TEXT')
+    if 'latest_activity' not in {r[1] for r in con.execute('PRAGMA table_info(lab_sessions)')}:
+        con.execute('ALTER TABLE lab_sessions ADD COLUMN latest_activity TEXT')
+    # Older releases only recorded whole seconds. Prefer annotations over their
+    # source turn on a tie. All new writes record the exact target atomically.
+    for row in con.execute('SELECT id,updated_at,revision FROM lab_sessions WHERE latest_activity IS NULL'):
+        sid = row['id']
+        last = con.execute("""
+            SELECT 'turn' AS type,id AS turn_id,NULL AS comment_id,NULL AS number,
+                   coalesce(answered_at,created_at) AS at,0 AS priority,seq FROM lab_turns WHERE session_id=?
+            UNION ALL SELECT 'anchor',turn_id,NULL,number,created_at,1,number FROM lab_anchors WHERE session_id=?
+            UNION ALL SELECT 'comment',turn_id,id,NULL,created_at,2,seq FROM lab_comments WHERE session_id=?
+            ORDER BY at DESC,priority DESC,seq DESC LIMIT 1
+            """,(sid,sid,sid)).fetchone()
+        if last and last['at'] >= row['updated_at']:
+            event = {key:last[key] for key in ('type','turn_id','comment_id','number')}
+        else:
+            event = {'type':'chart' if row['revision'] > 1 else 'created'}
+        con.execute('UPDATE lab_sessions SET latest_activity=? WHERE id=?',(encoded(event),sid))
+
+
+def activity_time():
+    return datetime.now(timezone.utc).isoformat(timespec='microseconds').replace('+00:00','Z')
+
+
+def touch_session(con, sid, kind, **target):
+    at = activity_time()
+    con.execute('UPDATE lab_sessions SET updated_at=?,latest_activity=? WHERE id=?',
+                (at,encoded({'type':kind, **target}),sid))
+    return at
 
 
 def encoded(value):
@@ -143,7 +180,10 @@ def session_row(con, account, sid, all_users=False):
 def public_session(row):
     return {'id': row['id'], 'account_id': row['account'], 'username': row['username'],
             'title': row['title'], 'pillars': json.loads(row['pillars']), 'chart_source': row['chart_source'],
-            'revision': row['revision'], 'created_at': row['created_at'], 'updated_at': row['updated_at']}
+            'revision': row['revision'], 'created_at': row['created_at'], 'updated_at': row['updated_at'],
+            'turn_count': row['turn_count'], 'comment_count': row['comment_count'],
+            'first_question': row['first_question'] or '',
+            'latest_activity': {'turn_id':None, 'comment_id':None, 'number':None} | json.loads(row['latest_activity'])}
 
 
 def public_turn(row):
@@ -161,22 +201,33 @@ def public_anchor(row):
 
 
 def public_comment(row):
-    return {k: row[k] for k in ('id','session_id','turn_id','content','created_at')} | {'refs': json.loads(row['refs'])}
+    return {k: row[k] for k in ('id','session_id','turn_id','content','created_at','edited_at')} | {'refs': json.loads(row['refs'])}
 
 
 def list_sessions(con, account, *, all_users=False, cursor=None, limit=30):
     try:
         limit = int(limit)
-        boundary = int(cursor) if cursor is not None else 2**63 - 1
-        if not 1 <= limit <= 100 or not 0 < boundary <= 2**63 - 1:
+        if not 1 <= limit <= 100:
             raise ValueError
     except (ValueError, TypeError):
         raise Fault(422, 'invalid_page', '分页参数无效。') from None
-    where = 'WHERE s.seq<?' if all_users else 'WHERE s.seq<? AND s.account=?'
-    args = (boundary,) if all_users else (boundary, account)
-    rows = con.execute(SESSION_SELECT + where + ' ORDER BY s.seq DESC LIMIT ?', (*args, limit+1)).fetchall()
-    return {'sessions': [public_session(r) for r in rows[:limit]],
-            'next_cursor': str(rows[limit-1]['seq']) if len(rows) > limit else None}
+    where = ' WHERE 1' if all_users else ' WHERE s.account=?'
+    args = () if all_users else (account,)
+    total = con.execute('SELECT count(*) FROM lab_sessions s' + where, args).fetchone()[0]
+    # Strip Z before comparing old second-precision and new sub-second UTC values.
+    if cursor is not None:
+        match = re.fullmatch(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{6})?)_(\d{1,19})', str(cursor))
+        if not match or not 0 < int(match[2]) < 2**63:
+            raise Fault(422, 'invalid_page', '分页参数无效。')
+        where += " AND (rtrim(s.updated_at,'Z'),s.seq)<(?,?)"
+        args += (match[1], int(match[2]))
+    rows = con.execute(SESSION_SELECT + where + " ORDER BY rtrim(s.updated_at,'Z') DESC,s.seq DESC LIMIT ?",
+                       (*args, limit+1)).fetchall()
+    next_cursor = None
+    if len(rows) > limit:
+        last = rows[limit-1]
+        next_cursor = last['updated_at'].removesuffix('Z') + '_' + str(last['seq'])
+    return {'sessions': [public_session(r) for r in rows[:limit]], 'total':total, 'next_cursor':next_cursor}
 
 
 def get_session(con, account, sid, *, all_users=False):
@@ -202,9 +253,10 @@ def create_session(con, account, body=None):
             profile['pillars'] = original
         pillars = normalize_pillars(body['pillars']) if 'pillars' in body else original
         source = ('saved_profile' if original == pillars else 'manual') if pillars else 'empty'
-        now = db.stamp()
-        con.execute('INSERT INTO lab_sessions(id,account,title,base_profile,pillars,chart_source,created_at,updated_at) '
-                    'VALUES(?,?,?,?,?,?,?,?)', (sid,account,title,encoded(profile),encoded(pillars),source,now,now))
+        now = activity_time()
+        con.execute('INSERT INTO lab_sessions(id,account,title,base_profile,pillars,chart_source,created_at,updated_at,latest_activity) '
+                    'VALUES(?,?,?,?,?,?,?,?,?)', (sid,account,title,encoded(profile),encoded(pillars),source,now,now,
+                                                 encoded({'type':'created'})))
         return get_session(con, account, sid)
 
 
@@ -225,6 +277,17 @@ def assert_idle(con, sid):
         raise Fault(409, 'session_busy', '该会话正在生成回答，请稍后再试。')
 
 
+def update_title(con, account, sid, body):
+    title = checked_text(body.get('title'), 160).strip()
+    with con:
+        con.execute('BEGIN IMMEDIATE')
+        row = session_row(con, account, sid)
+        if title != row['title']:
+            con.execute('UPDATE lab_sessions SET title=? WHERE id=?', (title,sid))
+            touch_session(con,sid,'title')
+        return get_session(con, account, sid)
+
+
 def update_chart(con, account, sid, body):
     pillars = normalize_pillars(body.get('pillars'))
     with con:
@@ -234,8 +297,9 @@ def update_chart(con, account, sid, body):
             assert_idle(con, sid)
             profile = json.loads(row['base_profile'])
             source = ('saved_profile' if saved_pillars(profile) == pillars else 'manual') if pillars else 'empty'
-            con.execute('UPDATE lab_sessions SET pillars=?,chart_source=?,revision=revision+1,updated_at=? WHERE id=?',
-                        (encoded(pillars),source,db.stamp(),sid))
+            con.execute('UPDATE lab_sessions SET pillars=?,chart_source=?,revision=revision+1 WHERE id=?',
+                        (encoded(pillars),source,sid))
+            touch_session(con,sid,'chart')
         return get_session(con, account, sid)
 
 
@@ -328,8 +392,9 @@ def send_turn(con, account, sid, body, *, check_access=None):
                         "pillars,native_input,observation,created_at) VALUES(?,?,?,?,'running',?,?,?,?,?,?,?,?)",
                         (tid,sid,client,content,attempt,deadline,session['revision'],session['chart_source'],session['pillars'],
                          encoded(native),encoded(observation),db.stamp(now.timestamp())))
-        con.execute("UPDATE lab_sessions SET updated_at=?,title=CASE WHEN title='新测试会话' THEN ? ELSE title END WHERE id=?",
-                    (db.stamp(now.timestamp()),content[:32],sid))
+        if not session['turn_count'] and session['title'] == '新测试会话':
+            con.execute('UPDATE lab_sessions SET title=? WHERE id=?',(content[:32],sid))
+        touch_session(con,sid,'turn',turn_id=tid)
         seq = con.execute('SELECT seq FROM lab_turns WHERE id=?',(tid,)).fetchone()[0]
         memory = test_memory(con,sid,session['revision'],seq)
     started = time.monotonic()
@@ -352,7 +417,7 @@ def send_turn(con, account, sid, body, *, check_access=None):
                                   (text,encoded(citations),encoded(meter.summary()),at,round((time.monotonic()-started)*1000),tid,attempt))
             if written.rowcount != 1:
                 raise Fault(409, 'turn_replaced', '此轮已被重试，请刷新。')
-            con.execute('UPDATE lab_sessions SET updated_at=? WHERE id=?', (at,sid))
+            touch_session(con,sid,'turn',turn_id=tid)
             return public_turn(con.execute('SELECT * FROM lab_turns WHERE id=?',(tid,)).fetchone())
     except Exception as error:
         with con:
@@ -402,34 +467,54 @@ def add_anchor(con, account, sid, body):
         at = db.stamp()
         con.execute('INSERT INTO lab_anchors(session_id,number,turn_id,role,start,end,quote,client_id,created_at) '
                     'VALUES(?,?,?,?,?,?,?,?,?)',(sid,number,turn['id'],role,start,end,quote,client,at))
-        con.execute('UPDATE lab_sessions SET updated_at=? WHERE id=?',(at,sid))
+        touch_session(con,sid,'anchor',turn_id=turn['id'],number=number)
         return public_anchor(con.execute('SELECT * FROM lab_anchors WHERE session_id=? AND number=?',(sid,number)).fetchone())
+
+
+def comment_refs(con, sid, refs):
+    if not isinstance(refs,list) or len(refs)>256 or any(type(n) is not int or not 0<n<2**63 for n in refs):
+        raise Fault(422,'invalid_refs','请使用本测试会话内的标注序号。')
+    refs = list(dict.fromkeys(refs))
+    if refs:
+        params = ','.join('?' for _ in refs)
+        count = con.execute('SELECT count(*) FROM lab_anchors WHERE session_id=? AND number IN ('+params+')',
+                            (sid,*refs)).fetchone()[0]
+        if count != len(refs):
+            raise Fault(422,'invalid_refs','引用的标注在本会话中不存在。')
+    return refs
+
+
+def update_comment(con, account, sid, cid, body):
+    text = checked_text(body.get('content'), 16000)
+    with con:
+        con.execute('BEGIN IMMEDIATE')
+        session_row(con, account, sid)
+        row = con.execute('SELECT * FROM lab_comments WHERE session_id=? AND id=?',(sid,cid)).fetchone()
+        if row is None:
+            raise Fault(404, 'comment_not_found', '找不到这条评注。')
+        refs = comment_refs(con, sid, body.get('refs', json.loads(row['refs'])))
+        if (row['content'],json.loads(row['refs'])) == (text,refs):
+            return public_comment(row)
+        at = touch_session(con,sid,'comment',turn_id=row['turn_id'],comment_id=cid)
+        con.execute('UPDATE lab_comments SET content=?,refs=?,edited_at=? WHERE id=?',(text,encoded(refs),at,cid))
+        return public_comment(con.execute('SELECT * FROM lab_comments WHERE id=?',(cid,)).fetchone())
 
 
 def add_comment(con, account, sid, body):
     text = checked_text(body.get('content'), 16000)
-    refs = body.get('refs', [])
     client = identity_key(body)
-    if not isinstance(refs,list) or len(refs)>256 or any(type(n) is not int or not 0<n<2**63 for n in refs):
-        raise Fault(422,'invalid_refs','请使用本测试会话内的标注序号。')
-    refs = list(dict.fromkeys(refs))
     with con:
         con.execute('BEGIN IMMEDIATE')
         turn = owned_turn(con,account,sid,body.get('turn_id'))
-        if refs:
-            params = ','.join('?' for _ in refs)
-            count = con.execute('SELECT count(*) FROM lab_anchors WHERE session_id=? AND number IN ('+params+')',
-                                (sid,*refs)).fetchone()[0]
-            if count != len(refs):
-                raise Fault(422,'invalid_refs','引用的标注在本会话中不存在。')
+        refs = comment_refs(con, sid, body.get('refs', []))
         if client:
             existing = con.execute('SELECT * FROM lab_comments WHERE session_id=? AND client_id=?',(sid,client)).fetchone()
             if existing:
                 if (existing['turn_id'],existing['content'],json.loads(existing['refs'])) != (turn['id'],text,refs):
                     raise Fault(409,'client_conflict','此评注标识已使用。')
                 return public_comment(existing)
-        cid, at = str(uuid.uuid4()), db.stamp()
+        cid = str(uuid.uuid4())
+        at = touch_session(con,sid,'comment',turn_id=turn['id'],comment_id=cid)
         con.execute('INSERT INTO lab_comments(id,session_id,turn_id,content,refs,client_id,created_at) VALUES(?,?,?,?,?,?,?)',
                     (cid,sid,turn['id'],text,encoded(refs),client,at))
-        con.execute('UPDATE lab_sessions SET updated_at=? WHERE id=?',(at,sid))
         return public_comment(con.execute('SELECT * FROM lab_comments WHERE id=?',(cid,)).fetchone())

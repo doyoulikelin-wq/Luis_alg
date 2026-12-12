@@ -4,9 +4,9 @@ const BASE = '/guiguillm/api';
 const $ = (id) => document.getElementById(id);
 const columns = {year: '年', month: '月', day: '日', hour: '时'};
 const state = {
-  user: null, scope: 'self', area: 'chat', initialSession: null, sessions: [], cursor: null, detail: null, turnId: null,
+  user: null, scope: 'self', area: 'chat', initialSession: null, total: 0, sessions: [], cursor: null, detail: null, turnId: null,
   registering: false, writing: false, loading: false, selection: null, epoch: 0,
-  drafts: new Map(), sendDrafts: new Map(), requests: new Map(), flashTimer: null
+  drafts: new Map(), sendDrafts: new Map(), requests: new Map()
 };
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -20,11 +20,11 @@ const makeButton = (label, cls, action) => {
 const blank = (title, help = '') => {
   const box = el('div', 'empty'); box.append(el('strong', '', title), document.createTextNode(help)); return box;
 };
-const idString = (id) => String(id || '');
 const current = () => state.detail?.session || null;
-const readOnly = () => state.scope === 'all';
+const viewingAll = () => state.scope === 'all';
+const readOnly = () => !!current() && viewingAll() && current().username !== state.user.username;
 const admin = () => state.user?.role === 'admin';
-const pathFor = (id, tail = '') => (readOnly() ? '/admin/sessions/' : '/sessions/') + encodeURIComponent(id) + tail;
+const pathFor = (id, tail = '') => (viewingAll() && (!tail || tail === '/export') ? '/admin/sessions/' : '/sessions/') + encodeURIComponent(id) + tail;
 const when = (at) => {
   if (!at) return '';
   const date = new Date(at);
@@ -79,8 +79,9 @@ function signedOut() {
   state.drafts.clear(); state.sendDrafts.clear(); state.requests.clear(); closeMenu();
   state.area = 'chat'; state.initialSession = null; window.MaterialReview.reset();
   $('materials-desk').hidden = $('main-nav').hidden = true; document.body.classList.remove('signed-in');
-  if ($('chart-dialog').open) $('chart-dialog').close();
-  for (const id of ['chat-list','comment-list','sessions','chart-values','turn-picker']) $(id).replaceChildren();
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  $('edit-comment-text').value = $('session-title-input').value = '';
+  for (const id of ['chat-list','comment-list','history-list','chart-values','turn-picker']) $(id).replaceChildren();
   $('prompt').value = $('comment').value = $('account-name').textContent = '';
   $('account-tools').hidden = $('desk').hidden = $('startup').hidden = true;
   $('auth-screen').hidden = false;
@@ -88,23 +89,31 @@ function signedOut() {
 }
 function setPane(name) {
   $('workspace').dataset.pane = name;
+  const target = $(name === 'chat' ? 'chat-list' : 'comment-list');
+  if (target.dataset.pendingTarget) scrollToItem(target, target.dataset.pendingTarget);
   for (const b of $('dash-tabs').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.pane === name));
 }
 function setControls() {
   const locked = state.writing || state.loading;
   const enabled = !!current() && !readOnly();
   const active = enabled && !!state.turnId;
-  $('sessions').disabled = locked || !state.sessions.length;
-  $('new-session').disabled = $('more-sessions').disabled = locked;
-  $('logout').disabled = locked;
+  const session = current();
+  $('history-panel').hidden = !!session;
+  $('dash-tabs').hidden = $('workspace').hidden = !session;
+  $('back-history').hidden = !session;
+  $('back-history').disabled = $('refresh-history').disabled = locked;
+  $('refresh-history').hidden = !!session;
+  $('rename-session').hidden = !enabled;
+  $('rename-session').disabled = locked;
+  $('new-session').hidden = readOnly();
+  $('new-session').disabled = $('more-sessions').disabled = $('logout').disabled = locked;
   for (const b of $('scope-tabs').querySelectorAll('button')) {
     b.disabled = locked; b.setAttribute('aria-pressed', String(b.dataset.scope === state.scope));
   }
-  $('scope-tabs').hidden = !admin();
-  $('new-session').hidden = readOnly();
-  $('export-all').hidden = !readOnly();
-  $('export-session').hidden = !readOnly() || !current();
-  if (readOnly() && current()) $('export-session').href = BASE + pathFor(current().id, '/export');
+  $('scope-tabs').hidden = !admin() || !!session;
+  $('export-all').hidden = !viewingAll() || !!session;
+  $('export-session').hidden = !admin() || !session;
+  if (admin() && session) $('export-session').href = BASE + '/admin/sessions/' + session.id + '/export';
   else $('export-session').removeAttribute('href');
   $('more-sessions').hidden = !state.cursor;
   $('send-area').hidden = $('comment-area').hidden = readOnly();
@@ -122,7 +131,7 @@ function recentPrompt() { return $('prompt').value.trim().length > 0; }
 
 async function startUser(user) {
   state.user = user; const initial = new URLSearchParams(location.hash.slice(1));
-  state.scope = admin() && initial.get('scope') === 'all' ? 'all' : 'self';
+  state.scope = admin() && initial.get('scope') !== 'self' ? 'all' : 'self';
   $('account-name').textContent = user.username;
   $('auth-screen').hidden = $('startup').hidden = true;
   $('account-tools').hidden = $('main-nav').hidden = false; document.body.classList.add('signed-in');
@@ -162,51 +171,82 @@ function syncHash() {
   if (current() || state.initialSession) hash.set('session', current()?.id || state.initialSession);
   history.replaceState(state.area === 'materials' ? history.state : null, '', location.pathname + '#' + hash);
 }
+function latestTag(label = '最新') {
+  return el('span', 'latest-tag', label);
+}
 function paintSessions() {
-  const list = $('sessions');
+  const list = $('history-list');
   list.replaceChildren();
-  for (const s of state.sessions) {
-    const date = when(s.created_at);
-    const title = compact(s.title) || '测试会话';
-    const owner = readOnly() ? String(s.username || '') : '';
-    const option = new Option([owner, title, date].filter(Boolean).join(' · '), s.id);
-    list.add(option);
-  }
-  if (!list.length) list.add(new Option('暂无会话', ''));
-  if (current()) list.value = current().id;
+  $('history-empty').hidden = state.sessions.length > 0;
+  $('history-empty').textContent = state.loading ? '正在读取测试历史…' : '暂无测试记录，点击「新建会话」开始测试。';
+  $('history-count').textContent = '共 ' + state.total + ' 个会话';
+  state.sessions.forEach((session, index) => {
+    const tr = el('tr');
+    tr.dataset.session = session.id;
+    const title = el('td', 'history-name');
+    const name = makeButton(session.title || '测试会话', 'history-title', () => selectSession(session.id));
+    title.append(name);
+    if (session.first_question && !session.first_question.startsWith(session.title)) {
+      title.append(el('div','history-question',session.first_question));
+    }
+    const updated = el('td', 'history-time');
+    const at = el('time', '', when(session.updated_at));
+    at.dateTime = session.updated_at;
+    updated.append(at);
+    if (index === 0) {
+      const tag = latestTag();
+      const actions = {title:'修改会话名', chart:'调整八字', comment:'更新评注', anchor:'新增标注', turn:'更新对话', created:'新建会话'};
+      tag.title = actions[session.latest_activity?.type] || '最近更新';
+      updated.append(tag);
+    }
+    const count = el('td', 'history-comments', session.comment_count ? session.comment_count + ' 条' : '暂无评注');
+    if (session.comment_count) count.classList.add('has-comments');
+    tr.append(el('td', 'history-user', session.username), title, updated,
+      el('td', 'history-turns', session.turn_count + ' 轮'), count);
+    tr.addEventListener('click', event => {
+      if (!event.target.closest('button') && !window.getSelection()?.toString()) selectSession(session.id);
+    });
+    list.append(tr);
+  });
+}
+function paintHeader() {
+  const session = current();
+  const title = $('desk-title');
+  title.textContent = session ? session.title : '测试历史';
+  title.title = title.textContent;
+  title.classList.toggle('detail-title', !!session);
+  $('session-owner').hidden = !session;
+  $('session-owner').textContent = session ? session.username : '';
 }
 function resetDetail() {
   state.detail = null; state.turnId = null; state.selection = null;
-  $('prompt').value = $('comment').value = ''; closeMenu();
+  $('prompt').value = $('comment').value = ''; closeMenu(); paintHeader();
 }
 async function loadSessions(preferId = '', append = false) {
   rememberDrafts();
   const epoch = ++state.epoch;
-  const scope = state.scope;
-  if (!append) { resetDetail(); state.sessions = []; state.cursor = null; paintSessions(); render(); }
-  state.loading = true; setControls(); showNotice('');
-  const endpoint = readOnly() ? '/admin/sessions' : '/sessions';
+  state.initialSession = null;
+  state.loading = true;
+  if (!append) {
+    resetDetail(); state.sessions = []; state.cursor = null; state.total = 0;
+    $('history-scroll').scrollTop = 0;
+    paintSessions();
+    if (!preferId) syncHash();
+  }
+  setControls(); showNotice('');
+  const endpoint = viewingAll() ? '/admin/sessions' : '/sessions';
   try {
     const data = await api(endpoint + (append && state.cursor ? '?cursor=' + encodeURIComponent(state.cursor) : ''));
-    if (epoch !== state.epoch || scope !== state.scope) return;
+    if (epoch !== state.epoch) return;
     const already = new Set(state.sessions.map(x => x.id));
-    const incoming = (data.sessions || []).filter(s => !already.has(s.id));
-    state.sessions = [...state.sessions, ...incoming]; state.cursor = data.next_cursor || null; paintSessions();
-    if (append) { showNotice(incoming.length ? '已加载更多测试会话。' : '已显示全部会话。'); return; }
-    const target = preferId || state.sessions[0]?.id;
-    if (target) {
-      try { await fetchDetail(target, {scroll:'end'}); }
-      catch (e) {
-        if (preferId && e.status === 404 && preferId !== state.sessions[0]?.id) {
-          if (state.sessions[0]) await fetchDetail(state.sessions[0].id, {scroll:'end'}); else render();
-        } else throw e;
-      }
-    } else if (!readOnly()) {
-      const created = await api('/sessions', 'POST', {});
-      if (epoch === state.epoch) installDetail(created, {scroll:'end'});
-    } else { render(); syncHash(); }
-  } catch (e) { if (epoch === state.epoch) showNotice(errorText(e), true); }
-  finally { if (epoch === state.epoch) { state.loading = false; setControls(); } }
+    state.sessions.push(...data.sessions.filter(s => !already.has(s.id)));
+    state.cursor = data.next_cursor; state.total = data.total;
+    if (preferId) await fetchDetail(preferId, {scroll:'latest'});
+  } catch (e) {
+    if (epoch === state.epoch) { showNotice(errorText(e), true); syncHash(); }
+  } finally {
+    if (epoch === state.epoch) { state.loading = false; paintSessions(); setControls(); }
+  }
 }
 
 async function fetchDetail(id, options = {}) {
@@ -217,24 +257,25 @@ function installDetail(data, options = {}) {
   if (!data?.session?.id) throw new Error('无法读取测试会话。请刷新重试。');
   const previous = current()?.id;
   state.detail = data;
-  const item = state.sessions.find(x => x.id === data.session.id);
-  if (item) Object.assign(item, data.session);
-  else state.sessions.unshift(data.session);
   if (previous !== data.session.id) {
     state.turnId = null; state.selection = null; closeMenu();
     $('prompt').value = state.sendDrafts.get(data.session.id) || '';
   }
   const turns = data.turns || [];
-  const requested = options.turnId || state.turnId;
+  const requested = options.turnId || (options.scroll === 'latest' && data.session.latest_activity?.turn_id) || state.turnId;
   state.turnId = turns.find(t => t.id === requested)?.id || turns.at(-1)?.id || null;
   $('comment').value = state.drafts.get(data.session.id + '/' + state.turnId) || '';
-  paintSessions(); render(options); syncHash();
+  paintHeader(); setControls();
+  if (previous !== data.session.id) {
+    setPane(options.scroll === 'latest' && data.session.latest_activity?.type === 'comment' ? 'comments' : 'chat');
+  }
+  render(options); syncHash();
 }
 async function selectSession(id) {
   if (state.writing || state.loading || !id) return;
   rememberDrafts(); closeMenu(); state.epoch++; state.loading = true; setControls(); showNotice('');
-  try { await fetchDetail(id, {scroll:'end'}); }
-  catch (e) { paintSessions(); showNotice(errorText(e), true); }
+  try { await fetchDetail(id, {scroll:'latest'}); }
+  catch (e) { showNotice(errorText(e), true); }
   finally { state.loading = false; setControls(); }
 }
 async function mutation(operation) {
@@ -269,6 +310,11 @@ function setTurn(id, {toChat = false, toComments = false} = {}) {
 function scrollToItem(container, id) {
   const node = $(id);
   if (!node) return;
+  if (!container.clientHeight) {
+    container.dataset.pendingTarget = id;
+    return;
+  }
+  delete container.dataset.pendingTarget;
   container.scrollTop += node.getBoundingClientRect().top - container.getBoundingClientRect().top - 8;
 }
 function syncTurnStyles() {
@@ -354,6 +400,20 @@ function renderMessage(turn, role, anchors) {
   const text = turn[role] || '';
   const area = el('div','turn-message ' + role); const head = el('div','message-head');
   head.append(el('strong','',role === 'user' ? '测试者' : '癸癸'));
+  if (text && !readOnly() && role === 'user') {
+    const retest = makeButton('修改后重测','link retest',() => {
+      if (state.writing || state.loading) return;
+      const input = $('prompt');
+      if (input.value.trim() && input.value !== text) {
+        showNotice('输入框里有草稿，请先发送或清空后再重测。', true);
+        input.focus(); return;
+      }
+      input.value = text;
+      rememberDrafts(); setControls(); input.focus();
+      showNotice('编辑下方提问并发送，将按当前八字新增一轮测试。');
+    });
+    head.append(retest);
+  }
   if (text && !readOnly()) {
     const button = makeButton('标注选区','link annotate-btn',() => markSelection(turn.id,role));
     button.addEventListener('pointerdown',() => { const s = textSelection(); if (s) state.selection = s; });
@@ -415,7 +475,12 @@ function render(options = {}) {
   const previousTalk = talk.scrollTop, previousReview = review.scrollTop;
   const detail = state.detail || {turns:[],anchors:[],comments:[]};
   const anchors = groupByTurn(detail.anchors), comments = groupByTurn(detail.comments);
+  const latest = detail.session?.latest_activity;
+  const lastComment = newestComment();
+  $('latest-turn').hidden = !detail.turns.length;
+  $('latest-comment').hidden = !lastComment;
   talk.replaceChildren(); review.replaceChildren(); picker.replaceChildren();
+  delete talk.dataset.pendingTarget; delete review.dataset.pendingTarget;
   $('turn-count').textContent = detail.turns.length + ' 轮';
   $('comment-count').textContent = detail.comments.length + ' 条';
   showChart();
@@ -433,6 +498,7 @@ function render(options = {}) {
     const tag = makeButton(label,'round-button',()=>setTurn(turn.id,{toComments:true}));
     tag.dataset.turn = turn.id; tag.title = '查看本轮评注';
     head.append(tag,el('time','',when(turn.created_at)));
+    if (idx === detail.turns.length - 1) head.append(latestTag('最新对话'));
     const p = turn.pillars || turn.chart || {};
     const display = Object.keys(columns).map(k=>p[k]).filter(Boolean).join(' ');
     if (display) head.append(el('span','turn-chart',display));
@@ -448,12 +514,26 @@ function render(options = {}) {
       for (const a of perAnchors) {
         const b = makeButton('#' + a.number + ' ' + compact(a.quote,22),'anchor-chip',()=>focusAnchor(a.number));
         b.dataset.anchor = a.number; b.title = a.quote; list.append(b);
+        if (latest?.type === 'anchor' && latest.number === a.number) {
+          b.classList.add('latest-anchor'); b.prepend('最新标注 · ');
+          $('marker-' + a.number)?.classList.add('latest-anchor');
+        }
       }
       side.append(list);
     }
     for (const c of perComments) {
       const card = el('div','comment-card');
-      card.append(el('p','comment-meta',[c.username || detail.session?.username,when(c.created_at)].filter(Boolean).join(' · ')),commentContent(c.content || '',c.refs));
+      card.id = 'comment-' + c.id;
+      const meta = el('div','comment-meta');
+      const stamp = when(c.edited_at || c.created_at) + (c.edited_at ? ' · 已修改' : '');
+      const byline = el('span','',[c.username || detail.session?.username, stamp].filter(Boolean).join(' · '));
+      byline.title = '创建于 ' + when(c.created_at);
+      meta.append(byline);
+      if (c.id === lastComment?.id) {
+        meta.append(latestTag('最新评注')); card.classList.add('latest-card');
+      }
+      if (!readOnly()) meta.append(makeButton('修改', 'link edit-comment', () => editComment(c)));
+      card.append(meta,commentContent(c.content || '',c.refs));
       side.append(card);
     }
     if (!perComments.length) side.append(el('p','muted','暂无评注'));
@@ -461,7 +541,14 @@ function render(options = {}) {
     review.append(side);
   });
   syncTurnStyles(); setControls();
-  if (options.scroll === 'end') { talk.scrollTop = talk.scrollHeight; review.scrollTop = review.scrollHeight; }
+  if (options.scroll === 'latest' && state.turnId) {
+    scrollToItem(talk, latest?.type === 'anchor' ? 'marker-' + latest.number : 'turn-' + state.turnId);
+    scrollToItem(review, latest?.comment_id ? 'comment-' + latest.comment_id : 'review-' + state.turnId);
+  } else if (options.scroll === 'end' && detail.turns.length) {
+    const last = detail.turns.at(-1);
+    scrollToItem(talk, 'turn-' + last.id);
+    scrollToItem(review, 'review-' + last.id);
+  }
   else { talk.scrollTop = previousTalk; review.scrollTop = previousReview; }
 }
 
@@ -557,10 +644,95 @@ async function retryTurn(turn) {
   await submitTurn(turn.user,'send/' + sid,turn.client_id);
 }
 
+function newestComment() {
+  const comments = state.detail?.comments || [];
+  const activity = current()?.latest_activity;
+  if (activity?.comment_id) return comments.find(c => c.id === activity.comment_id);
+  return comments.reduce((latest, item) => {
+    const at = Date.parse(item.edited_at || item.created_at);
+    return !latest || at >= Date.parse(latest.edited_at || latest.created_at) ? item : latest;
+  }, null);
+}
+function commentRefs(content, errorId) {
+  const refs = [...new Set(Array.from(content.matchAll(/#([1-9][0-9]*)/g), m => Number(m[1])))];
+  const known = new Set(state.detail.anchors.map(a => a.number));
+  const missing = refs.find(n => !known.has(n));
+  if (!missing) return refs;
+  const message = '本次会话没有标注 #' + missing + '，请核对编号。';
+  if (errorId) showError(errorId, message);
+  else showNotice(message, true);
+  return null;
+}
+function editComment(comment) {
+  if (state.writing || state.loading || readOnly()) return;
+  const dialog = $('edit-comment-dialog');
+  dialog.dataset.comment = comment.id;
+  $('edit-comment-text').value = comment.content;
+  const choices = $('edit-comment-ref');
+  choices.replaceChildren(new Option('插入标注…', ''));
+  for (const a of state.detail.anchors) choices.add(new Option('#' + a.number + ' ' + compact(a.quote), a.number));
+  choices.hidden = !state.detail.anchors.length;
+  showError('edit-comment-error','');
+  dialog.showModal();
+}
+$('edit-comment-ref').addEventListener('change', event => {
+  const input = $('edit-comment-text');
+  const select = event.target;
+  if (!select.value) return;
+  const space = /[0-9]/.test(input.value[input.selectionEnd] || '') ? ' ' : '';
+  input.setRangeText('#' + select.value + space, input.selectionStart, input.selectionEnd, 'end');
+  input.focus(); select.value = '';
+});
+$('rename-session').addEventListener('click', () => {
+  if (!current() || readOnly()) return;
+  $('session-title-input').value = current().title;
+  showError('rename-error','');
+  $('rename-dialog').showModal(); $('session-title-input').select();
+});
+async function saveEdit(event, dialogName, submit) {
+  event.preventDefault();
+  if (!current() || readOnly() || state.writing || state.loading) return;
+  const dialog = $(dialogName + '-dialog');
+  const button = event.currentTarget.querySelector('[type=submit]');
+  button.disabled = true;
+  rememberDrafts(); state.writing = true; setControls();
+  try {
+    await submit(current().id);
+    dialog.close();
+  } catch (e) {
+    if (dialog.open) showError(dialogName + '-error', errorText(e));
+    else showNotice(errorText(e), true);
+  } finally {
+    button.disabled = false;
+    state.writing = false; setControls();
+  }
+}
+$('rename-form').addEventListener('submit', event => saveEdit(event, 'rename', async sid => {
+  const title = $('session-title-input').value.trim();
+  if (!title) throw new Error('请输入会话名。');
+  const data = await api(pathFor(sid, '/title'), 'POST', {title});
+  installDetail(data); showNotice('会话名已更新。');
+}));
+$('edit-comment-form').addEventListener('submit', event => {
+  const content = $('edit-comment-text').value.trim();
+  const refs = commentRefs(content, 'edit-comment-error');
+  if (!refs) { event.preventDefault(); return; }
+  saveEdit(event, 'edit-comment', async sid => {
+    if (!content) throw new Error('请输入评注内容。');
+    const cid = $('edit-comment-dialog').dataset.comment;
+    const edited = await api(pathFor(sid, '/comments/' + cid), 'POST', {content, refs});
+    await fetchDetail(sid, {turnId:edited.turn_id});
+    scrollToItem($('comment-list'), 'comment-' + cid);
+    showNotice('评注已修改。');
+  });
+});
+
 window.MaterialReview.setup({api, onExpired:signedOut});
 $('main-nav').addEventListener('click',event=>{
   const button=event.target.closest('[data-area]');
-  if(button && state.area!==button.dataset.area) switchArea(button.dataset.area);
+  if (!button) return;
+  if (state.area !== button.dataset.area) switchArea(button.dataset.area);
+  else if (state.area === 'chat' && !state.writing && !state.loading) loadSessions();
 });
 $('auth-switch').addEventListener('click',()=>switchAuth(!state.registering));
 $('auth-form').addEventListener('submit',async(event)=>{
@@ -583,7 +755,23 @@ $('scope-tabs').addEventListener('click',event=>{
   if (!b || state.loading || state.writing || b.dataset.scope === state.scope) return;
   rememberDrafts(); resetDetail(); state.scope = b.dataset.scope; loadSessions();
 });
-$('sessions').addEventListener('change',event=>selectSession(event.currentTarget.value));
+$('back-history').addEventListener('click',()=>loadSessions());
+$('refresh-history').addEventListener('click',()=>loadSessions());
+$('latest-turn').addEventListener('click',()=>{
+  const turn = state.detail.turns.at(-1);
+  if (turn) {
+    setTurn(turn.id, {toChat:true});
+    scrollToItem($('comment-list'), 'review-' + turn.id);
+  }
+});
+$('latest-comment').addEventListener('click',()=>{
+  const c = newestComment();
+  if (c) {
+    setTurn(c.turn_id,{toComments:true});
+    scrollToItem($('comment-list'),'comment-' + c.id);
+    scrollToItem($('chat-list'),'turn-' + c.turn_id);
+  }
+});
 $('more-sessions').addEventListener('click',()=>loadSessions('',true));
 $('new-session').addEventListener('click',()=>mutation(async()=>{
   const data = await api('/sessions','POST',{}); installDetail(data,{scroll:'end'}); setPane('chat');
@@ -633,17 +821,15 @@ $('comment-form').addEventListener('submit',event=>{
   event.preventDefault(); if (!current() || !state.turnId || readOnly()) return;
   const sid=current().id, turnId=state.turnId;
   const content=$('comment').value.trim(); if (!content) return;
-  const refs=Array.from(new Set(Array.from(content.matchAll(/#([1-9][0-9]*)/g),m=>Number(m[1]))));
-  const known=new Set(state.detail.anchors.map(a=>a.number));
-  const missing=refs.filter(n=>!known.has(n));
-  if(missing.length){showNotice('本次会话没有标注 #' + missing[0] + '，请核对编号。',true);return;}
+  const refs = commentRefs(content);
+  if (!refs) return;
   const key='comment/' + sid + '/' + turnId;
   const payload={turn_id:turnId,content,refs};
   mutation(async()=>{
     await api(pathFor(sid,'/comments'),'POST',{...payload,client_id:requestKey(key,payload)});
     await fetchDetail(sid,{turnId});
     state.requests.delete(key); state.drafts.delete(sid+'/'+turnId); $('comment').value='';
-    scrollToItem($('comment-list'),'review-'+turnId); showNotice('评注已保存。');
+    scrollToItem($('comment-list'),'comment-'+newestComment().id); showNotice('评注已保存。');
   });
 });
 $('comment').addEventListener('contextmenu',event=>{

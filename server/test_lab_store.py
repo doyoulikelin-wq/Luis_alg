@@ -159,6 +159,35 @@ class LabStoreTest(unittest.TestCase):
         self.assertEqual(retried['status'],'completed')
         self.assertEqual(len(lab.get_session(self.con,'a',self.sid)['turns']),2)
 
+    def test_existing_history_migration_and_mixed_precision_pages(self):
+        turn = self.send()
+        with patch.object(lab, 'activity_time', return_value=turn['answered_at']):
+            comment = lab.add_comment(self.con,'a',self.sid,{'turn_id':turn['id'],'content':'已有评注'})
+        # Recreate the schema and second-resolution timestamps of the prior release.
+        with self.con:
+            self.con.execute('ALTER TABLE lab_comments DROP COLUMN edited_at')
+            self.con.execute('ALTER TABLE lab_sessions DROP COLUMN latest_activity')
+            self.con.execute('UPDATE lab_sessions SET updated_at=?',(comment['created_at'],))
+        lab.initialize(self.con)
+        lab.initialize(self.con)
+        migrated = lab.get_session(self.con,'a',self.sid)
+        self.assertEqual(migrated['comments'],[comment])
+        self.assertEqual(migrated['session']['latest_activity']['comment_id'],comment['id'])
+        with patch.object(lab,'activity_time',return_value=comment['created_at'][:-1]+'.123456Z'):
+            newest = lab.create_session(self.con,'b')['session']['id']
+        ids = []
+        cursor = None
+        while True:
+            page = lab.list_sessions(self.con,'b',all_users=True,cursor=cursor,limit=1)
+            ids.extend(item['id'] for item in page['sessions'])
+            cursor = page['next_cursor']
+            if not cursor:
+                break
+        self.assertEqual(ids,[newest,self.other,self.sid])
+        self.expect_fault(422,lab.list_sessions,self.con,'b',cursor='invalid')
+        self.expect_fault(422,lab.update_title,self.con,'a',self.sid,{'title':'  '})
+        self.expect_fault(422,lab.update_title,self.con,'a',self.sid,{'title':'文'*161})
+
     def test_pagination_snapshot_cascade_and_recovery(self):
         lab.create_session(self.con,'a')
         page = lab.list_sessions(self.con,'a',limit=1)

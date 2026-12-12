@@ -125,6 +125,55 @@ class MaterialHTTPTest(unittest.TestCase):
         status,_,row=self.upload('损坏的电子书.epub',b'broken')
         self.assertEqual(self.request('GET','/materials/'+row['id']+'/preview',cookie=self.b)[0],422)
 
+    def test_commented_works_and_uploads_are_pinned_before_pagination(self):
+        def item(name):
+            return {'path':name, 'label':name, 'coverage':'full'}
+
+        source = self.article.parent
+        for name in ('甲.txt','乙.txt','丙.txt'):
+            (source/name).write_text('正文', encoding='utf-8')
+        atlas = {'works':[
+            {'id':'essay','kind':'article','title':'首篇','coverage':'full',
+             'editions':[{'title':'网页版','items':[item(self.article.name)]}]},
+            {'id':'book','kind':'book','title':'原书','coverage':'full','editions':[
+                {'title':'版本一','items':[item('甲.txt')]},
+                {'title':'版本二','items':[item('乙.txt'),item('丙.txt')]}]}]}
+        catalog = source.parent/'works.json'
+        catalog.write_text(json.dumps(atlas), encoding='utf-8')
+        self.enterContext(patch.object(material_works,'CATALOGUE',catalog))
+        with contextlib.closing(storage.conn()) as db, db:
+            materials.index_archive(db)
+            db.execute("UPDATE identity_accounts SET role='admin' WHERE username_key='reviewer'")
+        _,_,upload = self.upload('合订补充.txt', b'notes')
+        _,_,other = self.upload('合订附录.txt', b'extras')
+        ids = {r['name']:r['id'] for r in self.ok('GET','/materials',cookie=self.a)['materials']}
+        self.ok('PUT','/materials/'+ids[self.article.name]+'/rating',cookie=self.a,data={'stars':5})
+        for mid in (ids['甲.txt'],ids['丙.txt'],upload['id']):
+            self.ok('POST','/materials/'+mid+'/comments',cookie=self.a,data={'content':'新评注'})
+        for reader in (self.a,self.b):
+            seen = []
+            cursor = None
+            while True:
+                suffix = '&cursor='+cursor if cursor else ''
+                data = self.ok('GET','/materials/works?limit=1'+suffix,cookie=reader)
+                work, = data['works']
+                seen.append((work['id'],work['comment_count']))
+                cursor = data['next_cursor']
+                if not cursor:
+                    break
+                self.assertLess(len(seen),4)
+            self.assertEqual(seen,[('file-'+upload['id'],1),('book',2),('essay',0),('file-'+other['id'],0)])
+            filtered = self.ok('GET','/materials/works?kind=unassigned&q='+quote('合订'),cookie=reader)
+            self.assertEqual([w['comment_count'] for w in filtered['works']],[1,0])
+            detail = self.ok('GET','/materials/works/book',cookie=reader)
+            self.assertEqual(detail['comment_count'],2)
+            edition = detail['editions'][0]
+            self.assertEqual((edition['title'],edition['comment_count']),('版本二',1))
+            self.assertEqual([i['label'] for i in edition['items']],['丙.txt','乙.txt'])
+        self.ok('POST','/materials/'+ids['甲.txt']+'/comments',cookie=self.b,data={'content':'再评注'})
+        first = self.ok('GET','/materials/works?limit=1',cookie=self.a)['works'][0]
+        self.assertEqual((first['id'],first['comment_count']),('book',3))
+
     def test_work_catalogue_and_persistent_reviews(self):
         source = self.article.parent
         (source/'章节.txt').write_text('另一份正文')

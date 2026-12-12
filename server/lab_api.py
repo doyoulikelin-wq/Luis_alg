@@ -320,7 +320,11 @@ def route(handler, con, parts, *, rate, auth_capacity, model_capacity):
             return lab_store.list_sessions(con, account, **list_options(parts.query))
         require_method(verb, 'POST')
         return lab_store.create_session(con, account, handler.body())
-    match = re.fullmatch(r'sessions/(' + SID + r')(?:/(chart|turns|anchors|comments))?', path)
+    comment = re.fullmatch(r'sessions/(' + SID + r')/comments/(' + SID + r')', path)
+    if comment:
+        require_method(verb, 'POST')
+        return lab_store.update_comment(con, account, comment[1], comment[2], handler.body())
+    match = re.fullmatch(r'sessions/(' + SID + r')(?:/(chart|turns|anchors|comments|title))?', path)
     if not match:
         raise Fault(404, 'not_found', '未找到测试会话接口。')
     sid, action = match.groups()
@@ -335,5 +339,6 @@ def route(handler, con, parts, *, rate, auth_capacity, model_capacity):
     if action == 'turns':
         with model_capacity():
             return lab_store.send_turn(con, account, sid, body, check_access=check_access)
-    fn = {'chart': lab_store.update_chart, 'anchors': lab_store.add_anchor, 'comments': lab_store.add_comment}[action]
+    fn = {'chart': lab_store.update_chart, 'title': lab_store.update_title,
+          'anchors': lab_store.add_anchor, 'comments': lab_store.add_comment}[action]
     return fn(con, account, sid, body)

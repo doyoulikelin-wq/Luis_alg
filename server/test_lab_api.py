@@ -137,6 +137,49 @@ class LabHTTP(unittest.TestCase):
             self.assertTrue({'lab_read','lab_export'}.issubset(actions))
         self.assertEqual(self.ok('GET','sessions',tester)['sessions'][0]['id'],session['id'])
 
+    def test_history_owner_edits_and_admin_review(self):
+        tester, _ = self.sign('register', self.tester)
+        admin, _ = self.sign('login', self.owner)
+        sid = self.ok('POST', 'sessions', tester, {})['session']['id']
+        path = 'sessions/' + sid
+        self.ok('POST','sessions',admin,{'title':'管理员自己的测试'})
+        with patch('advisory.answer', return_value=('回答甲', [])):
+            turn = self.ok('POST',path+'/turns',tester,{'client_id':'turn-1','content':'这是第一问'})
+        anchor = self.ok('POST',path+'/anchors',tester,{'turn_id':turn['id'],'role':'assistant',
+                                                      'start':0,'end':2,'quote':'回答'})
+        session = self.ok('GET',path,tester)['session']
+        self.assertEqual(session['latest_activity']['number'],anchor['number'])
+        self.assertEqual(session['latest_activity']['type'],'anchor')
+        rename = {'title':'对照流层'}
+        self.assertEqual(self.http('POST',BASE+path+'/title',rename,cookie=admin)[0],404)
+        updated = self.ok('POST',path+'/title',tester,rename)['session']
+        self.assertEqual(updated['title'],rename['title'])
+        self.assertEqual(updated['latest_activity']['type'],'title')
+        self.assertEqual(updated['first_question'],'这是第一问')
+        original = self.ok('POST',path+'/comments',tester,{'turn_id':turn['id'],'content':'初评'})
+        self.assertIsNone(original['edited_at'])
+        edit_path = path + '/comments/' + original['id']
+        change = {'content':'核对 #1','refs':[1]}
+        self.assertEqual(self.http('POST',BASE+edit_path,change,cookie=admin)[0],404)
+        self.assertEqual(self.http('POST',BASE+'admin/'+edit_path,change,cookie=admin)[0],405)
+        self.assertEqual(self.http('POST',BASE+edit_path,change|{'refs':[9]},cookie=tester)[0],422)
+        edited = self.ok('POST',edit_path,tester,change)
+        self.assertEqual(edited,original|change|{'edited_at':edited['edited_at']})
+        self.assertTrue(edited['edited_at'].endswith('Z'))
+        self.assertEqual(self.ok('POST',edit_path,tester,change),edited)
+        self.assertEqual(self.ok('GET','sessions',tester)['total'],1)
+        history = self.ok('GET','admin/sessions?limit=1',admin)
+        self.assertEqual(history['total'],2)
+        top = history['sessions'][0]
+        self.assertEqual((top['id'],top['turn_count'],top['comment_count']),(sid,1,1))
+        self.assertEqual(top['latest_activity'],dict(type='comment',turn_id=turn['id'],
+                                                     comment_id=edited['id'],number=None))
+        entry, = self.ok('GET','admin/'+path+'/export',admin)['sessions']
+        self.assertEqual(entry['comments'],[edited])
+        self.assertEqual(entry['turns'],[turn])
+        self.assertEqual(entry['session'],top)
+        self.assertEqual(entry,self.ok('GET',path,tester))
+
     def test_export_includes_every_page(self):
         cookie, _ = self.sign('login', self.owner)
         token = SimpleCookie(cookie)[lab_api.COOKIE].value

@@ -47,7 +47,8 @@ SELECT m.seq,m.id,m.name,m.relative_path,m.format,m.size,m.date,m.origin,u.usern
  (SELECT count(*) FROM lab_material_ratings r WHERE r.material=m.id) AS rating_count,
  (SELECT avg(stars) FROM lab_material_ratings r WHERE r.material=m.id) AS rating_average,
  (SELECT count(*) FROM lab_material_comments c WHERE c.material=m.id) AS comment_count,
- latest.id AS note_id,latest.content AS note_content,latest.created_at AS note_date,author.username AS note_author
+ latest.seq AS last_comment_seq,latest.id AS note_id,latest.content AS note_content,
+ latest.created_at AS note_date,author.username AS note_author
 FROM lab_materials m LEFT JOIN accounts u ON m.uploader=u.id
 LEFT JOIN lab_material_ratings mine ON mine.material=m.id AND mine.account=?
 LEFT JOIN lab_material_comments latest ON latest.seq=(

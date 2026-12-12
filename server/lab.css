@@ -22,7 +22,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,textarea:focus-visible
 .muted,.count{color:var(--muted);font-size:12px}
 .error{font-size:13px;color:var(--danger)}
 .topbar{height:58px;display:flex;align-items:center;justify-content:space-between;padding:0 clamp(14px,3vw,48px);gap:8px;background:#fbfcf9;border-bottom:1px solid var(--line)}
-.brand,.actions,.work-title,.panel-header,.panel-header>div,.composer-footer,.session-control,.dialog-head,.dialog-actions,.chart-row,.comment-toolbar,.message-head,.row-head{display:flex;align-items:center}
+.brand,.actions,.work-title,.panel-header,.panel-header>div,.composer-footer,.dialog-head,.dialog-actions,.chart-row,.comment-toolbar,.message-head,.row-head{display:flex;align-items:center}
 .brand,.actions{gap:10px}
 .brand{font-size:13px;color:var(--muted)}
 .brand strong{font-size:18px;color:var(--ink);font-weight:650}
@@ -38,10 +38,8 @@ h2{font-size:17px;letter-spacing:-.025em}
 .scope-tabs button,.dash-tabs button{padding:4px 10px;color:#57675f;border-radius:5px;font-size:12px}
 .scope-tabs button[aria-pressed=true],.dash-tabs button[aria-pressed=true]{color:var(--brand);background:white;font-weight:650;box-shadow:0 1px 3px #23372d15}
 .session-actions{flex-wrap:wrap;justify-content:end}
-.session-control{gap:8px;min-width:0}
-.session-control label,.comment-toolbar label,.chart-label{color:var(--muted);font-size:12px;white-space:nowrap}
+.comment-toolbar label,.chart-label{color:var(--muted);font-size:12px;white-space:nowrap}
 select{max-width:100%;border:1px solid #c8d3cb;border-radius:6px;background:#fff;padding:5px 5px 5px 8px;font-size:13px;color:var(--ink)}
-#sessions{width:clamp(130px,17vw,280px)}
 .workspace{min-height:0;flex:1;display:grid;grid-template-columns:minmax(0,1.54fr) minmax(0,1fr);gap:15px}
 .panel{min-height:0;min-width:0;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;background:#fff;overflow:hidden;box-shadow:0 2px 7px #283c2c05}
 .panel-header{justify-content:space-between;padding:13px 17px;border-bottom:1px solid var(--line);min-height:51px}
@@ -115,5 +113,64 @@ dialog::backdrop{background:#21332c55}
 .context-menu button:hover,.context-menu button:focus{background:var(--soft)}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:1000px){.workspace-top{flex-wrap:wrap;gap:7px;padding:10px 0}.work-title{flex:1}.session-actions{gap:5px}.workspace{gap:9px;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}.chart-row{gap:6px}.chart-values{gap:3px 6px}}
-@media(max-width:720px){.topbar{height:46px}.brand-icon{width:24px;height:24px;font-size:16px}.brand{gap:7px}.brand strong{font-size:16px}#desk{height:calc(100dvh - 46px);padding-bottom:6px}.workspace-top{display:block}.work-title{justify-content:space-between}.session-actions{justify-content:start;margin-top:7px}.session-control{flex:1}.session-control select{width:100%;min-width:70px}.dash-tabs{display:flex;align-self:start;margin-bottom:7px}.workspace{display:flex}.panel{flex:1}.workspace[data-pane=chat] .comment-panel,.workspace[data-pane=comments] .chat-panel{display:none}.panel-header{padding:8px 12px;min-height:38px}.chart-row,.comment-toolbar{min-height:39px;padding:5px 10px}.chat-list,.comment-list{padding:10px}.input-area{padding:7px}.turn-chart{margin-left:0}.session-actions a,.session-actions button{font-size:12px;padding:4px 7px}.auth-card{padding:23px}.auth-screen{min-height:calc(100dvh - 46px)}.composer-footer .muted{font-size:11px}}
+@media(max-width:720px){.topbar{height:46px}.brand-icon{width:24px;height:24px;font-size:16px}.brand{gap:7px}.brand strong{font-size:16px}#desk{height:calc(100dvh - 46px);padding-bottom:6px}.workspace-top{display:block}.work-title{justify-content:space-between}.session-actions{justify-content:start;margin-top:7px}.dash-tabs{display:flex;align-self:start;margin-bottom:7px}.workspace{display:flex}.panel{flex:1}.workspace[data-pane=chat] .comment-panel,.workspace[data-pane=comments] .chat-panel{display:none}.panel-header{padding:8px 12px;min-height:38px}.chart-row,.comment-toolbar{min-height:39px;padding:5px 10px}.chat-list,.comment-list{padding:10px}.input-area{padding:7px}.turn-chart{margin-left:0}.session-actions a,.session-actions button{font-size:12px;padding:4px 7px}.auth-card{padding:23px}.auth-screen{min-height:calc(100dvh - 46px)}.composer-footer .muted{font-size:11px}}
 @media(prefers-reduced-motion:no-preference){button,a{transition:background .12s ease}}
+
+/* Test history and the selected session */
+.work-title{min-width:0;flex-wrap:wrap;gap:10px}
+.work-title .detail-title{max-width:clamp(220px,40vw,760px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:19px}
+.session-actions{flex-shrink:0}
+#session-owner{max-width:16em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#back-history{padding-left:0}
+#history-panel{flex:1}
+.history-table{width:100%;text-align:left;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:14px}
+.history-table th,.history-table td{padding:15px 20px;border-bottom:1px solid #e5ebe6;overflow-wrap:anywhere}
+.history-table th{position:sticky;top:0;z-index:1;background:#eef3ee;color:#42594e;font-weight:600;font-size:12px;padding-block:11px}
+.history-table th:first-child{width:16%}
+.history-table th:nth-child(3){width:240px}
+.history-table th:nth-child(4),.history-table th:nth-child(5){width:11%}
+.history-table tbody tr{cursor:pointer}
+.history-table tbody tr:hover,.history-table tbody tr:focus-within{background:#f7faf6}
+.history-title{color:var(--brand);font-size:15px;font-weight:600;text-align:left;overflow-wrap:anywhere;padding:0}
+.history-title:hover{text-decoration:underline}
+.history-question{font-size:12px;color:var(--muted);margin-top:3px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.history-time,.history-comments,.history-turns{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.history-comments.has-comments{color:var(--brand);font-weight:600}
+.history-footer{display:flex;justify-content:space-between;align-items:center;min-height:47px;border-top:1px solid var(--line);padding:8px 20px}
+.latest-tag,.latest-jump,.latest-anchor{color:#b42330;background:#fff0f0}
+.latest-tag,.latest-jump{display:inline-flex;align-items:center;white-space:nowrap;font-size:11px;font-weight:650;line-height:1.6;border-radius:5px;padding:1px 6px;gap:4px}
+.latest-tag:before{content:"";width:5px;height:5px;border-radius:50%;background:#cf313c}
+.history-time .latest-tag{margin-left:8px}
+.latest-jump{background:transparent;font-size:12px;padding:3px}
+.latest-jump:hover{text-decoration:underline}
+.latest-anchor{border-color:#efadb1}
+.latest-card{border-left-color:#ce3540}
+.comment-meta{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+.edit-comment{margin-left:auto;font-size:12px;min-height:23px}
+.retest{margin-left:auto;font-size:11px;min-height:22px}
+.dialog-field{display:grid;gap:6px;margin:14px 0 8px;font-size:13px;color:var(--muted)}
+.dialog-field input,.dialog-field textarea{border:1px solid #bdccc3;border-radius:7px;background:white;padding:8px;color:var(--ink);min-width:0;font-size:15px}
+#edit-comment-dialog{width:min(500px,calc(100% - 28px))}
+@media(max-width:950px){
+  .history-table th,.history-table td{padding:12px 10px}
+  .history-table th:nth-child(3){width:210px}
+}
+@media(max-width:720px){
+  .work-title{gap:7px;justify-content:start}
+  .work-title .detail-title{flex:1;min-width:70px;max-width:none;font-size:16px}
+  #session-owner{max-width:24vw}
+  .session-actions{margin-top:5px;justify-content:end}
+  #scope-tabs{margin-left:auto}
+  .history-table,.history-table tbody{display:block}
+  .history-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .history-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:5px 10px;padding:13px 14px;border-bottom:1px solid #e5ebe6}
+  .history-table td{padding:0;border:0;min-width:0}
+  .history-user{grid-column:1;grid-row:1;color:var(--muted);font-size:12px}
+  .history-name{grid-column:1/-1;grid-row:2}
+  .history-time{grid-column:2/-1;grid-row:1;align-self:center}
+  .history-time,.history-comments,.history-turns{font-size:12px}
+  .history-turns{grid-column:1;grid-row:3}
+  .history-comments{grid-column:2/-1;grid-row:3;text-align:right}
+  .history-footer{padding:6px 14px;min-height:37px}
+  .history-comments.has-comments:before{content:"评注 "}
+}

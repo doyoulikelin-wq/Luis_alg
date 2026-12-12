@@ -5,7 +5,7 @@ window.MaterialReview = (() => {
   const pageSize = 30;
   let request, expired, userEpoch = 0, listVersion = 0, previewVersion = 0, commentVersion = 0;
   let active = false, loaded = false, loading = false, query = '', cursors = [null], next = null, total = 0;
-  let works = [], totals = null, kind = '', coverage = '';
+  let works = [], totals = null, kind = '', coverage = '', showPinned = false;
   let detailVersion = 0, selectedId = '', lastCatalogId = '', detail = null;
   let busyRatings = new Set(), jobs = [], transfer = null, uploading = false;
   let previewRow = null, previewOffsets = [0], commentRow = null, commentCursor = null, savingComment = false;
@@ -84,6 +84,11 @@ window.MaterialReview = (() => {
     chip.dataset.coverage = value;
     return chip;
   }
+  function reviewStatus(count) {
+    const badge = node('span','mat-review-status',count ? '有评注 · '+pretty(count) : '未评注');
+    badge.dataset.reviewed=String(count>0);
+    return badge;
+  }
   function workCounts(work) {
     return work.kind==='unassigned' ? '1 份资料' :
       pretty(work.edition_count)+' 个版本 · '+pretty(work.material_count)+' 份资料';
@@ -95,7 +100,8 @@ window.MaterialReview = (() => {
       const title = button(work.title,'mat-work-link',()=>openFromCatalog(work));
       title.dataset.work = work.id;
       tr.append(cell('作品名称',title),cell('类型',node('span','mat-work-kind',kinds[work.kind])),
-        cell('收录范围',rangeChip(work.coverage,work.kind)),cell('版本与资料',node('span','mat-work-count',workCounts(work))));
+        cell('收录范围',rangeChip(work.coverage,work.kind)),cell('版本与资料',node('span','mat-work-count',workCounts(work))),
+        cell('评注状态',reviewStatus(work.comment_count)));
       return tr;
     }));
     if (totals) {
@@ -133,6 +139,10 @@ window.MaterialReview = (() => {
     detailVersion++;selectedId='';detail=null;
     g('mat-detail').hidden=true;g('mat-catalog').hidden=false;g('mat-search-form').hidden=false;
     g('mat-editions').replaceChildren();g('mat-work-note').textContent='';
+    if(showPinned){
+      showPinned=false;
+      requestAnimationFrame(()=>{ g('mat-table-wrap').scrollTop=0; });
+    }
     if(restoreFocus && active){
       const backTo=Array.from(g('mat-works').querySelectorAll('[data-work]')).find(b=>b.dataset.work===lastCatalogId);
       (backTo || g('mat-query')).focus({preventScroll:true});
@@ -168,10 +178,11 @@ window.MaterialReview = (() => {
       const group=node('details','mat-edition');
       group.open=matches[index] || (!matches.some(Boolean) && index===0);
       const summary=node('summary');
-      summary.append(node('strong','',ed.title),node('span','mat-edition-count',pretty(ed.items.length)+' 项'));
+      summary.append(node('strong','',ed.title),node('span','mat-edition-count',pretty(ed.items.length)+' 项'),
+        reviewStatus(ed.comment_count));
       const table=node('table','mat-table');table.setAttribute('aria-label',ed.title+'的原件与章节');
       const head=table.createTHead().insertRow();
-      for(const label of ['名字与章节','日期','格式','来源','重要等级','评注']){
+      for(const label of ['名字与章节','日期','格式','来源','重要等级','评注状态','评注']){
         const th=node('th','',label);th.scope='col';head.append(th);
       }
       const body=table.createTBody();body.append(...ed.items.map(makeRow));
@@ -214,7 +225,8 @@ window.MaterialReview = (() => {
     const description=[name,rangeChip(item.coverage)];
     if(item.note) description.push(node('span','mat-scope-note',item.note));
     tr.append(cell('名字与章节',...description),cell('日期',dt),cell('格式',node('span','mat-format',row.format || '—')),
-      cell('来源',...origin),cell('重要等级',scoreControl(row,title),node('span','mat-secondary',avg)),cell('评注',...comments));
+      cell('来源',...origin),cell('重要等级',scoreControl(row,title),node('span','mat-secondary',avg)),
+      cell('评注状态',reviewStatus(row.comment_count)),cell('评注',...comments));
     return tr;
   }
   function replaceRow(row, focusStars) {
@@ -362,6 +374,7 @@ window.MaterialReview = (() => {
   async function saveComment() {
     if(savingComment || !commentRow) return;
     const row=commentRow; const text=g('mat-comment-body').value.trim();
+    const workId=selectedId;
     if(!text) return;
     const epoch=userEpoch;
     if(!commentKey || commentKey.text!==text) commentKey={text,id:crypto.randomUUID()};
@@ -374,8 +387,10 @@ window.MaterialReview = (() => {
       if(commentRow?.id===row.id) {
         commentKey=null; g('mat-comment-body').value=''; feedback('评注已保存。'); await loadComments();
       }
-      const fresh=await request(itemPath(row));
-      if(epoch===userEpoch) replaceRow(fresh);
+      if(epoch!==userEpoch) return;
+      cursors=[null];showPinned=Boolean(selectedId);
+      fetchList();
+      if(workId && selectedId===workId) await showDetail(workId,detail?.title);
     } catch(e){ if(epoch===userEpoch && commentRow?.id===row.id) feedback(errorText(e),true); }
     finally {
       if(epoch===userEpoch && commentRow?.id===row.id){
@@ -514,14 +529,14 @@ window.MaterialReview = (() => {
     if(!loaded && !loading)return fetchList();
   }
   function leave() {
-    active=false;
+    active=false;loaded=false;
     for(const id of ['mat-preview','mat-comments']) if(g(id).open)g(id).close();
   }
   function reset() {
     leave();userEpoch++;listVersion++;previewVersion++;commentVersion++;
     if(transfer)transfer.abort();
     transfer=null;uploading=false;loading=false;loaded=false;
-    query='';kind='';coverage='';cursors=[null];next=null;total=0;works=[];totals=null;lastCatalogId='';showCatalog();updateFilters();busyRatings.clear();jobs=[];drafts.clear();
+    query='';kind='';coverage='';showPinned=false;cursors=[null];next=null;total=0;works=[];totals=null;lastCatalogId='';showCatalog();updateFilters();busyRatings.clear();jobs=[];drafts.clear();
     previewRow=null;commentRow=null;commentKey=null;savingComment=false;closeMedia();
     g('mat-query').value=g('mat-files').value=g('mat-comment-body').value='';
     for(const id of ['mat-total','mat-works','mat-work-title','mat-work-range','mat-comment-list','mat-preview-body','mat-upload-list'])g(id).replaceChildren();

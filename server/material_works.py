@@ -66,21 +66,27 @@ def describe(work, available, *, detail=False, query=''):
                 members.append({'label':item['label'], 'coverage': item['coverage'],
                                 'note':item.get('note',''), 'material':available[path]})
         if detail:
-            editions.append({'title':edition['title'], 'items':members})
+            members.sort(key=lambda item: item['material']['last_comment_seq'], reverse=True)
+            editions.append({'title':edition['title'], 'items':members,
+                             'comment_count':sum(item['material']['comment_count'] for item in members)})
     if not found:
         return None, False
     result = {k:work[k] for k in ('id','title','kind','coverage')}
-    result.update(note=work.get('note',''), edition_count=edition_count, material_count=len(found))
+    result.update(note=work.get('note',''), edition_count=edition_count, material_count=len(found),
+                  comment_count=sum(available[path]['comment_count'] for path in found),
+                  last_comment_seq=max(available[path]['last_comment_seq'] for path in found))
     if missing and result['coverage']=='full':
         result.update(coverage='unverified', note='部分已编目版本暂不可用，完整度待复核。')
     if detail:
+        editions.sort(key=lambda edition: edition['items'][0]['material']['last_comment_seq'], reverse=True)
         result['editions'] = editions
     return result, not query or query in materials.normalize('\n'.join(terms))
 
 
 def unassigned(row):
     return {'id':UNASSIGNED + row['id'], 'title':row['name'], 'kind':'unassigned',
-            'coverage':'unverified', 'note':'', 'edition_count':1, 'material_count':1}
+            'coverage':'unverified', 'note':'', 'edition_count':1, 'material_count':1,
+            'comment_count':row['comment_count']}
 
 
 def list_works(con, *, q='', kind='', coverage='', cursor=None, limit=30):
@@ -90,23 +96,27 @@ def list_works(con, *, q='', kind='', coverage='', cursor=None, limit=30):
     if not isinstance(q, str) or len(q)>200:
         raise Fault(422, 'invalid_search', '搜索文字过长。')
     query = materials.normalize(q.strip())
+    # A comment sequence is unique even when several posts share the same timestamp.
+    # For equal sequences, catalogue order precedes unassigned files in descending upload order.
+    before_comment = before_file = 2**63 - 1
     after_work = -1
-    before_file = 2**63 - 1
-    in_files = False
     if cursor is not None:
-        match = re.fullmatch(r'([wf])-(\d{1,19})', str(cursor))
-        if not match or int(match[2]) >= 2**63:
+        match = re.fullmatch(r'([wf])-(\d{1,19})(?:-(\d{1,19}))?', str(cursor))
+        if not match or max(int(match[2]), int(match[3] or 0)) >= 2**63:
             raise Fault(422,'invalid_page','分页参数无效。')
+        before_comment = int(match[3] or 0)
         if match[1]=='w':
             after_work = int(match[2])
         else:
+            after_work = 2**63 - 1
             before_file = int(match[2])
-            in_files = True
 
     works, paths = catalogue()
     available = {r['relative_path']:r for r in con.execute(
-        "SELECT name,relative_path FROM lab_materials WHERE origin='archive' AND state='ready' "
-        "AND relative_path IN (SELECT value FROM json_each(?))", (paths,))}
+        "SELECT m.name,m.relative_path,count(c.seq) AS comment_count,coalesce(max(c.seq),0) AS last_comment_seq "
+        "FROM lab_materials m LEFT JOIN lab_material_comments c ON c.material=m.id "
+        "WHERE m.origin='archive' AND m.state='ready' AND m.relative_path IN (SELECT value FROM json_each(?)) "
+        "GROUP BY m.id", (paths,))}
     totals = dict.fromkeys(KINDS, 0)
     coverage_totals = {key:dict.fromkeys(COVERAGE, 0) for key in KINDS}
     page = []
@@ -121,8 +131,9 @@ def list_works(con, *, q='', kind='', coverage='', cursor=None, limit=30):
                 or (coverage and summary['coverage'] != coverage)):
             continue
         total += 1
-        if not in_files and index>after_work and len(page)<=limit:
-            page.append((summary, f'w-{index}'))
+        recent = summary.pop('last_comment_seq')
+        if recent < before_comment or (recent == before_comment and index > after_work):
+            page.append((recent, summary, f'w-{index}-{recent}'))
 
     file_where = (" FROM lab_materials WHERE state='ready' AND (origin='upload' OR "
                   "relative_path NOT IN (SELECT value FROM json_each(?)))")
@@ -136,12 +147,21 @@ def list_works(con, *, q='', kind='', coverage='', cursor=None, limit=30):
             params.append(query)
             file_total = con.execute('SELECT count(*)' + file_where, params).fetchone()[0]
         total += file_total
-        if file_total and len(page)<=limit:
-            rows = con.execute('SELECT seq,id,name'+file_where+' AND seq<? ORDER BY seq DESC LIMIT ?',
-                               (*params, before_file, limit+1-len(page)))
-            page.extend((unassigned(r), f'f-{r["seq"]}') for r in rows)
-    return {'works':[r for r,_ in page[:limit]], 'total':total,
-            'next_cursor':page[limit-1][1] if len(page)>limit else None,
+        if file_total:
+            rows = con.execute(
+                "WITH files AS (SELECT seq,id,name" + file_where + "), "
+                "comments AS (SELECT material,count(*) AS amount,max(seq) AS recent "
+                "FROM lab_material_comments GROUP BY material) "
+                "SELECT f.seq,f.id,f.name,coalesce(c.amount,0) AS comment_count,coalesce(c.recent,0) AS last_comment_seq "
+                "FROM files f LEFT JOIN comments c ON c.material=f.id "
+                "WHERE (coalesce(c.recent,0),f.seq)<(?,?) ORDER BY last_comment_seq DESC,f.seq DESC LIMIT ?",
+                (*params, before_comment, before_file, limit+1))
+            for row in rows:
+                recent = row['last_comment_seq']
+                page.append((recent, unassigned(row), f'f-{row["seq"]}-{recent}'))
+    page.sort(key=lambda entry: entry[0], reverse=True)
+    return {'works':[r for _,r,_ in page[:limit]], 'total':total,
+            'next_cursor':page[limit-1][2] if len(page)>limit else None,
             'totals':totals, 'coverage_totals':coverage_totals}
 
 
@@ -152,7 +172,7 @@ def get_work(con, account, wid):
         row = materials.get_material(con, account, mid)
         if row['source'] is not None or row['relative_path'] not in json.loads(paths):
             summary = unassigned(row)
-            summary['editions'] = [{'title':'未归并资料','items':[{'label':row['name'],
+            summary['editions'] = [{'title':'未归并资料','comment_count':row['comment_count'],'items':[{'label':row['name'],
                                    'coverage':'unverified','note':'','material':row}]}]
             return summary
     elif wid in works:
@@ -161,8 +181,12 @@ def get_work(con, account, wid):
         rows = con.execute(materials.MATERIAL_SELECT + " WHERE m.origin='archive' AND m.state='ready' "
                            "AND m.relative_path IN (SELECT value FROM json_each(?))",
                            (account, json.dumps(wanted, ensure_ascii=False)))
-        available = {r['relative_path']: materials.item(r) for r in rows}
+        available = {r['relative_path']: materials.item(r) | {'last_comment_seq':r['last_comment_seq'] or 0}
+                     for r in rows}
         summary, _ = describe(work, available, detail=True)
         if summary is not None:
+            summary.pop('last_comment_seq')
+            for row in available.values():
+                row.pop('last_comment_seq')
             return summary
     raise Fault(404, 'work_not_found', '找不到这部作品或资料。')
