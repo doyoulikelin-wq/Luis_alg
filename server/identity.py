@@ -54,6 +54,9 @@ def initialize(con):
     con.executescript(SCHEMA)
     with con:
         con.execute('BEGIN IMMEDIATE')
+        if 'guide_completed' not in {row['name'] for row in con.execute('PRAGMA table_info(accounts)')}:
+            con.execute('ALTER TABLE accounts ADD COLUMN guide_completed INTEGER NOT NULL DEFAULT 0 '
+                        'CHECK(guide_completed IN (0,1))')
         missing = con.execute('SELECT id,username FROM accounts a WHERE NOT EXISTS '
                               '(SELECT 1 FROM identity_accounts i WHERE i.account=a.id)').fetchall()
         for row in missing:

@@ -138,7 +138,7 @@ class AdminChatTest(unittest.TestCase):
         chart = dict(year='己卯', month='丙子', day='戊午', hour='戊午')
         flow = dict(luck='甲戌', year='丙午', month='己亥', day='庚戌', hour='甲申')
         profile = dict(calendar='solar',gender='male',year=2000,month=1,day=1,leap_month=False,
-                       hour_known=True,hour=12,minute=0,birthplace='上海',birth_timezone='Asia/Shanghai',pillars=chart)
+                       hour_known=True,hour=12,minute=0,birthplace='上海',birth_timezone='Asia/Shanghai',birth_longitude=121.47,pillars=chart)
         self.assertEqual(self.http('PUT','/profile',self.app,{'profile':profile})[0],200)
         observed = '2026-12-02T16:28:00+08:00'
         body = {'client_id':'try-1','content':'fixture chat','analysis_input':{

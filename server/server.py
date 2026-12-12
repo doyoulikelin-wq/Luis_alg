@@ -19,6 +19,7 @@ from urllib.parse import urlsplit,parse_qs
 from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
 import advisory
 import identity
+import luck_periods
 import lab_api
 import lab_store
 import materials
@@ -70,18 +71,33 @@ def validate_profile(p):
     def integer(k,lo,hi):return type(p.get(k)) is int and lo<=p[k]<=hi
     if p.get('calendar') not in ('lunar','solar') or p.get('gender') not in ('male','female','') or not integer('year',1901,2100) or not integer('month',1,12) or not integer('day',1,31):invalid()
     if type(p.get('leap_month')) is not bool or type(p.get('hour_known')) is not bool:invalid()
-    if p['calendar']=='solar':
-        try:birth=datetime.date(p['year'],p['month'],p['day'])
-        except ValueError:invalid()
-        if p['leap_month'] or birth>datetime.date.today()+datetime.timedelta(days=1):invalid()
-    elif p['day']>30 or p['year']>datetime.date.today().year:invalid()
+    if type(p.get('date_known',True)) is not bool or (p['calendar']=='solar' and p['leap_month']):invalid()
     if p['hour_known'] and (not integer('hour',0,23) or not integer('minute',0,59)):invalid()
-    city=required(p,'birthplace',128); tz=required(p,'birth_timezone',80)
-    try: ZoneInfo(tz)
-    except (ValueError,ZoneInfoNotFoundError):invalid()
-    keys={'calendar','gender','year','month','day','leap_month','hour_known','birthplace','birth_timezone'}
+    tz=p.get('birth_timezone')
+    if tz is None:tz=''
+    if not isinstance(tz,str) or len(tz)>80:invalid()
+    try:
+        zone=ZoneInfo(tz) if tz else datetime.timezone(datetime.timedelta(hours=14))
+        if p.get('date_known',True):
+            birthday=luck_periods.birth_date(p)
+            now=datetime.datetime.now(zone)
+            if birthday>now.date():invalid()
+            if p['hour_known'] and tz:
+                local=datetime.datetime.combine(birthday,datetime.time(p['hour'],p['minute']),zone)
+                if local>now or local.astimezone(datetime.timezone.utc).astimezone(zone)!=local:invalid()
+    except (KeyError, ValueError, ZoneInfoNotFoundError):invalid()
+    keys={'calendar','gender','year','month','day','leap_month','hour_known'}
+    if 'date_known' in p:keys.add('date_known')
     if p['hour_known']:keys.update(('hour','minute'))
     result={k:p[k] for k in keys}
+    result['birth_timezone']=tz
+    result['birthplace']=''
+    for name in ('birthplace','birth_country','birth_province','birth_city','birth_district','birth_address'):
+        if name not in p:continue
+        value=p[name]
+        if not isinstance(value,str) or len(value)>256:invalid()
+        if name=='birth_country' and value and not re.fullmatch('[A-Z]{2}',value):invalid()
+        result[name]=value
     longitude=p.get('birth_longitude')
     if longitude is not None:
         if type(longitude) not in (int,float) or not -180 <= longitude <= 180:
@@ -146,9 +162,16 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     raise Fault(409,'profile_changed','生辰资料刚刚更新，请刷新后重试。')
                 profile=json.loads(account['profile']) if account['profile'] else None
                 revision=profile_revision(account['profile'])
+                missing=advisory.missing_birth_fields(profile)
+                if missing and requested_shape is not None:
+                    raise Fault(422,'incomplete_profile',advisory.birth_notice(missing))
+                if missing and profile:
+                    profile.pop('pillars',None)
+                    if profile.get('date_known') is False:
+                        for key in ('calendar','year','month','day','leap_month'):profile.pop(key,None)
                 shape=shape_context.validate(requested_shape,profile,revision) if requested_shape is not None else None
                 selected=shape
-                if 'shape_context' not in body and shape_context.refers_to_history(question):
+                if not missing and 'shape_context' not in body and shape_context.refers_to_history(question):
                     selected=db.prior_shape(con,thread,revision)
                 read_shape=(not shape_knowledge.text_task(question) and not shape_knowledge.other_science_question(question)
                             and shape_context.asks_reading(question,selected))
@@ -163,7 +186,7 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 if not prior and 'shape_context' in body:
                     con.execute('INSERT INTO shape_turns(user_message,shape_json) VALUES(?,?)',
                                 (uid,json.dumps(shape,ensure_ascii=False)))
-                attempt=admin_chat.begin_attempt(con,uid,token,request_ip,started_at,admin_chat.chart_snapshot(profile,body))
+                attempt=admin_chat.begin_attempt(con,uid,token,request_ip,started_at,admin_chat.chart_snapshot(profile,{} if missing else body))
             def check_snapshot():
                 fresh=db.authenticate(con,token)
                 db.own_thread(con,acct,thread)
@@ -171,8 +194,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     raise Fault(409,'memory_changed','会话记忆刚刚更新，请重新发送。')
                 if fresh['profile']!=account['profile']:raise Fault(409,'profile_changed','资料刚刚更新，请重新发送。')
             options={'username':account['username'], 'lookup': lambda terms: db.memory(con,acct,thread,terms,uid),
-                     'observation_context': body.get('observation_context')}
-            if 'daily_fortune' in body and body.get('profile_revision') == revision:
+                     'observation_context': body.get('observation_context'), 'missing_birth': missing}
+            if not missing and 'daily_fortune' in body and body.get('profile_revision') == revision:
                 options['daily_fortune'] = current_daily_fortune(
                     body['daily_fortune'], body.get('observation_context'), advisory.instant(started_at))
             if stream is not None:
@@ -192,7 +215,7 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
             if not topic and not read_shape:
                 context=db.memory(con,acct,thread,question,uid)
                 with streaming.request_scope(stream):
-                    text,citations=advisory.answer(question,context,profile,body.get('analysis_input'),**options)
+                    text,citations=advisory.answer(question,context,profile,None if missing else body.get('analysis_input'),**options)
                     if isinstance(text, shape_knowledge.MechanismRequest):
                         topic=text.topic
             if stream is not None:
@@ -209,7 +232,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                         text='关于「命的形状」背后的算法，我们今天先聊到这里，明天可以接着聊。你的个人星图和其他问题，现在仍然可以问我。'
                     citations=[]
                 elif read_shape:
-                    text,citations=shape_context.describe(question,selected,profile),[]
+                    text=advisory.birth_notice(missing) if missing else shape_context.describe(question,selected,profile)
+                    citations=[]
                 now=db.stamp();aid=str(uuid.uuid4());con.execute("INSERT INTO messages VALUES (?,?,?,'assistant',?,?,?)",(aid,thread,client,text,json.dumps(citations,ensure_ascii=False),now))
                 con.execute('UPDATE conversations SET updated_at=? WHERE id=? AND account=?',(now,thread,acct))
                 admin_chat.finish_attempt(con, attempt, 'completed', time.monotonic()-started, meter.summary())
@@ -518,25 +542,40 @@ class Handler(BaseHTTPRequestHandler):
         if (verb,path)==('POST','/password'):
             rate(('account',acct))
             with auth_capacity():return identity.change_password(con,token,user,body)
+        if (verb,path)==('PUT','/guide'):
+            if set(body)!={'guide_completed'} or body['guide_completed'] is not True:
+                raise Fault(422,'invalid_guide','请确认是否已完成指引。')
+            with con:
+                con.execute('UPDATE accounts SET guide_completed=1 WHERE id=?',(acct,))
+            return {'guide_completed':True}
         if (verb,path)==('GET','/profile'):
-            return {'profile':json.loads(user['profile']) if user['profile'] else None,
+            profile=json.loads(user['profile']) if user['profile'] else None
+            if profile and advisory.missing_birth_fields(profile):
+                profile.pop('pillars',None)
+            return {'profile':profile, 'guide_completed':bool(user['guide_completed']),
                     'profile_revision':profile_revision(user['profile'])}
         if (verb,path)==('PUT','/profile'):
             profile=validate_profile(body.get('profile'))
             with con:
                 con.execute('BEGIN IMMEDIATE');fresh=db.authenticate(con,token)
                 previous=json.loads(fresh['profile']) if fresh['profile'] else None
-                # Older apps omit longitude. Preserve it only for the same birthplace.
-                if (previous and 'birth_longitude' not in body['profile'] and 'birth_longitude' in previous
-                        and previous['birthplace']==profile['birthplace'] and previous['birth_timezone']==profile['birth_timezone']):
-                    profile['birth_longitude']=previous['birth_longitude']
+                # New forms always submit date_known, and nil longitude means a deliberate clear.
+                if (previous and 'date_known' not in profile and previous.get('birthplace')==profile['birthplace']
+                        and previous.get('birth_timezone')==profile['birth_timezone']):
+                    for key in ('birth_longitude','birth_country','birth_province','birth_city','birth_district','birth_address'):
+                        if key not in body['profile'] and key in previous:profile[key]=previous[key]
+                if (previous and previous.get('date_known') is False and 'date_known' not in profile
+                        and all(previous.get(k)==profile[k] for k in ('year','month','day'))):
+                    profile['date_known']=False
+                if advisory.missing_birth_fields(profile):
+                    profile.pop('pillars',None)
                 stored=fresh['profile']
                 if previous!=profile:
                     stored=json.dumps(profile,ensure_ascii=False)
                     con.execute('UPDATE accounts SET profile=? WHERE id=?',(stored,acct))
                     if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='island_subscriptions'").fetchone():
                         con.execute('DELETE FROM island_subscriptions WHERE account=?',(acct,))
-            return {'profile':profile,'profile_revision':profile_revision(stored)}
+            return {'profile':profile,'profile_revision':profile_revision(stored),'guide_completed':bool(fresh['guide_completed'])}
         if (verb,path)==('GET','/conversations'):
             return {'conversations':[dict(r) for r in con.execute('SELECT id,title,created_at,updated_at FROM conversations WHERE account=? ORDER BY updated_at DESC,rowid DESC',(acct,))]}
         if (verb,path)==('POST','/conversations'):
@@ -554,7 +593,9 @@ class Handler(BaseHTTPRequestHandler):
             if not query:return {'messages':[]}
             return {'messages':[db.as_message(r)|{'conversation_id':r['conversation']} for r in con.execute('SELECT m.* FROM messages m JOIN conversations c ON m.conversation=c.id WHERE c.account=? AND instr(lower(m.content),lower(?))>0 ORDER BY m.rowid DESC',(acct,query))]}
         if (verb,path)==('POST','/analysis'):
-            with gated(): return advisory.analyze(json.loads(user['profile']) if user['profile'] else None,body.get('analysis_input'),body.get('hour_known'))
+            profile=json.loads(user['profile']) if user['profile'] else None
+            advisory.require_birth(profile)
+            with gated(): return advisory.analyze(profile,body.get('analysis_input'),body.get('hour_known'))
         deletion=re.fullmatch(r'/conversations/('+ID+r')',path)
         if verb=='DELETE' and deletion:
             with con:

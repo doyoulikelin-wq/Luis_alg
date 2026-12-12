@@ -88,6 +88,9 @@ def register(con, account, body, session, session_expires):
         old=con.execute('SELECT * FROM island_subscriptions WHERE activity=?',(activity,)).fetchone()
         if old and old['account']!=account:
             raise Fault(404,'activity_not_found','找不到这项灵动岛活动。')
+        profile=json.loads(live['profile']) if live['profile'] else None
+        if body.get('end') is not True:
+            advisory.require_birth(profile)
         if body.get('end') is True or not available:
             con.execute('DELETE FROM island_subscriptions WHERE activity=? AND account=?',(activity,account))
             return {'ok': True, 'push_configured': available}
@@ -98,7 +101,6 @@ def register(con, account, body, session, session_expires):
         if con.execute('SELECT 1 FROM island_subscriptions WHERE token=? AND activity<>?',(token,activity)).fetchone():
             raise Fault(409,'invalid_activity','请重新开启灵动岛。')
         expiry=min(now+8*3600,session_expires,old['expires'] if old else session_expires)
-        profile=json.loads(live['profile']) if live['profile'] else None
         windows=validate_windows(body.get('windows'),profile,now,expiry)
         con.execute('DELETE FROM island_subscriptions WHERE expires<=?',(now,))
         if not windows:
@@ -198,13 +200,13 @@ def run_worker(con, config, *, now=time.time, analyze=advisory.analyze, transpor
     for sub in due:
         identity=(sub['activity'],sub['revision'])
         windows=json.loads(sub['windows']); ts=int(now()); pending=[w for w in windows if w['until']>ts]
-        if not pending or profile_hash(sub['profile'])!=sub['profile_hash']:
+        profile=json.loads(sub['profile']) if sub['profile'] else None
+        if not pending or profile_hash(sub['profile'])!=sub['profile_hash'] or advisory.missing_birth_fields(profile):
             with con:con.execute('DELETE FROM island_subscriptions WHERE activity=? AND revision=?',identity)
             continue
         window=pending[0]; retry=False; unusable=False
         if window['at']<=ts:
             try:
-                profile=json.loads(sub['profile']) if sub['profile'] else None
                 label=favorable(analyze(profile,window['analysis_input'])) if window['analysis_input'] else None
                 send_at=int(now())
                 fresh=con.execute(active+' AND i.activity=? AND i.revision=?',(send_at,send_at,*identity)).fetchone()

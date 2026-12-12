@@ -19,6 +19,8 @@ def lunar_months():
 
 
 def birth_date(profile):
+    if profile.get('date_known') is False:
+        raise ValueError('unknown birth date')
     year, month, day = (profile[k] for k in ('year', 'month', 'day'))
     if profile['calendar'] == 'solar':
         return date(year, month, day)

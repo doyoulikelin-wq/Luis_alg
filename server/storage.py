@@ -21,7 +21,8 @@ SESSION_LIFETIMES = {'app': TTL, 'report': REPORT_TTL, 'lab': 8 * 3600}
 DB = Path(os.environ.get('GUIGUI_DB', '/var/lib/guigui/archive.sqlite3'))
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS accounts (
- id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_digest TEXT NOT NULL, profile TEXT);
+ id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_digest TEXT NOT NULL, profile TEXT,
+ guide_completed INTEGER NOT NULL DEFAULT 0 CHECK(guide_completed IN (0,1)));
 CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS sessions_account ON sessions(account);
 CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);

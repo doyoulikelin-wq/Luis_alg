@@ -11,12 +11,15 @@ Python 3.11 标准库。生产入口 `https://8.160.185.134/guigui/api/v1`，sys
 - 忘记密码时，`POST /account/recovery-requests` 接收 `phone`、`username` 和 1 至 500 字的 `message`。格式有效的申请均返回相同回执，输入的资料无法匹配时，管理员也能看到留言。每个来源每分钟最多提交五次，同一手机号与用户名组合在 24 小时内最多接收五条，重复待处理留言自动去重。提交本身保留原密码和登录状态。
 - `GET /manage/recovery-requests?status=pending|resolved` 返回 `items`、`next_cursor` 和 `pending_count`，支持 `limit` 和 `cursor`。已处理页包含重设与关闭两种结果。未匹配留言的 `account_id` 为空，只能联系核对或关闭。管理员核实本人后使用 `POST /manage/recovery-requests/{id}/resolve` 设置 `new_password`，也可从账号详情调用 `POST /manage/users/{uuid}/password-reset`。两者都撤销目标账号全部旧会话并结清该账号的待处理申请。`POST /manage/recovery-requests/{id}/dismiss` 仅关闭指定留言。新密码通过经核实的渠道交付，服务端接口只返回操作结果。
 
-- `GET /profile`、`PUT /profile` 读写本人出生资料，返回 `profile` 以及对应的 `profile_revision`。`calendar` 取 `solar` 或 `lunar`，`leap_month`、`hour_known` 为布尔，`birth_timezone` 为 IANA 标识。未知时辰保存三柱，排运性别未选可传空字符串。
+- `GET /profile`、`PUT /profile` 读写本人出生资料，返回 `profile`、`profile_revision` 和账号的 `guide_completed`。首次启动服务会给存量和新注册账号添加默认值为 0 的 `accounts.guide_completed`。`PUT /guide` 接收并返回 `{"guide_completed":true}`，可重复提交，只更新当前账号，保留生辰修订号。
+- `calendar` 取 `solar` 或 `lunar`，`leap_month`、`hour_known`、`date_known` 为布尔。没有 `date_known` 的旧档案视作日期已确认。日期未知时编辑器的占位值不参与排盘、查档应答或模型输入。未确认时分时不保存 `hour` 和 `minute`。服务复核公历及农历实际天数、闰月和当地时钟。
+- 地区保留 `birth_country`（ISO 两位大写国家码）、`birth_province`、`birth_city`、`birth_district`、`birthplace`（地区名称）、`birth_timezone`（IANA）、`birth_longitude`（东经正值、西经负值）和 `birth_address`。详细街道门牌单独保存，不随生辰字段发给模型。中国地区选到区县，海外选到省市。此前已保存地名、经度和时区的旧版档案可继续使用。
+- 允许保存未填完的档案。缺日期、时分、性别、地区、时区或经度时，服务拒绝个人分析、附图和新增灵动岛订阅，并忽略随消息带来的旧四柱、流盘和日运。个人解读请求列明缺项，日常聊天和一般知识问答继续可用。编辑档案会清除原有订阅。
 - `GET /conversations` 包含本人全部会话。`POST /conversations` 新建。`GET /conversations/{id}/messages` 返回整段对话。`POST /conversations/{id}/messages` 接收 `client_id`、`content` 及可选的 `analysis_input`、`profile_revision`、`observation_context`。后者携带观测地 IANA 时区 `timezone` 和排盘有效截止时间 `valid_until`。档案版本冲突时，客户端取最新档案重新排盘，以同一 `client_id` 重试。同会话同 `client_id` 的已完成回复会复用存档。消息的 `citations` 只含非空 `book` 和 `chapter`。
-- App 可在同一消息中携带本人首页已显示的 `daily_fortune` 和对应的 `profile_revision`。简报字段为 `day`（流日干支）、`timezone`（观察地 IANA 时区）、`score`（0–100 的整数）、`suitable` 与 `avoid`（各两个四字中文短语）。服务按收件时刻和当地 23:00 换日核对干支，同时核对消息中提供的观察时区。简报过期、无对应档案版本或格式无效时忽略该字段。未填写出生档案的账号可随当前空档案版本提交通用简报。只问首页分数、宜忌及其含义时，回答引用当轮页面内容；同时询问本命或流日关系时结合已有排盘查证。其他问答沿用原流程。
+- App 可在同一消息中携带本人首页已显示的 `daily_fortune` 和对应的 `profile_revision`。简报字段为 `day`（流日干支）、`timezone`（观察地 IANA 时区）、`score`（0–100 的整数）、`suitable` 与 `avoid`（各两个四字中文短语）。服务按收件时刻和当地 23:00 换日核对干支，同时核对消息中提供的观察时区。简报过期、无对应档案版本或格式无效时忽略该字段。资料齐全时才使用简报。只问首页分数、宜忌及其含义时，回答引用当轮页面内容；同时询问本命或流日关系时结合已有排盘查证。其他问答沿用原流程。
 - 新版 App 发送消息时使用 `Accept: text/event-stream`。先收到带 `client_id` 的 `start`，随后每个 `delta` 带一段正文 `text`。只有事务提交后才发出 `done`，其中包含完整的 `user_message`、`message` 及引用。完成过的请求重试时可直接收到 `start` 和原答的 `done`。流开启前失败返回普通 HTTP 错误，开启后失败发出带 `status` 与 `error` 的 `error` 事件。断流前尚未完成的助手回复不会写入长期记忆。旧版客户端继续使用原 JSON 接口。
 - `GET /memory/search?q=文本` 在账号完整原文中查询。服务保存全部问答。模型输入包含当前会话最近轮次、从整份个人档案按问题检索的片段及最近其他会话的片段。归属验证在服务器执行。
-- `POST /analysis` 接收 `hour_known` 和 Blessed 的 `analysis_input`。`natal`、`current` 分别保留各自的状态、解释和完整五行方案。每个方案记录共同元素、主次，不同方案可替代。未知时辰返回 `hour_unknown`；不为缺失的时柱生成个人喜用。
+- `POST /analysis` 接收 `hour_known` 和 Blessed 的 `analysis_input`。`natal`、`current` 分别保留各自的状态、解释和完整五行方案。每个方案记录共同元素、主次，不同方案可替代。档案不完整时返回 HTTP 422 与 `incomplete_profile`，不调用算核。
 
 ## 模型调试后台
 
@@ -61,7 +64,7 @@ iOS 中进入「设置 → 用户管理」查看账号和档案。在浏览器�
 
 ## 依据和模型
 
-聊天会按问题选择原局、大运、流年、流月、流日、流时或喜用。问今日运势时，后端核对 App 提交的采样、算核回显和观察地历法，将带时间的五层摘要与所问流日分别放入 `chart_reading.observation` 和 `chart_reading.periods.day`；问当前时辰时另取 `periods.hour`。用户追问资料是否齐全、为何知道日期却不知干支时，按所问日期和新一轮有效样本复核。只查今天的日干支时，即使尚未建立个人生辰档案，也能使用标注时区的独立历法结果 `calendar_now.day`。整盘解读使用该账号已保存的柱位、月令、十神、藏干和生克关系。问大运时核对当前运柱，能复算交运边界时才给出运段日期。流年和流月按立春与交节切分，公历范围跨界时可分别解读。出生时辰未知时仍可解读已排出的三柱和年、月；缺失的时柱和个人交运日期不会补猜。喜用查询继续使用原有 GX 结果。
+聊天会按问题选择原局、大运、流年、流月、流日、流时或喜用。问今日运势时，后端核对 App 提交的采样、算核回显和观察地历法，将带时间的五层摘要与所问流日分别放入 `chart_reading.observation` 和 `chart_reading.periods.day`；问当前时辰时另取 `periods.hour`。用户追问资料是否齐全、为何知道日期却不知干支时，按所问日期和新一轮有效样本复核。只查今天的日干支时，即使尚未建立个人生辰档案，也能使用标注时区的独立历法结果 `calendar_now.day`。整盘解读使用该账号已保存的柱位、月令、十神、藏干和生克关系。问大运时核对当前运柱，能复算交运边界时才给出运段日期。流年和流月按立春与交节切分，公历范围跨界时可分别解读。出生时分未知时暂停个人解读。喜用查询继续使用原有 GX 结果。
 
 年、月节气表与农历月表由 iOS 随包的 `lunar-1.7.7.js` 生成。更新 iOS 历法时用 `node build_solar_terms.js /path/to/lunar-1.7.7.js > solar_terms.json` 和 `node build_lunar_months.js /path/to/lunar-1.7.7.js > lunar_months.json` 同步。服务运行时使用 Python 标准库读取这两张表。
 
@@ -71,7 +74,7 @@ iOS 中进入「设置 → 用户管理」查看账号和档案。在浏览器�
 
 部署时用 `classics_search.py` 从 GX 的 `evidence_seed.json`、`universal_sources.json` 构建检索库。三书私有工作录文置于 `/var/lib/bazi-knowledge/guigui-classics`，也可通过 `GUIGUI_CLASSICS_CORPUS` 指定。在该目录下保持原来的 `02_AI可读原文` 和 `04_既有研究成果/sources/texts` 结构。构建时会对照来源清单核验散列并筛选可定位的正文。录文、清单与 SQLite 文件均保存在仓库外，服务账号只需读取生成的 SQLite 文件。
 
-模型只在服务端请求 `https://api.deepseek.com/chat/completions`，使用官方模型名 `deepseek-flash`。意图路由关闭思考，仅返回分类 JSON。生成答复时，流式和旧版 JSON 接口都显式启用 `thinking.type=enabled` 与 `reasoning_effort=high`。专业答复的推理与正文共用 12,288 token 上限，日常聊天和资料缺失说明共用 6,144 token 上限。App 和聊天记录只接收最终正文及核对过的章节。模型收到当前问题和该账号的相关消息。在本人聊天和读盘中，回复模型可读取该轮生辰设置，包括排运性别、历法与生日、时分、出生地、时区、选填经度和已知柱位。已填字段优先于旧答复里的猜测，仅在本题需要时提及。直接查档只返回所问项目，用户名可按需单独查询。用户档案、会话和消息长期保存于私有数据库。原生分析继续由 Blessed 按既有策略记录衍生四柱和审计结果。[DeepSeek 思考模式说明](https://api-docs.deepseek.com/guides/thinking_mode/)
+模型只在服务端请求 `https://api.deepseek.com/chat/completions`，使用官方模型名 `deepseek-flash`。意图路由关闭思考，仅返回分类 JSON。生成答复时，流式和旧版 JSON 接口都显式启用 `thinking.type=enabled` 与 `reasoning_effort=high`。专业答复的推理与正文共用 12,288 token 上限，日常聊天和资料缺失说明共用 6,144 token 上限。App 和聊天记录只接收最终正文及核对过的章节。模型收到当前问题和该账号的相关消息。在本人聊天和读盘中，回复模型可读取该轮生辰设置，包括排运性别、历法与生日、时分、出生地、时区、经度和已知柱位。已填字段优先于旧答复里的猜测，仅在本题需要时提及。直接查档只返回所问项目，用户名可按需单独查询。用户档案、会话和消息长期保存于私有数据库。原生分析继续由 Blessed 按既有策略记录衍生四柱和审计结果。[DeepSeek 思考模式说明](https://api-docs.deepseek.com/guides/thinking_mode/)
 
 ### 命的形状
 

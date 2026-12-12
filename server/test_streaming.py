@@ -103,7 +103,7 @@ class StreamingTests(unittest.TestCase):
         self.cid = str(uuid.uuid4())
         self.payload = {'content': '说一句简短的话。', 'client_id': 'turn-1'}
         with contextlib.closing(storage.conn()) as con, con:
-            con.execute('INSERT INTO accounts VALUES(?,?,?,NULL)', ('mine','mine','unused'))
+            con.execute('INSERT INTO accounts(id,username,password_digest,profile) VALUES(?,?,?,NULL)', ('mine','mine','unused'))
             con.execute("INSERT INTO identity_accounts(account,username_key,role,status) VALUES('mine','mine','user','active')")
             con.execute('INSERT INTO sessions VALUES(?,?,?)', (storage.token_hash(self.token),'mine',int(time.time())+3600))
             con.execute('INSERT INTO conversations VALUES(?,?,?,?,?)', (self.cid,'mine','新对话','0','0'))
@@ -242,6 +242,24 @@ class StreamingTests(unittest.TestCase):
         for key in ('hour', 'minute', 'birth_longitude', 'pillars'):
             self.assertNotIn(key, facts)
         self.assertEqual(facts['birthplace'], profile['birthplace'])
+
+    def test_incomplete_birth_has_matching_stream_and_history_without_reusing_a_chart(self):
+        profile = dict(calendar='solar', date_known=True, year=2000, month=1, day=2, leap_month=False,
+                       gender='female', hour_known=False, birthplace='测试地区', birth_timezone='Asia/Shanghai')
+        saved = self.save_profile(profile)
+        self.route = {'route':'personal','chart_request':'self','reading_focus':['year']}
+        response = self.request(payload={'client_id':'missing', 'content':'今年工作运势如何？',
+                                        'profile_revision':saved['profile_revision']})
+        self.assertEqual(event(response)[0],'start')
+        kind, body = event(response)
+        self.assertEqual(kind,'delta')
+        for missing in ('出生时分','出生地经度'):
+            self.assertIn(missing,body['text'])
+        kind, final = event(response)
+        self.assertEqual(kind,'done')
+        self.assertEqual(final['message']['content'],body['text'])
+        self.assertEqual(self.saved()[-1],('assistant',body['text']))
+        self.assertFalse(self.upstream_requests)
 
     def test_explicit_profile_lookup_returns_only_requested_field(self):
         profile = dict(calendar='solar', year=2000, month=1, day=2, leap_month=False,

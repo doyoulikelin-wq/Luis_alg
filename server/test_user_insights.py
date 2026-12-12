@@ -37,7 +37,7 @@ class DirectoryTests(unittest.TestCase):
     def account(self, name, phone, role='user'):
         uid = str(uuid.uuid4())
         with self.con:
-            self.con.execute('INSERT INTO accounts VALUES(?,?,?,NULL)', (uid, name, 'never-return-digest'))
+            self.con.execute('INSERT INTO accounts(id,username,password_digest,profile) VALUES(?,?,?,NULL)', (uid, name, 'never-return-digest'))
             self.con.execute("""INSERT INTO identity_accounts(account,username_key,phone,role,status,created_at,
                 password_changed_at) VALUES(?,?,?,?,'active',?,?)""",
                 (uid, identity.name_key(name), phone, role, db.stamp(), db.stamp()))

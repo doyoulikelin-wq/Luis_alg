@@ -22,9 +22,11 @@ class IdentityTests(unittest.TestCase):
         self.addCleanup(change.stop)
         self.con=db.conn()
         self.addCleanup(self.con.close)
+        self.con.execute('CREATE TABLE accounts(id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, '
+                         'password_digest TEXT NOT NULL, profile TEXT)')
         self.con.executescript(db.SCHEMA)
         with self.con:
-            self.con.execute("INSERT INTO accounts VALUES('legacy','reserved-owner',?,?)",
+            self.con.execute("INSERT INTO accounts(id,username,password_digest,profile) VALUES('legacy','reserved-owner',?,?)",
                              (db.digest('legacy-fixture-password'),json.dumps({'city':'fixture'})))
             self.con.execute("INSERT INTO sessions VALUES(?,'legacy',4102444800)",(db.token_hash('old-device'),))
             self.con.execute("INSERT INTO conversations VALUES('old','legacy','past','0','0')")
@@ -44,6 +46,7 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(caught.exception.code,code)
 
     def test_migration_preserves_archive_and_signs_out_every_legacy_identity(self):
+        self.assertEqual(self.con.execute("SELECT guide_completed FROM accounts WHERE id='legacy'").fetchone()[0],0)
         self.assertEqual(identity.facts(self.con)['user/disabled'],1)
         self.assertEqual(identity.facts(self.con)['inactive_sessions'],0)
         self.faulty('session_expired',db.authenticate,self.con,'old-device')
@@ -58,6 +61,7 @@ class IdentityTests(unittest.TestCase):
     def test_owner_remains_isolated_and_configuration_is_idempotent(self):
         ordinary=identity.register(self.con,self.registration,None)
         person=db.authenticate(self.con,ordinary['token'])
+        self.assertEqual(person['guide_completed'],0)
         self.faulty('identity_in_use',identity.set_owner,self.con,self.registration)
         self.assertEqual(db.authenticate(self.con,ordinary['token'])['role'],'user')
         admin=self.owner()
@@ -79,7 +83,7 @@ class IdentityTests(unittest.TestCase):
         ordinary=identity.register(self.con,self.registration,None)
         person=db.authenticate(self.con,ordinary['token'])
         with self.con:
-            self.con.execute("INSERT INTO accounts VALUES('owner','OldOwner',?,?)",
+            self.con.execute("INSERT INTO accounts(id,username,password_digest,profile) VALUES('owner','OldOwner',?,?)",
                              (db.digest('previous-fixture-password'),'{"saved":true}'))
             self.con.execute("INSERT INTO identity_accounts(account,username_key,role,status,activation_digest) "
                              "VALUES('owner','oldowner','admin','active','old-hash')")

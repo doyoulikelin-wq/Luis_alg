@@ -101,7 +101,7 @@ class LabHTTP(unittest.TestCase):
         app = self.http('POST', server.PREFIX + '/login', self.tester)[2]['token']
         profile = {'year':1999, 'month':1, 'day':15, 'hour':11, 'minute':10, 'gender':'male',
                    'calendar':'solar','leap_month':False,'hour_known':True,'birthplace':'上海',
-                   'birth_timezone':'Asia/Shanghai','pillars':dict(year='戊寅',month='乙丑',day='丁卯',hour='丙午')}
+                   'birth_timezone':'Asia/Shanghai','birth_longitude':121.47,'pillars':dict(year='戊寅',month='乙丑',day='丁卯',hour='丙午')}
         self.assertEqual(self.http('PUT', server.PREFIX + '/profile', {'profile':profile}, bearer=app)[0], 200)
         session = self.ok('POST', 'sessions', tester, {})['session']
         self.assertEqual(session['pillars'], profile['pillars'])

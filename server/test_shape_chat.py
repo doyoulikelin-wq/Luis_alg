@@ -18,7 +18,7 @@ import shape_context
 import shape_knowledge
 import storage
 
-PROFILE = {'calendar':'solar','year':2000,'month':1,'day':1,'gender':'female','birthplace':'上海',
+PROFILE = {'calendar':'solar','year':2000,'month':1,'day':1,'gender':'female','birthplace':'上海','birth_longitude':121.47,
            'birth_timezone':'Asia/Shanghai','hour_known':True,'hour':12,'minute':0,'leap_month':False,
            'pillars':dict(zip(shape_context.SLOTS,['己卯','丙子','戊午','戊午']))}
 REVISION = server.profile_revision(json.dumps(PROFILE))
@@ -45,7 +45,7 @@ class ShapeChatTests(unittest.TestCase):
         self.threads = [str(uuid.uuid4()) for _ in range(5)]
         with contextlib.closing(storage.conn()) as con, con:
             for name in ('one','two'):
-                con.execute('INSERT INTO accounts VALUES(?,?,?,?)',(name,name,'unused',json.dumps(PROFILE)))
+                con.execute('INSERT INTO accounts(id,username,password_digest,profile) VALUES(?,?,?,?)',(name,name,'unused',json.dumps(PROFILE)))
                 con.execute("INSERT INTO identity_accounts(account,username_key,role,status) VALUES(?,?,'user','active')",(name,name))
                 con.execute('INSERT INTO sessions VALUES(?,?,?)',(storage.token_hash(name),name,4102444800))
             for i,key in enumerate(self.threads):

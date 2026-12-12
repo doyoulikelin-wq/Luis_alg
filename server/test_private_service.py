@@ -7,6 +7,11 @@ import storage as db
 import server
 
 
+PROFILE = dict(year=2000,month=1,day=1,calendar='solar',hour_known=True,hour=12,minute=0,
+               birthplace='北京',birth_timezone='Asia/Shanghai',leap_month=False,gender='female',
+               birth_longitude=116.397)
+
+
 class PrivateServiceTests(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
@@ -14,11 +19,15 @@ class PrivateServiceTests(unittest.TestCase):
         db.initialize();self.conn=db.conn();self.addCleanup(self.conn.close)
         self.now=int(time.time());self.exp=self.now+3*86400
         for user in ('u','other'):
-            self.conn.execute('INSERT INTO accounts VALUES(?,?,?,NULL)',(user,user,'test-only'))
+            self.conn.execute('INSERT INTO accounts(id,username,password_digest,profile) VALUES(?,?,?,NULL)',(user,user,'test-only'))
             self.conn.execute("INSERT INTO identity_accounts(account,username_key,role,status) VALUES(?,?,'user','active')",(user,user))
             self.conn.execute('INSERT INTO sessions VALUES(?,?,?)',(user+'-digest',user,self.exp))
         self.conn.commit()
         self.config={'team_id':'ABCDE12345','key_id':'ABCDE67890','bundle_id':'com.guoxue.guigui'}
+
+    def saved_profile(self):
+        with self.conn:
+            self.conn.execute("UPDATE accounts SET profile=? WHERE id='u'",(json.dumps(PROFILE),))
 
     def register(self,user='u',activity='island-1',windows=None):
         windows=windows if windows is not None else [{'at':self.now+5,'until':self.now+300,'analysis_input':None}]
@@ -38,10 +47,12 @@ class PrivateServiceTests(unittest.TestCase):
         c.commit();context=db.memory(c,'u','new','古琴名称','x');self.assertNotIn('archive',context);self.assertIn('青鹊',str(context))
 
     def test_apns_unconfigured_never_stores(self):
+        self.saved_profile()
         with patch.object(island,'configuration',return_value=None):
             self.assertFalse(self.register()['push_configured']);self.assertFalse(self.conn.execute('SELECT 1 FROM island_subscriptions').fetchone())
 
     def test_permission_cancel_and_expiry(self):
+        self.saved_profile()
         with patch.object(island,'configuration',return_value=self.config):
             self.register()
             with self.assertRaises(db.Fault):self.register('other')
@@ -51,6 +62,7 @@ class PrivateServiceTests(unittest.TestCase):
             with self.assertRaises(db.Fault):self.register()
 
     def test_worker_expiry_transport_and_logout_race(self):
+        self.saved_profile()
         with patch.object(island,'configuration',return_value=self.config):self.register()
         sent=[]
         island.run_worker(self.conn,self.config,now=lambda:self.now+9,transport=lambda c,s,data:sent.append(data) or (200,''))
@@ -59,7 +71,7 @@ class PrivateServiceTests(unittest.TestCase):
         self.assertIsNone(island.favorable({'current':{'status':'undetermined'}}))
         # Native work and transport run without holding a SQL write transaction.
         native={'schema':'core-yongshen-input-0.1','input_origin':'external_pillars','pillars':{'year':'甲子','month':'丙寅','day':'甲子','hour':'甲子'},'samples':[]}
-        self.conn.execute("UPDATE accounts SET profile=? WHERE id='u'",(json.dumps({'hour_known':True,'pillars':native['pillars']}),));self.conn.commit()
+        self.conn.execute("UPDATE accounts SET profile=? WHERE id='u'",(json.dumps(dict(PROFILE,pillars=native['pillars'])),));self.conn.commit()
         with patch.object(island,'configuration',return_value=self.config):self.register(windows=[{'at':self.now,'until':self.now+100,'analysis_input':native}])
         def revoke(profile,request):
             with contextlib.closing(db.conn()) as other, other:other.execute("DELETE FROM sessions WHERE digest='u-digest'")
@@ -97,8 +109,7 @@ class PrivateServiceTests(unittest.TestCase):
             h.body=lambda:body
             return h.dispatch(c)
         missing=profile_call('GET')['profile_revision']
-        p=dict(year=2000,month=1,day=1,calendar='solar',hour_known=True,hour=12,minute=0,
-               birthplace='北京',birth_timezone='Asia/Shanghai',leap_month=False,gender='female')
+        p=PROFILE
         saved=profile_call('PUT',{'profile':p})
         self.assertNotEqual(missing,saved['profile_revision'])
         self.assertEqual(saved,profile_call('GET'))
@@ -124,7 +135,7 @@ class PrivateServiceTests(unittest.TestCase):
                 c.execute("UPDATE accounts SET profile=NULL WHERE id='u'")
             server.save_turn(c,token,'u',thread,dict(payload,client_id='m3',profile_revision=missing))
             self.assertIsNone(answer.call_args.args[2])
-            self.assertEqual(answer.call_args.kwargs['daily_fortune']['score'], 72)
+            self.assertIsNone(answer.call_args.kwargs.get('daily_fortune'))
 
     def test_daily_card_date_zone_and_four_character_phrases(self):
         card = dict(day='庚申', timezone='Asia/Shanghai', score=0, suitable=['整理思路','稳步推进'],

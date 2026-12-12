@@ -10,6 +10,7 @@ import urllib.request
 from urllib.parse import urlsplit
 import classics_search
 import reading_context
+import luck_periods
 import shape_knowledge
 from storage import Fault
 import usage_meter
@@ -291,6 +292,57 @@ TEXT_REPLY = '\n默认用中文回答用户；仅当用户明确要求翻译或�
 _LANGUAGE_TAG = re.compile(r'[a-z]{2,3}(?:-[a-z]{3}){0,3}(?:-[a-z]{4})?(?:-[a-z]{2}|-[0-9]{3})?(?:-[a-z0-9]{5,8}|-[0-9][a-z0-9]{3})*(?:-[0-9a-wy-z](?:-[a-z0-9]{2,8})+)*(?:-x(?:-[a-z0-9]{1,8})+)?', re.ASCII | re.I)
 _LANGUAGE_DELIVERY = """本轮是有明确目标语言的文本交付。先读当前会话约定，question 是本轮送来的文本。在持续翻译或字幕约定中，它整句都是原文：从回复正文的第一个词起就用目标语言忠实翻译。保持原文的人称、提问、态度和改口；问句译为问句，不回答它，不补充操作步骤、地点或角色回应。若用户明确要求用目标语言写信、代写台词或撰写其他文本，就直接交付所要的文本。不要写开场白、标题“译文”或解释。"""
 
+
+def missing_birth_fields(profile):
+    """App eligibility uses saved inputs only, never client-supplied derived pillars."""
+    p = profile or {}
+    missing = []
+    try:
+        birthday = luck_periods.birth_date(p)
+    except (KeyError, TypeError, ValueError):
+        birthday = None
+    if not birthday:
+        missing.append('出生日期')
+    has_clock = (p.get('hour_known') is True and type(p.get('hour')) is int and 0 <= p['hour'] < 24
+                 and type(p.get('minute')) is int and 0 <= p['minute'] < 60)
+    try:
+        zone = ZoneInfo(p.get('birth_timezone') or '')
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = None
+    if birthday and has_clock and zone:
+        local = datetime.combine(birthday, datetime.min.time(), zone).replace(hour=p['hour'], minute=p['minute'])
+        # During a DST gap this wall time never occurred.
+        has_clock = local.astimezone(timezone.utc).astimezone(zone) == local
+    if not has_clock:
+        missing.append('出生时分')
+    if p.get('gender') not in ('male', 'female'):
+        missing.append('性别')
+    country = p.get('birth_country')
+    if country:
+        parts = ('birth_province','birth_city','birth_district') if country == 'CN' else ('birth_province','birth_city')
+        if not all((p.get(key) or '').strip() for key in parts):
+            return missing + ['出生地区']
+    if not (p.get('birthplace') or '').strip():
+        return missing + ['出生地']
+    if not zone:
+        missing.append('出生时区')
+    longitude = p.get('birth_longitude')
+    if type(longitude) not in (float,int) or not -180 <= longitude <= 180:
+        missing.append('出生地经度')
+    return missing
+
+
+def birth_notice(missing):
+    note = '生辰资料还缺少' + '、'.join(missing) + '，暂时没法按你的命盘解读。'
+    if '出生地经度' in missing:
+        note += '可以在生辰资料里填写详细地址，点「确认经度」。'
+    return note
+
+
+def require_birth(profile):
+    missing = missing_birth_fields(profile)
+    if missing:
+        raise Fault(422,'incomplete_profile',birth_notice(missing))
 
 
 def model_profile(profile):
@@ -1217,7 +1269,7 @@ def result_followup(question, routes, recent):
 
 
 def answer(question, memory, profile, native, lookup=None, observation_context=None, on_delta=None, on_progress=None,
-           *, username=None, daily_fortune=None):
+           *, username=None, daily_fortune=None, missing_birth=()):
     recent = memory.get('current_thread',[])
     if 'archive' in memory:
         recent = [r for r in memory['archive'] if r['is_current']]
@@ -1245,6 +1297,9 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         saved_pillars = (profile or {}).get('pillars') or {}
         available = [k for k in ('year','month','day','hour') if reading_context.valid_pillar(saved_pillars.get(k))]
         routing = ROUTING
+        if missing_birth:
+            routing += ('\n询问本人的运势简报、分数、宜忌、命盘、生辰核或承接自己的个人分析时，'
+                        '标记 chart_request=self 和 route=personal，即使没有可用的四柱。')
         recent_turns = [{'role':r['role'],'content':r['content'][-650:]} for r in nearby]
         if daily_fortune:
             routing += ('\n另给 asks_daily_fortune 布尔值。仅当询问本人当前首页简报、今天的运势分数、今日宜与不宜，'
@@ -1324,6 +1379,21 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
             route='chat'
     if route not in ('chat','theory','personal','profile'):
         route = 'theory' if _CHART.search(question) and _TERM.search(question) else 'chat'
+    if missing_birth:
+        if (day_target and _DAY_LOOKUP.search(question) and subject != 'self'
+                and not re.search(r'我的|本人|本命|命盘|八字|运势|运气|财运|事业运|感情运',question)):
+            # A public calendar lookup requires only an observation zone.
+            return chart_answer(question,memory,None,None,observation_context,['day'],routes,[],on_delta,
+                                recent=nearby,on_progress=on_progress,period_question=previous if recheck else None)
+        fields = routes.get('fields') if isinstance(routes.get('fields'),list) else []
+        asks_chart = route=='profile' and ('pillars' in fields or 'day_master' in fields or re.search(r'日主|日元|日干',question))
+        if route=='personal' or asks_chart:
+            notice = birth_notice(missing_birth)
+            if routes.get('setup_requested') is True:
+                notice += '可以到「'+_SETUP_PATH+'」补充。'
+            if on_delta:
+                on_delta(notice)
+            return notice,[]
     if route=='profile':return profile_answer(profile,routes.get('fields'),question,username),[]
     terms=routes.get('memory_terms')
     if lookup and 'archive' not in memory and isinstance(terms,list):
@@ -1516,6 +1586,9 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     if route in ('chat','personal') and not text_task and subject != 'other':
         data['saved_profile'] = model_profile(profile)
     if route=='chat':
+        if missing_birth and not text_task and subject != 'other':
+            data['instruction'] = ('当前生辰未确认的项目为' + '、'.join(missing_birth) +
+                                   '。不要从旧聊天补齐排盘。只有在询问个人命盘或运势时说明相关缺项，其他话题正常回答。')
         language=routes.get('delivery_language')
         if (isinstance(language,str) and len(language)<=63 and _LANGUAGE_TAG.fullmatch(language)
                 and language.split('-')[0].lower() not in ('und','mul','zxx')):
