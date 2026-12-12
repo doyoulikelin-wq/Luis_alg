@@ -2,6 +2,8 @@
 
 GX 接收四柱及可选的流盘，分别计算本命和每个观察时点的喜用。每个结果有一个尊佐取法、一个单动作榜和一个五行组合榜。癸癸调用算核取得结果，再由对话模型解释。
 
+另有 [Y1212 离线条件复算](Y1212.md)，可比较同盘男女条目、不同 K 以及移除食神或印星前后的分数。研究结果单独输出。
+
 ## 复算一个构造盘
 
 在仓库根目录运行以下两条命令，使用 Python 3.10 或以上版本的标准库。
@@ -61,5 +63,7 @@ python3 -B gx/scripts/build_universal_sources.py --source-root "${GX_PRIVATE_TEX
 | `src/bazi_universal_120_v2.py` | `de8a6f7cd9f69e0d8d0342ae3adbba214e333ceff7b131e96e0fa165f1a02c91` |
 | `src/universal_backend.py` | `8f23d953a6ec1c5c3c7ac8a9575a24516d49293619599c19998176bd0adf6d09` |
 | Blessed 原网关文件，本文库摘出请求解析部分 | `d004647df5bcf337d062f055d04d95e09e0c31eda88a673162e231598f9d3062` |
+
+表中哈希记录生产基线。当前仓库的 `bazi_universal_120_v2.py` 为离线复算增加了可选留存量记录，并将生克和效用提取到 `_score_network`。与 [提取前的基线](https://github.com/doyoulikelin-wq/Luis_alg/tree/ec9c818ebef0fd4ab629e1aed3a58427257ccacb/gx/src) 对比，120 格各一例的状态和三组完整排名逐值一致。
 
 上游保留历史 `core-yongshen 0.4.0` 的重放方法及原算法归属。当前个人喜用默认经过上表中的 v2.1。

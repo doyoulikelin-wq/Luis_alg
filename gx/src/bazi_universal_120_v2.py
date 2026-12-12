@@ -511,9 +511,8 @@ def evaluate_state(pillars, probes=()):
     return _evaluate_normalized(decoded, probes)
 
 
-def _evaluate_normalized(decoded_pillars, probes):
+def _evaluate_normalized(decoded_pillars, probes, *, trace=None):
     day_stem_chr = decoded_pillars[2][0]
-    day_elem = STEMS.index(day_stem_chr) // 2
     z_natal = decoded_pillars[1][1]
     z_flow = decoded_pillars[6][1] if decoded_pillars[6] is not None else None
 
@@ -646,7 +645,17 @@ def _evaluate_normalized(decoded_pillars, probes):
         u[s_idx] += q_qi
 
     # 二元合化与三元(三合/三会)成局转化
-    for _, keys, reqs, target, fallback_stem in edges:
+    if trace is not None:
+        trace["day_retained"] = stem_owners[2]["raw"] * keep_ratio(("S", 2))
+        trace["retained"] = [
+            (owner["slot"], "S", owner["stem"], owner["raw"] * keep_ratio(("S", i)))
+            for i, owner in enumerate(stem_owners)
+        ] + [
+            (owner["slot"], "B", h, q * keep_ratio(("B", i)))
+            for i, owner in enumerate(branch_owners) for h, q in owner["sources"]
+        ]
+        trace["converted"] = []
+    for kind, keys, reqs, target, fallback_stem in edges:
         if target is None:
             continue
         witnesses = [
@@ -680,6 +689,15 @@ def _evaluate_normalized(decoded_pillars, probes):
             else:
                 u[fallback_stem] += c_amt
 
+        if trace is not None:
+            trace["converted"].append((kind, tuple(i for _, i in keys), ELEMENTS[target], c_amt))
+
+    return _score_network(u, day_stem_chr, z_natal, z_flow)
+
+
+def _score_network(u, day_stem_chr, z_natal, z_flow):
+    """Continue from settled ten-stem amounts without recomputing pillar interactions."""
+    day_elem = STEMS.index(day_stem_chr) // 2
     # 二阶预测-校正 (Heun RK2) 阴阳异效生克网络
     def flow_rates(vec):
         e_sum = [vec[2 * i] + vec[2 * i + 1] for i in range(5)]
