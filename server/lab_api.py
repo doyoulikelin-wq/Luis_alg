@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, quote, unquote
 
 import admin_chat
 import identity
+import lab_birth
 import lab_store
 import materials
 import material_works
@@ -315,6 +316,9 @@ def route(handler, con, parts, *, rate, auth_capacity, model_capacity):
     if path == 'me':
         require_method(verb, 'GET')
         return {'user': {'username': user['username'], 'role': user['role']}}
+    if path == 'chart-options':
+        require_method(verb, 'GET')
+        return lab_birth.options(**material_query(parts.query, ('country',)))
     if path == 'sessions':
         if verb == 'GET':
             return lab_store.list_sessions(con, account, **list_options(parts.query))

@@ -76,6 +76,16 @@ def _interactions(positions, focus=None):
     return rows
 
 
+def local_birth_time(profile):
+    from luck_periods import birth_date
+    from zoneinfo import ZoneInfo
+    when = datetime.combine(birth_date(profile), datetime.min.time(),
+                            ZoneInfo(profile['birth_timezone']))
+    if profile.get('hour_known') is True:
+        return when.replace(hour=profile['hour'], minute=profile['minute'])
+    return when.replace(hour=12)
+
+
 def calendar_periods(at):
     """Solar-term year and month in force at an instant, plus their exact UTC boundaries."""
     if at.tzinfo is None or at.utcoffset() is None:
@@ -100,6 +110,27 @@ def _boundaries(start_index, end_index, zone):
             'starts_on_term':TERM_NAMES[start_index % 12], 'ends_on_term':TERM_NAMES[end_index % 12]}
 
 
+def solar_months(year, zone, natal):
+    """Twelve Jie intervals from Lichun, plus the two carry-over intervals in January."""
+    start = (year - START_YEAR) * 12 + 1
+    label = f'{year}年十二流月'
+    if start < 2 or start + 12 >= len(TERM_TIMES):
+        return {'status':'unavailable', 'requested_period':label}
+    master = natal['day_master']['stem']
+    positions = {_POSITIONS[k]:p['ganzhi'] for k,p in natal['pillars'].items()}
+    rows = []
+    for i in range(start - 2, start + 12):
+        at = datetime.fromtimestamp(TERM_TIMES[i], zone)
+        periods = calendar_periods(at)
+        annual, monthly = periods['year'][0], periods['month'][0]
+        positions.update(流年=annual, 流月=monthly)
+        rows.append({**_boundaries(i,i+1,zone), 'year':annual, 'ganzhi':monthly,
+                     'ten_god':_stem(monthly[0], master)['ten_god'],
+                     'interactions':_interactions(positions,'流月')})
+    return {'status':'ready', 'requested_period':label, 'year':rows[2]['year'],
+            'before_lichun':rows[:2], 'solar_months':rows[2:]}
+
+
 def _civil_segments(at, kind, master, natal_positions):
     """Map the requested local civil year/month, including the part before the first Jie."""
     if kind == 'year':
@@ -117,9 +148,13 @@ def _civil_segments(at, kind, master, natal_positions):
             return []
         pillar, _, change = periods[kind]
         upper = min(datetime.fromtimestamp(TERM_TIMES[change], at.tzinfo), end)
-        positions = {**natal_positions, _PERIOD_LABELS[kind]:pillar}
+        positions = dict(natal_positions)
+        if kind == 'month':
+            positions['流年'] = periods['year'][0]
+        positions[_PERIOD_LABELS[kind]] = pillar
         result.append({'starts_at':cursor.isoformat(), 'until_exclusive':upper.isoformat(),
                        'pillar':_pillar(pillar, master),
+                       **({'year':positions['流年']} if kind == 'month' else {}),
                        'interactions':_interactions(positions, _PERIOD_LABELS[kind])})
         cursor = upper
     return result

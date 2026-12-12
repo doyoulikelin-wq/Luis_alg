@@ -36,9 +36,7 @@ def birth_pillars(profile):
         return {}
     try:
         known = profile.get('hour_known') is True
-        local = datetime.combine(luck_periods.birth_date(profile), datetime.min.time()).replace(
-            hour=profile['hour'] if known else 12, minute=profile['minute'] if known else 0,
-            tzinfo=ZoneInfo(profile['birth_timezone']))
+        local = reading_context.local_birth_time(profile)
         if local.replace(fold=1).utcoffset() != local.utcoffset():
             return {}
         values = civil_pillars(local)
@@ -69,12 +67,13 @@ def saved_pillars(profile):
 def chart_input(profile, pillars, source, zone, now):
     if not pillars:
         return (profile if source == 'saved_profile' else None), None, None
-    active = (dict(profile) if source == 'saved_profile' and profile else {}) | {
+    has_birth = source in ('saved_profile','birth') and bool(profile)
+    active = (dict(profile) if has_birth else {}) | {
         'pillars': pillars, 'hour_known': 'hour' in pillars}
     if 'hour' not in pillars:
         return active, None, None
     native = {'schema':'core-yongshen-input-0.1','input_origin':'external_pillars','pillars':pillars,'samples':[]}
-    if source != 'saved_profile' or birth_pillars(profile) != pillars:
+    if not has_birth or birth_pillars(profile) != pillars:
         return active, native, None
     flow = civil_pillars(now.astimezone(zone))
     schedule = luck_periods.timeline(active, now)

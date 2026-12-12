@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | 网页测试 | [lab.html](server/lab.html) · [lab.js](server/lab.js) · [lab_api.py](server/lab_api.py) · [lab_store.py](server/lab_store.py) | `POST /guiguillm/api/sessions/{id}/turns` → `send_turn` → `advisory.answer`。按会话、命盘修订号和已完成状态取前文。对话、标注和评论分别在 `lab_turns`、`lab_anchors`、`lab_comments`。 |
 | 正式 App | [server.py](server/server.py) · [storage.py](server/storage.py) · [streaming.py](server/streaming.py) | `POST /guigui/api/v1/conversations/{id}/messages`，正式账号记忆与测试历史分开。最终 `done.message.citations` 对应客户端展开的书章。 |
-| 个人命盘、时点与路由 | [advisory.py](server/advisory.py) · [reading_context.py](server/reading_context.py) · [GX](gx/) | 比较同一时区、观测有效期、四柱和样本。手填八字未必有可复算的流盘。比较网页 JSON 与 App 流式回复时，先核对模型收到的事实。 |
+| 个人命盘、时点与路由 | [advisory.py](server/advisory.py) · [reading_context.py](server/reading_context.py) · [GX](gx/) | 比较同一时区、观测有效期、四柱和样本。手填四柱可看指定流年、节气月和交节前后。个人大运需另有可复算的生辰和排运信息。调试台可在「调整」中按出生信息排盘，出生地取自 [地区表](server/Birthplace-LICENSE.txt)。比较网页 JSON 与 App 流式回复时，先核对模型收到的事实。 |
 | 资料评注 | [materials.js](server/materials.js) · [material_works.py](server/material_works.py) · [materials.py](server/materials.py) | `work_id` 选作品，版本下的路径决定归档 `material_id`。评分与评论在 `lab_material_ratings`、`lab_material_comments`。上传资料单列，改路径前须处理原编号关联。 |
 | 典籍依据 | [路由书目](server/classics.json) · [来源关联](materials/classic_links.json) · [检索](server/classics_search.py) | 路由 ID → 来源卡 → PDF 哈希及页码 → 阅览件 ID。对照段落库的 `id` 与 `sha`。24 条直接对应 PDF，18 条按页图来源卡指向父本。 |
 | 运行环境 | [安装脚本](server/install.sh) · [systemd](server/guigui.service) · [反向代理](server/guigui.conf) · [灵动岛](server/guigui-island.timer) | 线上服务位于 `/opt/guigui`。凭据、原件、SQLite、上传、账号和测试导出由服务器保存。公开代码将一处历史注册保留名和对应测试替换为占位值，部署前保留环境原值。 |

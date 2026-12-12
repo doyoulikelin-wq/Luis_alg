@@ -786,32 +786,167 @@ $('new-session').addEventListener('click',()=>mutation(async()=>{
   showNotice('已新建测试会话。');
 }));
 $('dash-tabs').addEventListener('click',event=>{ const tab=event.target.closest('[data-pane]'); if(tab) setPane(tab.dataset.pane); });
-$('edit-chart').addEventListener('click',()=>{
-  const p=current()?.pillars || {};
-  for (const key of Object.keys(columns)) $('chart-form').elements[key].value=p[key] || '';
-  showError('chart-error',''); $('chart-dialog').showModal();
+const chartForm = $('chart-form');
+const branches = '子丑寅卯辰巳午未申酉戌亥';
+const cycle = Array.from({length:60}, (_,i) => '甲乙丙丁戊己庚辛壬癸'[i%10] + branches[i%12]);
+const pillarKeys = Object.keys(columns);
+function choices(select, values, value, placeholder, label = String) {
+  select.replaceChildren(...values.map(v=>new Option(label(v), String(v))));
+  if (placeholder) select.prepend(new Option(placeholder, ''));
+  select.value = String(value ?? '');
+  if (select.selectedIndex < 0 && (placeholder || values.length === 1)) select.selectedIndex = 0;
+}
+function fillPillars(pillars) {
+  for (const k of pillarKeys) chartForm.elements[k].value = pillars[k] || '';
+}
+for (const key of pillarKeys) {
+  choices(chartForm.elements[key], cycle, '', key === 'hour' ? '未知' : '请选择');
+  chartForm.elements[key].addEventListener('change',()=>{ $('chart-paste').value = ''; });
+}
+$('chart-clear').addEventListener('click',()=>{
+  fillPillars({}); $('chart-paste').value = ''; showError('chart-error','');
 });
-$('chart-form').addEventListener('submit',async(event)=>{
-  event.preventDefault(); if (!current() || state.writing || state.loading) return;
-  const sid=current().id; const fields=$('chart-form').elements;
-  const pillars = Object.fromEntries(Object.keys(columns).map(k=>[k,fields[k].value.trim()]).filter(([,v])=>v));
-  const stems='甲乙丙丁戊己庚辛壬癸', branches='子丑寅卯辰巳午未申酉戌亥';
-  if (Object.keys(pillars).length && !(pillars.year && pillars.month && pillars.day)) {
-    showError('chart-error','请填齐年、月、日三柱，时柱可留空。'); return;
+function pastedPillars() {
+  const clean = $('chart-paste').value.replace(/[\s，、,。/｜|年月日时時柱：:]+/g,'');
+  const parts = clean.match(/../g) || [];
+  if (![6,8].includes(clean.length) || !parts.every(v=>cycle.includes(v))) return null;
+  return Object.fromEntries(parts.map((v,i)=>[pillarKeys[i], v]));
+}
+$('chart-paste').addEventListener('input',()=>{
+  const values = pastedPillars();
+  if (values) fillPillars(values);
+  showError('chart-error','');
+});
+
+let birthOptions, birthRegions, birthRequest = 0;
+const birthField = key => $('birth-' + key);
+const numbers = (count, start=0) => Array.from({length:count}, (_,i)=>i+start);
+function updateBirthDate(month = birthField('month').value, day = birthField('day').value) {
+  const year = birthField('year').value, lunar = birthField('calendar').value === 'lunar';
+  // A negative month is the leap occurrence of the preceding month in the same lunar year.
+  const lengths = new Map();
+  if (year && lunar) {
+    let ordinal = 0;
+    for (const len of birthOptions.lunar_months[year][1]) lengths.set(len < 0 ? -ordinal : ++ordinal, Math.abs(len));
+  } else if (year) {
+    for (const m of numbers(12,1)) lengths.set(m, new Date(Date.UTC(Number(year),m,0)).getUTCDate());
   }
-  for (const [k,v] of Object.entries(pillars)) {
-    if (v.length !== 2 || !stems.includes(v[0]) || !branches.includes(v[1]) || stems.indexOf(v[0]) % 2 !== branches.indexOf(v[1]) % 2) {
-      showError('chart-error','请检查' + columns[k] + '柱的干支组合。'); return;
-    }
+  const lunarNames = ['正','二','三','四','五','六','七','八','九','十','冬','腊'];
+  choices(birthField('month'), [...lengths.keys()], month, '选择', m=>
+    (lunar ? (m < 0 ? '闰' : '') + lunarNames[Math.abs(m)-1] : m) + '月');
+  birthField('month').disabled = !year;
+  const count = lengths.get(Number(birthField('month').value)) || 0;
+  choices(birthField('day'), numbers(count,1), day, '选择', d=>d+'日');
+  birthField('day').disabled = !count;
+}
+function updateBirthTime() {
+  const unknown = birthField('hour').value === '';
+  birthField('minute').disabled = unknown;
+  if (unknown) birthField('minute').value = '';
+}
+function updateAddress(saved={}) {
+  let level = birthRegions;
+  for (const key of ['province','city','district']) {
+    const select = birthField(key), names = Object.keys(level || {});
+    if (birthField('country').value !== 'CN') names.sort((a,b)=>a.localeCompare(b));
+    // An empty district key is a valid city-level entry in the world catalogue.
+    select.required = !names.includes('');
+    choices(select, names, saved['birth_'+key], names.length === 1 || !select.required ? '' : '请选择',
+      name => name || '不分区县');
+    select.disabled = !names.length;
+    level = level?.[select.value];
   }
-  const save=$('chart-form').querySelector('[type=submit]');
-  save.disabled=true;
+  const place = new Set(['province','city','district'].map(key=>birthField(key).value).filter(Boolean));
+  birthField('zone').textContent = level ? [...place,level.zone].join(' · ') : '按出生地的当地时间排盘，时区自动匹配。';
+}
+function fillBirthFields(saved) {
+  const names = new Intl.DisplayNames('zh-CN',{type:'region'});
+  const countries = birthOptions.countries.filter(c=>c!=='CN').sort((a,b)=>names.of(a).localeCompare(names.of(b),'zh-CN'));
+  choices(birthField('country'), ['CN',...countries], saved.birth_country || 'CN', '', code=>names.of(code));
+  birthField('calendar').value = saved.calendar || 'solar';
+  birthField('gender').value = saved.gender || '';
+  const years = Object.keys(birthOptions.lunar_months).filter(y=>Number(y)<=birthOptions.max_year).reverse();
+  choices(birthField('year'), years, saved.year, '选择', y=>y+'年');
+  updateBirthDate(saved.leap_month ? -saved.month : saved.month, saved.day);
+  choices(birthField('hour'), numbers(24), saved.hour_known ? saved.hour : '', '未知',
+    h=>h+' 时 · '+branches[Math.floor((h+1)/2)%12]);
+  choices(birthField('minute'), numbers(60), saved.minute, '请选择', m=>m+' 分');
+  updateBirthTime();
+}
+async function loadBirthOptions(saved) {
+  const request = ++birthRequest;
+  birthRegions = null;
+  $('chart-birth').disabled = $('chart-save').disabled = true;
+  birthField('zone').textContent = '正在加载出生地和历法…';
+  showError('chart-error','');
   try {
-    await api(pathFor(sid,'/chart'),'PUT',{pillars}); await fetchDetail(sid);
-    $('chart-dialog').close(); showNotice('本次测试八字已保存。');
-  } catch(e) { showError('chart-error',errorText(e)); }
-  finally { save.disabled=false; }
+    birthOptions ||= await api('/chart-options');
+    if (request !== birthRequest) return;
+    if (saved) fillBirthFields(saved);
+    const country = birthField('country').value;
+    const regions = country === 'CN' ? birthOptions.regions : (await api('/chart-options?country='+country)).regions;
+    if (request !== birthRequest) return;
+    birthRegions = regions;
+    updateAddress(saved);
+    if (!$('chart-birth').hidden) $('chart-birth').disabled = $('chart-save').disabled = false;
+  } catch(e) {
+    if (request !== birthRequest) return;
+    birthField('zone').textContent = '';
+    if (!$('chart-birth').hidden) showError('chart-error',errorText(e)+' 请再点一次「按出生信息排盘」重试。');
+  }
+}
+function birthPayload() {
+  const value = key => birthField(key).value;
+  const hour_known = value('hour') !== '';
+  return {calendar:value('calendar'),year:+value('year'),month:Math.abs(+value('month')),day:+value('day'),
+    leap_month:+value('month')<0,hour_known,hour:hour_known ? +value('hour') : 12,minute:+value('minute'),
+    gender:value('gender'),birth_country:value('country'),birth_province:value('province'),
+    birth_city:value('city'),birth_district:value('district')};
+}
+for (const key of ['year','month','calendar']) birthField(key).addEventListener('change',()=>updateBirthDate());
+birthField('hour').addEventListener('change',updateBirthTime);
+birthField('country').addEventListener('change',()=>loadBirthOptions());
+for (const key of ['province','city','district']) birthField(key).addEventListener('change',()=>{
+  const saved = {birth_province:birthField('province').value};
+  if (key !== 'province') saved.birth_city = birthField('city').value;
+  if (key === 'district') saved.birth_district = birthField('district').value;
+  updateAddress(saved);
 });
+function setChartMode(birth) {
+  showError('chart-error','');
+  $('chart-manual-mode').setAttribute('aria-pressed',String(!birth));
+  $('chart-birth-mode').setAttribute('aria-pressed',String(birth));
+  $('chart-manual').hidden = $('chart-manual').disabled = $('chart-clear').hidden = birth;
+  $('chart-birth').hidden = $('chart-birth').disabled = !birth;
+  $('chart-save').textContent = birth ? '排盘并保存' : '保存八字';
+  $('chart-save').disabled = false;
+  if (birth && !birthRegions) loadBirthOptions(current().birth || {});
+}
+$('chart-birth-mode').addEventListener('click',()=>setChartMode(true));
+$('chart-manual-mode').addEventListener('click',()=>setChartMode(false));
+$('edit-chart').addEventListener('click',()=>{
+  birthRequest++; birthRegions = null;
+  chartForm.reset();
+  fillPillars(current().pillars);
+  setChartMode(current().chart_source === 'birth');
+  $('chart-dialog').showModal();
+});
+chartForm.addEventListener('submit',event=>saveEdit(event,'chart',async sid=>{
+  let payload;
+  if (!$('chart-birth').hidden) {
+    if (!birthRegions) throw new Error('请等待出生地加载完成。');
+    payload = {birth:birthPayload()};
+  } else {
+    if ($('chart-paste').value.trim() && !pastedPillars()) throw new Error('请按年、月、日、时的顺序输入三柱或四柱干支。');
+    const pillars = Object.fromEntries(pillarKeys.map(k=>[k,chartForm.elements[k].value]).filter(([,v])=>v));
+    if (Object.keys(pillars).length && !(pillars.year && pillars.month && pillars.day)) {
+      throw new Error('请选择年、月、日三柱，时柱可留空。');
+    }
+    payload = {pillars};
+  }
+  const data = await api(pathFor(sid,'/chart'),'PUT',payload);
+  installDetail(data); showNotice('本次测试八字已保存。');
+}));
 for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click',()=>$(button.dataset.close).close());
 $('send-form').addEventListener('submit',event=>{
   event.preventDefault(); if (current() && !readOnly() && !state.writing) submitTurn($('prompt').value,'send/' + current().id);

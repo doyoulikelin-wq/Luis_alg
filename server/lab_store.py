@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import advisory
+import lab_birth
 import luck_periods
 import reading_context
 import shape_knowledge
@@ -19,7 +20,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS lab_sessions (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
  account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, title TEXT NOT NULL,
- base_profile TEXT, pillars TEXT NOT NULL, chart_source TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
+ base_profile TEXT, birth_profile TEXT, pillars TEXT NOT NULL, chart_source TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, latest_activity TEXT);
 CREATE INDEX IF NOT EXISTS lab_sessions_account ON lab_sessions(account,seq);
 CREATE TABLE IF NOT EXISTS lab_turns (
@@ -58,7 +59,10 @@ def initialize(con):
     con.executescript(SCHEMA)
     if 'edited_at' not in {r[1] for r in con.execute('PRAGMA table_info(lab_comments)')}:
         con.execute('ALTER TABLE lab_comments ADD COLUMN edited_at TEXT')
-    if 'latest_activity' not in {r[1] for r in con.execute('PRAGMA table_info(lab_sessions)')}:
+    session_columns = {r[1] for r in con.execute('PRAGMA table_info(lab_sessions)')}
+    if 'birth_profile' not in session_columns:
+        con.execute('ALTER TABLE lab_sessions ADD COLUMN birth_profile TEXT')
+    if 'latest_activity' not in session_columns:
         con.execute('ALTER TABLE lab_sessions ADD COLUMN latest_activity TEXT')
     # Older releases only recorded whole seconds. Prefer annotations over their
     # source turn on a tie. All new writes record the exact target atomically.
@@ -138,9 +142,7 @@ def birth_pillars(profile):
         return {}
     try:
         known = profile.get('hour_known') is True
-        local = datetime.combine(luck_periods.birth_date(profile), datetime.min.time()).replace(
-            hour=profile['hour'] if known else 12, minute=profile['minute'] if known else 0,
-            tzinfo=ZoneInfo(profile['birth_timezone']))
+        local = reading_context.local_birth_time(profile)
         if local.replace(fold=1).utcoffset() != local.utcoffset():
             return {}
         values = civil_pillars(local)
@@ -232,7 +234,11 @@ def list_sessions(con, account, *, all_users=False, cursor=None, limit=30):
 
 def get_session(con, account, sid, *, all_users=False):
     row = session_row(con, account, sid, all_users)
-    return {'session': public_session(row),
+    session = public_session(row)
+    if row['account'] == account and row['birth_profile']:
+        birth = json.loads(row['birth_profile'])
+        session['birth'] = {k:birth[k] for k in lab_birth.FORM}
+    return {'session': session,
             'turns': [public_turn(r) for r in con.execute('SELECT * FROM lab_turns WHERE session_id=? ORDER BY seq',(sid,))],
             'anchors': [public_anchor(r) for r in con.execute('SELECT * FROM lab_anchors WHERE session_id=? ORDER BY number',(sid,))],
             'comments': [public_comment(r) for r in con.execute('SELECT * FROM lab_comments WHERE session_id=? ORDER BY seq',(sid,))]}
@@ -252,7 +258,7 @@ def create_session(con, account, body=None):
         if profile and original:
             profile['pillars'] = original
         pillars = normalize_pillars(body['pillars']) if 'pillars' in body else original
-        source = ('saved_profile' if original == pillars else 'manual') if pillars else 'empty'
+        source = ('manual' if 'pillars' in body else 'saved_profile') if pillars else 'empty'
         now = activity_time()
         con.execute('INSERT INTO lab_sessions(id,account,title,base_profile,pillars,chart_source,created_at,updated_at,latest_activity) '
                     'VALUES(?,?,?,?,?,?,?,?,?)', (sid,account,title,encoded(profile),encoded(pillars),source,now,now,
@@ -289,16 +295,25 @@ def update_title(con, account, sid, body):
 
 
 def update_chart(con, account, sid, body):
-    pillars = normalize_pillars(body.get('pillars'))
+    if 'birth' in body and 'pillars' in body:
+        raise Fault(422, 'invalid_chart', '请只选择一种排盘方式。')
+    birth = lab_birth.test_profile(body['birth']) if 'birth' in body else None
+    if birth:
+        pillars = birth_pillars(birth)
+        if not pillars:
+            raise Fault(422, 'invalid_birth', '出生地当地时间不存在或有歧义，请核对时分。')
+    else:
+        pillars = normalize_pillars(body.get('pillars'))
+    # Matching pillars alone never identify a birthday, place or direction of luck.
+    source = 'birth' if birth else ('manual' if pillars else 'empty')
     with con:
         con.execute('BEGIN IMMEDIATE')
         row = session_row(con, account, sid)
-        if json.loads(row['pillars']) != pillars:
+        previous_birth = json.loads(row['birth_profile']) if row['birth_profile'] else None
+        if row['chart_source'] != source or json.loads(row['pillars']) != pillars or previous_birth != birth:
             assert_idle(con, sid)
-            profile = json.loads(row['base_profile'])
-            source = ('saved_profile' if saved_pillars(profile) == pillars else 'manual') if pillars else 'empty'
-            con.execute('UPDATE lab_sessions SET pillars=?,chart_source=?,revision=revision+1 WHERE id=?',
-                        (encoded(pillars),source,sid))
+            con.execute('UPDATE lab_sessions SET pillars=?,chart_source=?,birth_profile=?,revision=revision+1 WHERE id=?',
+                        (encoded(pillars),source,encoded(birth) if birth else None,sid))
             touch_session(con,sid,'chart')
         return get_session(con, account, sid)
 
@@ -306,12 +321,13 @@ def update_chart(con, account, sid, body):
 def chart_input(profile, pillars, source, zone, now):
     if not pillars:
         return (profile if source == 'saved_profile' else None), None, None
-    active = (dict(profile) if source == 'saved_profile' and profile else {}) | {
+    has_birth = source in ('saved_profile','birth') and bool(profile)
+    active = (dict(profile) if has_birth else {}) | {
         'pillars': pillars, 'hour_known': 'hour' in pillars}
     if 'hour' not in pillars:
         return active, None, None
     native = {'schema':'core-yongshen-input-0.1','input_origin':'external_pillars','pillars':pillars,'samples':[]}
-    if source != 'saved_profile' or birth_pillars(profile) != pillars:
+    if not has_birth or birth_pillars(profile) != pillars:
         return active, native, None
     flow = civil_pillars(now.astimezone(zone))
     schedule = luck_periods.timeline(active, now)
@@ -353,6 +369,45 @@ def test_memory(con, sid, revision, before):
     return {'archive': [message for pair in reversed(pairs) for message in pair]}
 
 
+# A test turn can be about the selected subject, even when described as 他 or 她.
+# A different birthday in chat must not silently replace this session's chart.
+_FOUR_IN_CHAT = re.compile(r'(?:[甲乙丙丁戊己庚辛壬癸][子丑寅卯辰巳午未申酉戌亥][年月日时，、,\s]*){4}')
+
+
+def chart_reference(content, memory, profile, source):
+    if source not in ('manual', 'birth'):
+        return None
+    saved = profile['pillars']
+    for question in [content, *(m['content'] for m in reversed(memory['archive']) if m['role']=='user')]:
+        if shape_knowledge.text_task(question):
+            continue
+        four = _FOUR_IN_CHAT.search(question)
+        if four and (re.search(r'四柱|八字|8字|命盘',question) or not re.search(r'流月|节气|流年',question)):
+            text = re.sub(r'[年月日时，、,\s]', '', four[0])
+            return 'selected' if text == ''.join(saved.get(k,'') for k in POSITIONS) else 'different'
+        birth = advisory.BIRTH_DATE.search(question)
+        if birth and re.search(r'生辰|出生|生人|生日|农历|阴历|生于|生的',question):
+            # Dates mentioned in a question are only checked against the visible
+            # chart. They never supply a hidden profile, a location or a luck cycle.
+            y, leap, m, d = birth.groups()
+            if not (m.isdecimal() and d.isdecimal()):
+                return 'different'
+            time_hint = re.match(r'\s*(凌晨|上午|下午|晚上|中午)?\s*(\d{1,2})(?:点|时|[:：])(\d{1,2})?',question[birth.end():])
+            h = int(time_hint[2]) if time_hint else 12
+            if time_hint and time_hint[1] in ('下午','晚上') and h < 12:
+                h += 12
+            if time_hint and time_hint[1] == '凌晨' and h == 12:
+                h = 0
+            candidate = birth_pillars(dict(year=int(y),month=int(m),day=int(d),leap_month=bool(leap),
+                calendar='lunar' if re.search(r'农历|阴历',birth[0]) else 'solar', hour_known=bool(time_hint),
+                hour=h,minute=int(time_hint[3] or 0) if time_hint else 0,
+                birth_timezone=profile.get('birth_timezone','Asia/Shanghai')))
+            return 'selected' if candidate and all(saved.get(k)==v for k,v in candidate.items()) else 'different'
+        if re.search(r'已保存|上方|顶部|页面|本次八字|当前测试盘|我的(?:盘|八字|生辰)',question):
+            break
+    return 'selected'
+
+
 def send_turn(con, account, sid, body, *, check_access=None):
     content = checked_text(body.get('content'), 6000).strip()
     client = identity_key(body, required=True)
@@ -379,7 +434,8 @@ def send_turn(con, account, sid, body, *, check_access=None):
                                  (sid,prior['seq'])).fetchone():
             raise Fault(409, 'turn_superseded', '后续轮次已经开始，请作为新消息发送。')
         now = datetime.now(timezone.utc)
-        profile, native, observation = chart_input(json.loads(session['base_profile']), json.loads(session['pillars']),
+        raw_profile = session['birth_profile'] if session['chart_source'] == 'birth' else session['base_profile']
+        profile, native, observation = chart_input(json.loads(raw_profile), json.loads(session['pillars']),
                                                   session['chart_source'], zone, now)
         tid = prior['id'] if prior else str(uuid.uuid4())
         deadline = int(now.timestamp()) + LEASE_SECONDS
@@ -400,8 +456,9 @@ def send_turn(con, account, sid, body, *, check_access=None):
     started = time.monotonic()
     try:
         with usage_meter.capture_usage() as meter:
-            text, citations = advisory.answer(content, memory, profile, native, observation_context=observation,
-                                             username=session['username'])
+            text, citations = advisory.answer(content, memory, profile, native,
+                observation_context=observation or {'timezone':zone.key}, username=session['username'],
+                test_chart=chart_reference(content,memory,profile,session['chart_source']))
             if isinstance(text, shape_knowledge.MechanismRequest):
                 text, citations = shape_knowledge.explain(text.topic, content), []
             if not isinstance(text, str) or not text.strip():
@@ -421,8 +478,10 @@ def send_turn(con, account, sid, body, *, check_access=None):
             return public_turn(con.execute('SELECT * FROM lab_turns WHERE id=?',(tid,)).fetchone())
     except Exception as error:
         with con:
-            con.execute("UPDATE lab_turns SET status='failed',error_code=?,attempt=NULL,lease_until=NULL WHERE id=? AND attempt=?",
-                        (error.code if isinstance(error, Fault) else 'generation_failed',tid,attempt))
+            con.execute("UPDATE lab_turns SET status='failed',error_code=?,attempt=NULL,lease_until=NULL,"
+                        "usage=?,response_ms=? WHERE id=? AND attempt=?",
+                        (error.code if isinstance(error, Fault) else 'generation_failed',
+                         encoded(meter.summary()),round((time.monotonic()-started)*1000),tid,attempt))
         raise
 
 

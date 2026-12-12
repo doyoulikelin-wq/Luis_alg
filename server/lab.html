@@ -119,11 +119,36 @@
     <p class="error" role="alert" id="edit-comment-error" hidden></p>
     <div class="dialog-actions"><button type="button" class="secondary" data-close="edit-comment-dialog">取消</button><button type="submit" class="primary">保存修改</button></div>
   </form></dialog>
-  <dialog id="chart-dialog"><form id="chart-form">
-    <div class="dialog-head"><h2>调整测试八字</h2><button class="plain" type="button" data-close="chart-dialog" aria-label="关闭">×</button></div>
-    <p class="muted">更换八字后，模型从新盘开始对话。先前轮次和评注仍可查看，时柱可留空。</p>
-    <div class="chart-fields"><label>年柱<input name="year" placeholder="如 戊寅" maxlength="2"></label><label>月柱<input name="month" placeholder="如 甲子" maxlength="2"></label><label>日柱<input name="day" placeholder="如 戊午" maxlength="2"></label><label>时柱<input name="hour" placeholder="可留空" maxlength="2"></label></div>
-    <p id="chart-error" class="error" role="alert" hidden></p><div class="dialog-actions"><button class="secondary" type="button" data-close="chart-dialog">取消</button><button class="primary" type="submit">保存八字</button></div>
+  <dialog id="chart-dialog" aria-labelledby="chart-heading"><form id="chart-form" autocomplete="off">
+    <div class="dialog-head"><h2 id="chart-heading">调整测试八字</h2><button class="plain" type="button" data-close="chart-dialog" aria-label="关闭">×</button></div>
+    <p class="muted">只调整本次测试。换盘后从新盘开始对话，保留原有轮次和评注。</p>
+    <div class="scope-tabs" role="group" aria-label="录入方式">
+      <button id="chart-manual-mode" type="button" aria-pressed="true">直接填八字</button>
+      <button id="chart-birth-mode" type="button" aria-pressed="false">按出生信息排盘</button>
+    </div>
+    <fieldset id="chart-manual" class="chart-fields">
+      <label>年柱<select name="year"></select></label><label>月柱<select name="month"></select></label>
+      <label>日柱<select name="day"></select></label><label>时柱<select name="hour"></select></label>
+      <label class="chart-wide">也可输入或粘贴整组八字<input id="chart-paste" placeholder="例如 庚辰 壬午 戊申 癸亥" maxlength="64"></label>
+    </fieldset>
+    <fieldset id="chart-birth" class="chart-fields" hidden disabled>
+      <label>历法<select id="birth-calendar"><option value="solar">阳历（公历）</option><option value="lunar">阴历（农历）</option></select></label>
+      <label>性别<select id="birth-gender"><option value="">未知</option><option value="male">男</option><option value="female">女</option></select></label>
+      <div class="chart-wide birth-date">
+        <label>出生年<select id="birth-year" required></select></label>
+        <label>月<select id="birth-month" required></select></label>
+        <label>日<select id="birth-day" required></select></label>
+      </div>
+      <label>出生时（当地时间）<select id="birth-hour"></select></label>
+      <label>分<select id="birth-minute" required></select></label>
+      <label>出生国家或地区<select id="birth-country" required></select></label>
+      <label>省 / 州<select id="birth-province" required></select></label>
+      <label>市<select id="birth-city" required></select></label>
+      <label>区 / 县<select id="birth-district"></select></label>
+      <p class="muted chart-wide" id="birth-zone" role="status"></p>
+    </fieldset>
+    <p id="chart-error" class="error" role="alert" hidden></p>
+    <div class="dialog-actions"><button id="chart-clear" type="button" class="link">清空四柱</button><button class="secondary" type="button" data-close="chart-dialog">取消</button><button id="chart-save" class="primary" type="submit">保存八字</button></div>
   </form></dialog>
   <div id="context-menu" class="context-menu" role="menu" aria-label="标注操作" hidden></div>
   <div id="startup" role="status">正在打开调试台…</div>

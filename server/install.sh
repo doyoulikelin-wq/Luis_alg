@@ -32,6 +32,7 @@ install -o root -g guigui -m 0640 classics.sqlite3 /etc/guigui/.classics.next
 mv -f /etc/guigui/.classics.next /etc/guigui/classics.sqlite3
 for source in server.py advisory.py storage.py identity.py user_insights.py streaming.py usage_meter.py admin_chat.py admin_view.py classics_search.py classics.json \
     reading_context.py luck_periods.py solar_terms.json lunar_months.json shape_context.py shape_knowledge.py shape_knowledge.json \
+    lab_birth.py birth-regions.json birth-world.json Birthplace-LICENSE.txt \
     lab_api.py lab_store.py lab.html lab.css lab.js materials.py material_preview.py material_works.py material_works.json materials.css materials.js; do
     install -m 0644 "$source" "/opt/guigui/$source"
 done

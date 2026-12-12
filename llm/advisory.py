@@ -861,10 +861,18 @@ def compose(data, sources, on_delta, on_progress=None):
     require_source = sources and bool(quotation_to_verify(data['question'])) and data['route']=='theory'
     missing_basis = '这处说法，我还没有找到能直接印证的篇章。'
     result = None
+    month = data.get('chart_reading',{}).get('periods',{}).get('month',{})
+    if on_delta is None and any(row.get('solar_months') for row in month.get('windows',[month])):
+        # Collect the same checked text as iOS. A long monthly response in a
+        # JSON string can cost a second full generation if the JSON is empty.
+        on_delta = lambda chunk: None
     if on_delta is None:
         try:
             result = model_json(system + JSON_REPLY + language_rule, data, 'answer')
-        except EmptyModelAnswer:
+        except Fault as error:
+            if not isinstance(error,EmptyModelAnswer) and not (
+                    error.code == 'model_response' and data.get('chart_reading',{}).get('status') == 'ready'):
+                raise
             # No text reached the client. Collect the normal text stream and
             # apply the same citation and completeness checks as streaming iOS.
             on_delta = lambda chunk: None
@@ -953,10 +961,29 @@ def quotation_to_verify(question):
     return None
 
 
+# Separate a quoted birth date from the period to be interpreted in the same request.
+BIRTH_DATE = re.compile(
+    r'(?:农历|阴历|阳历|公历)?\s*([12]\d{3})\s*年\s*(?:阳历|公历|农历|阴历)?\s*(闰?)\s*'
+    r'([0-9一二三四五六七八九十正冬腊]{1,2})\s*月\s*([0-9初一二三四五六七八九十廿]{1,3})\s*[日号]')
+
+
+def period_text(text):
+    if re.search(r'生辰|出生|生人|生日|生于|生的|八字|8字|命盘',text):
+        return BIRTH_DATE.sub('',text)
+    return text
+
+
+_BY_MONTH = re.compile(r'每一?个?月|各个?月|逐月|按月|月月|每一?个?流月|各流月|(?:12|十二)(?:个(?:流)?月|流月)|流月表')
+_MONTH_FOLLOW = re.compile(r'(?:那|再|看|请|说说|的|运势|呢|流月|每个?月|各月|逐月|(?:1[0-2]|0?[1-9]|十[一二]?|[一二三四五六七八九])月份?|[？?！!。\s])+')
+_WHICH_YEAR = re.compile(r'哪一?年.{0,12}(?:结婚|婚姻|婚期|姻缘|成婚|领证)|(?:结婚|婚期|婚姻|成婚|领证).{0,12}哪一?年')
+_ANNUAL_QUERY = re.compile(
+    r'(?:请|帮我|给我|想|我|的|再|看|一下|分析|讲讲|算|测算|说说|那|\s)*'
+    r'(?:[12]\d{3}\s*年|今年|明年|去年|后年)(?:\d{1,2}月)?(?:的|我|个人|整体|全年|每个?月|各月|每个?流月|\s)*'
+    r'(?:运势|运程|流年|流月|财运|事业运|感情运|年运)(?:如何|怎么样|呢|吧|吗)?[？?！!。\s]*')
 _NARRATIVE_PERIODS = {
     'luck': re.compile(r'大运|[前后上下这当]一步运|这步运'),
     'year': re.compile(r'流年|今年|明年|去年|本年|这一年|年运|[12]\d{3}\s*年'),
-    'month': re.compile(r'流月|本月|这个月|这月|下个?月|上个?月|月运|\d{1,2}\s*月'),
+    'month': re.compile(r'流月|每个?月|各月|逐月|本月|这个月|这月|下个?月|上个?月|月运|\d{1,2}\s*月'),
     'day': re.compile(r'流日|日运势|(?:今日|今天|本日|当日|当天|明天|明日|昨天|昨日)(?:我)?的?(?:整体|个人)?(?:运势|运气|财运|事业运|感情运)'),
     'hour': re.compile(r'流时|(?:这个|此刻的?|当前的?|上个|下个)时辰|时辰的?运势'),
 }
@@ -1034,6 +1061,7 @@ def personal_focus(question, routes, recent):
     if isinstance(proposed,str):
         proposed = [proposed]
     focus = list(dict.fromkeys(t for t in proposed if isinstance(t,str) and t in _READING_FOCUSES)) if isinstance(proposed,list) else []
+    question = period_text(question)
     named_periods = [p for p, expr in _NARRATIVE_PERIODS.items() if expr.search(question)]
     asks_gx = bool(_PERSONAL_RESULT.search(question) or _GX_DETAIL.search(question))
     if not asks_gx and _DAILY_READING.fullmatch(question.strip()):
@@ -1041,6 +1069,15 @@ def personal_focus(question, routes, recent):
     if not asks_gx and any(layer in named_periods for layer in ('day','hour')):
         # An explicit day/hour outranks a broader classifier guess such as year.
         return list(dict.fromkeys([*(k for k in focus if k not in _NARRATIVE_PERIODS and k != 'favorable'), *named_periods]))
+    if not asks_gx:
+        # An explicit question about a year or month survives a generic chart classification.
+        calendar_focus = []
+        if _YEAR_WORD.search(question) or _WHICH_YEAR.search(question):
+            calendar_focus.append('year')
+        if _MONTH_WORD.search(question) or '流月' in question or _BY_MONTH.search(question):
+            calendar_focus.append('month')
+        if calendar_focus:
+            return list(dict.fromkeys([*(k for k in focus if k != 'favorable'), *calendar_focus]))
     if focus and focus != ['favorable']:
         return focus
     if not asks_gx and named_periods:
@@ -1056,6 +1093,7 @@ def personal_focus(question, routes, recent):
 
 _NARRATIVE_READING = """从 chart_reading 里的排盘事实回答本轮问题。读综合八字，要让人看得出这是谁的盘：先说最值得辨认的一组关系，以日主和月令为起点，联系哪一柱透出、何处有根、怎样相生或牵制。通根只认与日主同一五行的藏干，day_master_element_roots 列的就是这些根；印星生扶日主，不能把生身说成日主自身通根。解释它实际意味着什么，不逐字罗列十神、不硬定格局。专问婚恋、事业等具体主题时，第一句直接讲与这件事有关的一处盘面关系和含义，四柱只提用到的柱位。不要用一整行四柱、出生信息或“你的八字是……”开场。对方接着问相处或行动建议，就从建议说起。用户明确要看完整排盘时才列整盘。不要虚构对方已经遇到的事。
 问大运、流年、流月时，先说问到的是哪一步运、哪个流年或流月及干支，再把它和原局里具体哪一柱放在一起读；按问题选择能改变判断的作用关系，解释其间的条件、可能体现在哪些进退或取舍。年月以节气划分；timezone_basis 为 beijing_fallback 时，近换日或节气的时间请标明按北京时间，不推测对方现居地。有 requested_period 的层按那个目标年份/月分段解释，别套今天的大运；多目标时清楚对比 windows 中的各段。问今年、本月时留意节气年/月和公历年/月的起止；跨立春或交节且对判断有影响时区分前后两段。大运交界以排盘中已列的运段和起止为准。若 requested_other_luck 为真，只按 luck.timeline.previous / next 对应所问上一步或下一步（current 是当步）；null 是这一步未提供或尚未起运。未列出的年代或运段不外推。unavailable_periods 中的目标尚未排出，不用眼下的运替代它。只对可核对的期间下判断，不拿流时推全年，不编起止年龄或交运日。缺少一层就说清具体哪层，仍可解读已有部分。时辰未知且影响本题时，简短说明具体限制。涉及刑冲合害，不因有合就断化、不因有冲就断一定发生某件事。
+仅当提供了 periods.month.solar_months 时，才作逐月解读。它是从所问年份立春到次年立春的十二个节气月，year 是该流年干支。请按顺序逐月给出月干支、交节日期和一条结合本命的具体解释，不能省略月份。立春前的公历年初另看 before_lichun，节气月不能直接当作公历一至十二月。明确问公历月份时，说明交节前后的两段。全年干支按立春起算，年初与立春后分开。直接使用已有流年流月，不要求用户提供干支；没有大运不影响解读已排的流年流月。comparison_years 是供比较的五个年份，说明范围，不把婚期等生活事件说成定数。
 这一轮说眼前问的事。不要重播上一轮的喜用结论或把任何读盘都收成补五行建议。读盘不需要配原句，给出具体盘面理由即可。用户索要出处或确有切题书章时可自然转述，未实际使用时 source_ids 留空。用自然的第二人称说话，别把字段名、路由、服务器或术语清单说给用户听。"""
 
 
@@ -1066,20 +1104,37 @@ _YEAR_OFFSETS = {'前年':-2,'去年':-1,'今年':0,'本年':0,'明年':1,'后�
 
 
 def calendar_targets(question, recent, focuses, now):
-    """Resolve civil year/month words before selecting any chart data for them."""
-    year_mentions = [(m.start(), int(m['year']) if m['year'] else now.year+_YEAR_OFFSETS[m['relative']])
-                     for m in _YEAR_WORD.finditer(question)]
+    """Resolve years from user turns in this subject, never the writer's guesses."""
+    def years(text):
+        return [(m.start(), int(m['year']) if m['year'] else now.year+_YEAR_OFFSETS[m['relative']])
+                for m in _YEAR_WORD.finditer(text)]
+
+    year_mentions = years(question)
     targets = {}
     if 'year' in focuses and year_mentions:
         targets['year'] = [(y,1) for _,y in year_mentions]
-    if 'month' in focuses and not re.search(r'农历|阴历|闰月|节气月',question):
+    if 'year' in focuses and not year_mentions and _WHICH_YEAR.search(question):
+        targets['year'] = [(y,1) for y in range(now.year,now.year+5)]
+    if 'month' in focuses and not re.search(r'农历|阴历|闰月',question):
         default_year = now.year
-        if not year_mentions and (_FOLLOW.search(question) or len(question.strip()) <= 14):
-            previous = next((r['content'] for r in reversed(recent) if r['role']=='user'),'')
-            preceding_years = {int(m['year']) if m['year'] else now.year+_YEAR_OFFSETS[m['relative']]
-                               for m in _YEAR_WORD.finditer(previous)}
-            if len(preceding_years) == 1:
-                default_year = preceding_years.pop()
+        inherited = False
+        if not year_mentions and (_FOLLOW.search(question) or len(question.strip()) <= 14 or _BY_MONTH.search(question)):
+            for row in reversed(recent):
+                if row['role'] != 'user':
+                    continue
+                text = period_text(row['content'])
+                previous = {y for _,y in years(text)}
+                if len(previous) == 1:
+                    default_year = previous.pop()
+                    inherited = True
+                    break
+                if previous or not (_BY_MONTH.search(text) or _MONTH_WORD.search(text) or '流月' in text):
+                    break
+        if _BY_MONTH.search(question) or ('流月' in question and (year_mentions or inherited)
+                                          and not _MONTH_WORD.search(question)
+                                          and not re.search(r'当前|现在|这个流月|此刻', question)):
+            annual = list(dict.fromkeys((y,1) for _,y in year_mentions)) or [(default_year,1)]
+            return {'year':annual[:6], 'solar_months':annual[:6]}
         months = []
         for m in _MONTH_WORD.finditer(question):
             if m.start() and question[m.start()-1].isdigit():
@@ -1096,7 +1151,7 @@ def calendar_targets(question, recent, focuses, now):
             months.append((year,month))
         if months:
             targets['month'] = months
-    return {k:list(dict.fromkeys(v))[:6] for k,v in targets.items()}
+    return {k:list(dict.fromkeys(v))[:12] for k,v in targets.items()}
 
 
 def civil_period(profile, layer, target, now):
@@ -1109,7 +1164,11 @@ def civil_period(profile, layer, target, now):
     segments = point.get('civil_window',{}).get('segments',[])
     if not segments:
         return {'status':'unavailable','requested_period':name}
-    return {'status':'ready','requested_period':name,'civil_window':{'segments':segments}}
+    result = {'status':'ready','requested_period':name,'civil_window':{'segments':segments}}
+    if layer == 'year':
+        # A civil year starts in the previous ganzhi year. Use the segment AFTER Lichun.
+        result.update(pillar=segments[-1]['pillar'], interactions=segments[-1]['interactions'])
+    return result
 
 
 def other_observation_day(question, now):
@@ -1127,14 +1186,17 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
     zone = device_zone or ZoneInfo('Asia/Shanghai')
     now = datetime.now(zone)
     periods = [key for key in focuses if key in _NARRATIVE_PERIODS]
+    question = period_text(question)
     targets = calendar_targets(question,recent,periods,now)
+    monthly_years = targets.pop('solar_months', [])
     other_windows = {k:v for k,v in targets.items() if len(v)>1 or
+                     (k=='year' and (monthly_years or re.search(r'[12]\d{3}\s*年',question))) or
                      v[0] != (now.year,now.month if k=='month' else 1)}
     unavailable = []
     if routes.get('period_reference') == 'different':
         specified = routes.get('unavailable_periods')
         different = [p for p in periods if isinstance(specified,list) and p in specified] or periods
-        unavailable = [p for p in different if p not in targets]
+        unavailable = [p for p in different if p not in targets and not (monthly_years and p=='month')]
     if ('luck' in periods and 'luck' not in unavailable and
             re.search(r'(?:上|下|前|后)一?步.{0,2}(?:大运|运)|一生.{0,6}大运',question)):
         unavailable.append('luck')
@@ -1148,6 +1210,7 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
         elif 'hour' in short and _OTHER_TIME.search(question) and 'hour' not in unavailable:
             unavailable.append('hour')
     usable = [key for key in focuses if key != 'favorable' and key not in other_windows
+              and not (monthly_years and key == 'month')
               and (key not in unavailable or key == 'luck')]
     flow = observed_at = None
     if (set(usable) & _NARRATIVE_PERIODS.keys() and isinstance(native,dict) and native.get('samples')
@@ -1180,6 +1243,11 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
         for layer, requested in other_windows.items():
             windows = [civil_period(profile,layer,target,now) for target in requested]
             facts['periods'][layer] = windows[0] if len(windows)==1 else {'status':'comparison','windows':windows}
+        if monthly_years:
+            windows = [reading_context.solar_months(year,zone,facts['natal']) for year,_ in monthly_years]
+            facts['periods']['month'] = windows[0] if len(windows)==1 else {'status':'comparison','windows':windows}
+        if _WHICH_YEAR.search(question) and not _YEAR_WORD.search(question) and 'year' in targets:
+            facts['comparison_years'] = [year for year,_ in targets['year']]
     neighboring_luck = re.search(r'(?:上|下|前|后)一?步.{0,2}(?:大运|运)',question)
     if 'luck' in unavailable and neighboring_luck and facts.get('periods',{}).get('luck',{}).get('timeline'):
         facts['requested_other_luck'] = True
@@ -1197,6 +1265,9 @@ def chart_answer(question, memory, profile, native, observation, focus, routes, 
     facts = narrative_facts(profile,native,observation,focus,routes,period_question or question,recent,report)
     sources = {}
     instructions = _NARRATIVE_READING
+    if routes.get('selected_chart'):
+        instructions += (' 这是测试者主动选定的命盘，解读对象可能是第三人，用提问中的称呼。'
+                         '以本轮选中的命盘为准，不能从历史回复或聊天里的另一个人取盘，不要要求重发已有的干支。')
     if set(focus) & {'day','hour'}:
         instructions += (' 针对今日运势，从 periods.day 的流日干支及它与原局的关系切入；'
                          '问此刻时看 periods.hour。observation 是该时点核对过的流盘，natal 是出生盘。'
@@ -1269,7 +1340,7 @@ def result_followup(question, routes, recent):
 
 
 def answer(question, memory, profile, native, lookup=None, observation_context=None, on_delta=None, on_progress=None,
-           *, username=None, daily_fortune=None, missing_birth=()):
+           *, username=None, daily_fortune=None, missing_birth=(), test_chart=None):
     recent = memory.get('current_thread',[])
     if 'archive' in memory:
         recent = [r for r in memory['archive'] if r['is_current']]
@@ -1297,6 +1368,10 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         saved_pillars = (profile or {}).get('pillars') or {}
         available = [k for k in ('year','month','day','hour') if reading_context.valid_pillar(saved_pillars.get(k))]
         routing = ROUTING
+        if test_chart == 'selected':
+            routing += ('\n这里是测试会话，四柱已由测试者在页面上选定。说“这个八字”“他”“她”并请求解盘时，'
+                        '默认指选定的盘，按 personal、self 路由。明确另一个人、翻译、代写、通用术语除外。'
+                        '问某年每个月的运势，reading_focus 同时选 year、month。')
         if missing_birth:
             routing += ('\n询问本人的运势简报、分数、宜忌、命盘、生辰核或承接自己的个人分析时，'
                         '标记 chart_request=self 和 route=personal，即使没有可用的四柱。')
@@ -1318,6 +1393,28 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     subject = routes.get('chart_request')
     text_task = (subject == 'text_task' or shape_knowledge.text_task(question)
                  or (route == 'chat' and bool(routes.get('delivery_language'))))
+    if test_chart and not text_task and route != 'theory':
+        # A tester may be reading a third person's chart intentionally selected
+        # in the editor. Never relax the App's own-vs-other account boundary.
+        named = re.search(r'这.{0,9}(?:八字|8字|命盘|生辰|四柱)|这张盘|已保存的.{0,5}生辰',question)
+        topic = re.search(r'运势|流年|流月|大运|年运|性格|原生家庭|婚姻|婚恋|感情|夫妻|格局|财运|事业|子女|第一胎|哪一?年',question)
+        referring = re.search(r'他|她|这个人|此人|此命',question)
+        foreign = re.search(r'另一个|另外一|换个人|对方的(?:八字|生辰)|(?:我|他|她)的?(?:朋友|同事|家人|对象|伴侣|爸|妈|父亲|母亲|儿子|女儿|哥|弟|姐|妹|老婆|老公|丈夫|妻子)',question)
+        resume = re.search(r'之前的问题|刚才的问题|用.{0,6}已保存|按.{0,5}刚才.{0,6}(?:八字|8字|盘|生辰)',question)
+        if test_chart=='different' and (named or topic or resume or route=='personal'
+                                         or re.search(r'出生|生辰|生人|农历|阴历|八字|四柱',question)):
+            return ('我还不能确认聊天中提到的生辰和上方测试盘是同一人。请点「调整」，选择「按出生信息排盘」或「直接填八字」并保存，再问这位的情况。原有对话会保留。',[])
+        if (test_chart=='selected' and (not foreign or named) and not re.search(r'不想算|不要算|不分析|不看盘',question)
+                and (resume or _ANNUAL_QUERY.fullmatch(question.strip()) or (_BY_MONTH.search(question) and (topic or _MONTH_FOLLOW.fullmatch(question.strip()))) or
+                     (topic and (named or referring)) or
+                     (named and re.search(r'分析|解读|算算|测算|看一下|看看',question)))):
+            route, subject = 'personal','self'
+            routes = dict(routes,route=route,chart_request=subject,selected_chart=True)
+            if resume and not (_YEAR_WORD.search(question) or _BY_MONTH.search(question) or _MONTH_WORD.search(question)):
+                prior = next((r['content'] for r in reversed(nearby) if r['role']=='user'
+                              and (_BY_MONTH.search(r['content']) or '运势' in r['content'])),None)
+                if prior:
+                    question = prior + '（按当前选定的测试盘解读。）'
     card = None
     if (daily_fortune and routes.get('asks_daily_fortune') is True and not text_task and subject != 'other'
             and not other_observation_day(question, card_time)):
@@ -1348,6 +1445,11 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     own_reading = (not text_task and subject != 'other' and
                    ((subject == 'self' and route in ('personal', 'chat'))
                     or _SELF_TOPIC_REQUEST.fullmatch(question.strip())
+                    or _ANNUAL_QUERY.fullmatch(question.strip())
+                    or (route=='chat' and _MONTH_FOLLOW.fullmatch(question.strip()) and
+                        (_BY_MONTH.search(question) or '流月' in question or _MONTH_WORD.search(question)) and
+                        any(r['role']=='user' and (_YEAR_WORD.search(period_text(r['content'])) or _BY_MONTH.search(r['content']))
+                            for r in nearby[-6:]))
                     or _DAILY_READING.fullmatch(question.strip()) or day_target))
     if own_reading:
         route = 'personal'

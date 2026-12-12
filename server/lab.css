@@ -107,7 +107,25 @@ dialog{color:var(--ink);width:min(400px,calc(100% - 28px));border:1px solid var(
 dialog::backdrop{background:#21332c55}
 .dialog-head,.dialog-actions{justify-content:space-between;gap:10px}
 .dialog-actions{justify-content:flex-end;margin-top:20px}
-.chart-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:15px 0}
+#chart-dialog{width:min(466px,calc(100% - 24px));max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain}
+#chart-dialog .scope-tabs{display:flex;margin:16px 0}
+#chart-dialog .scope-tabs button{flex:1;min-height:34px;font-size:14px;padding:4px}
+.chart-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 12px;border:0;min-width:0;padding:0}
+.chart-fields label{min-width:0;grid-template-columns:minmax(0,1fr)}
+.chart-fields select,.chart-fields input{width:100%;height:40px;font-size:15px}
+.chart-wide{grid-column:1/-1}
+.birth-date{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:10px}
+#chart-clear{margin-right:auto}
+#birth-zone{overflow-wrap:anywhere}
+@media(max-width:540px){
+  #chart-dialog{padding:15px}
+  #chart-dialog .scope-tabs{margin:12px 0}
+  .chart-fields,.birth-date{gap:8px}
+  .chart-fields select,.chart-fields input{font-size:16px}
+  .chart-fields select{padding-inline:4px}
+  #chart-dialog .dialog-actions{margin-top:14px}
+  #chart-dialog .dialog-actions button{min-height:38px}
+}
 .context-menu{position:fixed;z-index:3;max-height:min(360px,50dvh);max-width:min(340px,90vw);min-width:150px;overflow:auto;border:1px solid #bdcbbf;border-radius:9px;background:white;padding:4px;box-shadow:0 8px 28px #15251b29}
 .context-menu button{display:block;padding:7px 9px;width:100%;text-align:left;font-size:13px;border-radius:4px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .context-menu button:hover,.context-menu button:focus{background:var(--soft)}
