@@ -1,5 +1,7 @@
 # 资料从交付到阅览、从原文到引用
 
+[按题名打开 49 项作品](INDEX.md) · [按章节和页码回查 42 条路由依据](INDEX.md#按章节回查) · [进入资料评注](https://8.160.185.134/guiguillm/#page=materials)
+
 后端有两个不同用途的索引。「资料评注」让测试者按书、版本和章节找到文件并写评注。对话服务使用另一份段落库，按问题和命盘找可以引用的原句。给文件评五星、上传一份文章或把某书标为「有整本」，都不会自动产生可用于断盘的引文。
 
 ## 资料评注的目录
@@ -13,6 +15,31 @@
 | 预览和评注 | [material_preview.py](material_preview.py) 的 `describe`，`materials.rate_material`、`add_comment` | 按格式分页、读文本或生成 PDF 页图。每位测试者对同一原件保留一个 1–5 星评分，可写多条带时间的评论。上传按块写入并计算哈希，单件上限 3 GiB。 |
 
 2026-12-12 对照的目录有 78 条原件或阅读件，归为 12 部书、32 篇文章和 5 份其他资料。作品级与条目级各有 `full / partial / unverified`。例如《三命通会》两份分册合齐十二卷，作品为整本，每份扫描分别是部分收录。元数据可独立检查。重建实际阅读件需要在交付方的环境中提供原始对象库和清单。
+
+## 从 LLM 测试查到资料评注
+
+[路由书目](../llm/classics.json)的 42 条方法依据通过[出处与阅览件对照表](classic_links.json)关联到 3 部书、4 份 PDF。登录测试台后，在下列作品中按分册和 PDF 页码查看。每条索引保留了原书印刷页码，便于在扫描件中核对。
+
+| 作品 | 资料评注的作品 ID | PDF 哈希直接匹配 | 页图来源卡指向该 PDF |
+| --- | --- | ---: | ---: |
+| 子平真诠 · 上海世界图书馆发行本 | `ziping-zhenquan` | 21 | 2 |
+| 三命通会 · 上海文明书局第一册 94145 | `sanming-tonghui` | 1 | 0 |
+| 三命通会 · 上海文明书局第二册 42998 | `sanming-tonghui` | 0 | 6 |
+| 滴天髓阐微 · 1947 年影印本 | `ditiansui-chanwei` | 2 | 10 |
+
+1. 在对照表的 `entries` 中查段落 ID。例如 `H1-PRINT-OFFICIAL-P72-P73` 对应《子平真诠·论印》PDF 第 72、73 页。测试记录若只有书名、篇章，同章可能有多条，需核对原句才能确定具体段落。
+2. 用 `material_id` 查表内的 `materials`，取得作品 ID、版本、分册和相对路径。测试台入口为 `/guiguillm/#page=materials&work=ziping-zhenquan`，替换最后的作品 ID 可切换作品。资料评分和评注按 `material_id` 关联，测试问答的标注和评注按会话与轮次关联。
+3. 在授权环境中用 `id`、`quote_sha256` 对照段落库 `passages.id`、`passages.sha`。文件关联只说明去哪里核查。42 条覆盖方法路由书目，其他录文及 [GX《穷通宝鉴》120 格](../gx/rules/universal_source_locations.json)另有来源定位。
+
+[生成脚本](build_classic_links.py)先核对方法依据、引文哈希及路由书目，再用交付 PDF 的 SHA-256 找到原件路径和稳定编号。`link_basis=content_sha256` 的 24 条直接使用 PDF 内容哈希。另 18 条的 `source_sha256` 属于 PNG 页图，`link_basis=book_pdf_sha256` 使用来源卡记载的父本哈希并检查页码。后者保留了来源卡的证据范围，未重新从 PDF 渲染比对页图。找不到对应文件或页码冲突时，脚本停止生成。
+
+持有私有 GX 证据包的维护者可在仓库根目录只读复核。更新来源后去掉 `--check` 重建对照表。私有证据包及原文留在仓库外。
+
+```sh
+python3 -B materials/build_classic_links.py --seed "${GX_PRIVATE_BUILD:?}/evidence_seed.json" --check
+```
+
+作品书目或对照表更新后，运行 `python3 -B materials/build_index.py` 重新生成 [INDEX.md](INDEX.md)。离线测试会逐字对照生成结果。提交时将变更记入根 README。
 
 ## 对话使用的引文索引
 

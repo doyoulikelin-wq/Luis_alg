@@ -1,0 +1,97 @@
+# 癸癸私有服务
+
+Python 3.11 标准库。生产入口 `https://8.160.185.134/guigui/api/v1`，systemd 单元 `guigui.service`，进程以 `guigui` 用户监听 `127.0.0.1:8776`。程序在 `/opt/guigui`，SQLite 数据在 `/var/lib/guigui/archive.sqlite3`。HTTPS 只转发本应用独立前缀。
+
+## 接口
+
+- `GET /health` 检查网关。`POST /register` 接收 `phone`、`username` 和 `password`。大陆 11 位号码统一存为 +86 国际格式。手机号是用户填写的登录标识，未开通短信核验。注册时生成独立账号 UUID。旧客户端传入当时经用户确认的说明版本时，服务端继续校验并保存该次记录。
+- `POST /login` 使用手机号、用户名、密码三项登录，返回 `username`、`phone`、`role`、`token`、`expires_at`。普通用户角色为 `user`。登录令牌有效 72 小时，服务器只保存摘要。外部请求指定的角色或账号 UUID 不参与授权。
+- `GET /me` 返回当前身份与失效时间。`POST /logout` 撤销当前会话。`POST /password` 用 `old_password` 和 `new_password` 更改本人密码并撤销全部会话。`POST /account/delete` 用本人当前密码确认注销并级联删除账号数据。
+- 管理员使用服务器所有者预置的手机号、用户名和密码从普通登录页进入。在设置中可查阅按账号索引的资料与问答。所有密码使用独立随机盐的 scrypt 摘要。
+- 忘记密码时，`POST /account/recovery-requests` 接收 `phone`、`username` 和 1 至 500 字的 `message`。格式有效的申请均返回相同回执，输入的资料无法匹配时，管理员也能看到留言。每个来源每分钟最多提交五次，同一手机号与用户名组合在 24 小时内最多接收五条，重复待处理留言自动去重。提交本身保留原密码和登录状态。
+- `GET /manage/recovery-requests?status=pending|resolved` 返回 `items`、`next_cursor` 和 `pending_count`，支持 `limit` 和 `cursor`。已处理页包含重设与关闭两种结果。未匹配留言的 `account_id` 为空，只能联系核对或关闭。管理员核实本人后使用 `POST /manage/recovery-requests/{id}/resolve` 设置 `new_password`，也可从账号详情调用 `POST /manage/users/{uuid}/password-reset`。两者都撤销目标账号全部旧会话并结清该账号的待处理申请。`POST /manage/recovery-requests/{id}/dismiss` 仅关闭指定留言。新密码通过经核实的渠道交付，服务端接口只返回操作结果。
+
+- `GET /profile`、`PUT /profile` 读写本人出生资料，返回 `profile` 以及对应的 `profile_revision`。`calendar` 取 `solar` 或 `lunar`，`leap_month`、`hour_known` 为布尔，`birth_timezone` 为 IANA 标识。未知时辰保存三柱，排运性别未选可传空字符串。
+- `GET /conversations` 包含本人全部会话。`POST /conversations` 新建。`GET /conversations/{id}/messages` 返回整段对话。`POST /conversations/{id}/messages` 接收 `client_id`、`content` 及可选的 `analysis_input`、`profile_revision`、`observation_context`。后者携带观测地 IANA 时区 `timezone` 和排盘有效截止时间 `valid_until`。档案版本冲突时，客户端取最新档案重新排盘，以同一 `client_id` 重试。同会话同 `client_id` 的已完成回复会复用存档。消息的 `citations` 只含非空 `book` 和 `chapter`。
+- 新版 App 发送消息时使用 `Accept: text/event-stream`。先收到带 `client_id` 的 `start`，随后每个 `delta` 带一段正文 `text`。只有事务提交后才发出 `done`，其中包含完整的 `user_message`、`message` 及引用。完成过的请求重试时可直接收到 `start` 和原答的 `done`。流开启前失败返回普通 HTTP 错误，开启后失败发出带 `status` 与 `error` 的 `error` 事件。断流前尚未完成的助手回复不会写入长期记忆。旧版客户端继续使用原 JSON 接口。
+- `GET /memory/search?q=文本` 在账号完整原文中查询。服务保存全部问答。模型输入包含当前会话最近轮次、从整份个人档案按问题检索的片段及最近其他会话的片段。归属验证在服务器执行。
+- `POST /analysis` 接收 `hour_known` 和 Blessed 的 `analysis_input`。`natal`、`current` 分别保留各自的状态、解释和完整五行方案。每个方案记录共同元素、主次，不同方案可替代。未知时辰返回 `hour_unknown`；不为缺失的时柱生成个人喜用。
+
+## 模型调试后台
+
+在 [模型调试台](https://8.160.185.134/guiguillm/) 用现有癸癸账号登录，首次使用也可以在页面注册。每个测试会话从当前账号复制八字。左栏换盘后，模型从新盘开始积累对话上下文，旧轮次、当时的八字和评注仍可回看。原档案的出生资料足以复核原盘时，可结合流盘。手工指定的四柱使用本命信息。会话、模型上下文、文字标注和评注单独保存在服务器上。测试登录使用专用网页 Cookie，有效期为八小时。
+
+在左栏选中用户提问或模型回复中的一段文字，右键建立标注。高亮处的上标是当前测试会话内唯一的序号。在右栏对应轮次的评注框内右键可插入序号，提交后保存原文、关联的轮次与服务器时间。原文选区的起点和终点以 UTF-16 码元计数，左闭右开，便于浏览器和导出工具准确重建包含 emoji 的选区。
+
+管理员在「全部测试」可查阅各测试人员的会话，并下载单次或全部会话的 JSON。导出按测试会话组织，包含测试者用户名、会话 ID、轮次 ID、各轮四柱、问答、引用、标注原文和评注。时间为 UTC ISO 8601。管理员的查看和导出均记入审计。
+
+### 资料评注
+
+使用原账号打开[资料评注](https://8.160.185.134/guiguillm/#page=materials)，可按作品、版本或章节搜索，点开作品查看每个版本收录的卷、章或文章原件。每个原件可在线查看、选 1–5 星及展开所有人的评注。每人对同一资料保留一个星级，修改后更新全体均分。评注逐条保留署名和服务器提交时间。
+
+首批资料来自同事交付清单中可核对的原始文献和文章。相同字节的副本合并。已有资料的来源显示 `/`，日期沿用原件的文件时间。测试者上传的文件对其他测试者可见，日期使用服务器接收时间，来源显示账号和日期。单文件最大 3 GiB。
+
+作品目录由 `material_works.json` 管理，每条交付资料以原相对路径关联到一部书、一篇文章或一份其他资料。首页显示作品的收录范围，点开后显示各分册或章节的范围与依据。文章全文指所列版本的文字正文；章全文只针对该章。新上传的资料先列在「未归并」。
+
+维护书目时，`prepare_material_corpus.py` 依照交付清单逐件核对原路径、字节数和 SHA-256，将选定版本复制到只读目录，并生成题名表和来源记录。将 `GUIGUI_MATERIAL_ROOT` 指向该版本的 `library` 后，执行 `python3 -B materials.py index` 刷新书目。题名、原文件名和原相对路径都可用于搜索。下载保留交付时的文件名。
+
+交付中部分原文保存在 TXT 汇编或 JSON 网页留存中。`material_excerpt_index.json` 记录这些条目的交付路径、源文件 SHA-256、JSON Pointer、Unicode 字符起止和正文 SHA-256。构建时从原件复原所选段落，校验后以独立 TXT 显示题名、保存范围和出处。书目中的整份原件、另存版本、章内录文和跨页节录分别标示。网页行号指交付快照，原页后来改版可能使行号变化。
+
+## 管理员查看对话
+
+iOS 中进入「设置 → 用户管理」查看账号和档案。在浏览器打开 [对话后台](https://8.160.185.134/guigui/api/v1/admin/chat) 或 [登录记录](https://8.160.185.134/guigui/api/v1/admin/chat/logins)，使用癸癸 App 当前管理员的手机号、用户名和密码登录。报表网页会话有效一小时，退出网页或更改账号密码后失效。每次读取均核验管理员权限并记入审计。程序调用 JSON 报表时继续使用管理员 Bearer 会话。历史独立 HTTP Basic 凭据已停用。
+
+管理页通过 `GET /manage/users` 搜索，可逐页展开某个账号的会话、消息和登录记录。`GET /analytics/consent` 读取可选互动统计开关，`PUT /analytics/consent` 保存设置。15 版新账号默认开启；旧账号首次从 15 版读取时应用新默认，此前明确保存的开关始终优先。14 版未升级、从未选择的账号继续沿用原默认值。启用后，`POST /analytics/events` 按 `batch_id` 去重接收预定义动作的计数，按北京时间汇总。关闭统计会同步清除该账号此前的可选互动数据。管理读取记录在 `identity_audit`。
+
+| GET 接口 | 查询内容 |
+|---|---|
+| `/guigui/api/v1/admin/turns` | 账号、会话、用户与助手的消息和时间，以及每次生成尝试的命盘、token、耗时、会话登录与请求 IP |
+| `/guigui/api/v1/admin/logins` | 成功登录的账号、时间和 IP；每轮对话引用发起请求的那个登录会话 |
+
+两个接口均支持 `account`（账号精确匹配）、`from`、`to`、`limit`（1 至 50，默认 20）和 `cursor`，对话另支持 `conversation_id`。分页时保留原筛选并将返回的 `next_cursor` 用作下一页游标。时间筛选以用户发问时间或登录时间为准；单独日期按北京时间从起始日到结束日整日，带时区的 ISO 时间戳按左闭右开区间、精确到秒。网页显示北京时间，JSON 使用 UTC。
+
+- 每次生成分别保存当时账号档案的本命、请求提交的本命和该次流盘。三柱、空大运、无观察点均按实际保存。换盘、改档后仍可核对当轮快照。
+- 模型调用逐次记录提供商回执中的输入、输出和总 token，含路由、回答和重试。部分回执仅列已知值；没有报告为未知；确实未调用为 0。已完成回答的幂等重放直接返回原记录。
+- `response_ms` 从用户消息进入生成处理计至服务端准备提交答复或记录本次失败，使用单调时钟，单位为毫秒。它涵盖等待会话锁、资料检索和模型调用。App 渲染和最后一段网络传输发生在计时之后。进程中断保留尝试状态。
+- 登录与消息请求的来源 IP 独立记录。Nginx 用直连来源覆写 `X-Real-IP`，服务仅对回环代理信任该头。VPN 或运营商 NAT 下记录的是出口地址。
+- 旧数据可查原有账号和问答时间。上线前的命盘快照、耗时、逐次 token 和登录 IP 显示为未记录。删除会话会级联删除该会话的尝试记录。
+
+## 依据和模型
+
+聊天会按问题选择原局、大运、流年、流月、流日、流时或喜用。问今日运势时，后端核对 App 提交的采样、算核回显和观察地历法，将带时间的五层摘要与所问流日分别放入 `chart_reading.observation` 和 `chart_reading.periods.day`；问当前时辰时另取 `periods.hour`。用户追问资料是否齐全、为何知道日期却不知干支时，按所问日期和新一轮有效样本复核。只查今天的日干支时，即使尚未建立个人生辰档案，也能使用标注时区的独立历法结果 `calendar_now.day`。整盘解读使用该账号已保存的柱位、月令、十神、藏干和生克关系。问大运时核对当前运柱，能复算交运边界时才给出运段日期。流年和流月按立春与交节切分，公历范围跨界时可分别解读。出生时辰未知时仍可解读已排出的三柱和年、月；缺失的时柱和个人交运日期不会补猜。喜用查询继续使用原有 GX 结果。
+
+年、月节气表与农历月表由 iOS 随包的 `lunar-1.7.7.js` 生成。更新 iOS 历法时用 `node build_solar_terms.js /path/to/lunar-1.7.7.js > solar_terms.json` 和 `node build_lunar_months.js /path/to/lunar-1.7.7.js > lunar_months.json` 同步。服务运行时使用 Python 标准库读取这两张表。
+
+个人分析经 Blessed 网关调用 GX-120-TOPK-V2.1。App 提交已排好的四柱和本次观察点，起运前的观察点保留四层流盘。每个有效时点返回 `algorithm_version`、尊佐取法 `baseline`、单动作榜 `actions` 和五行方向榜 `directions`。网关保留上游的名次、并列和十进制分数字符串。原有 `alternatives` 继续给出首位合格的联合五行方案，供旧客户端和灵动岛使用。[GX v2.1 接口与样例](https://github.com/doyoulikelin-wq/GX_algorithm/blob/fce4be7d7f6fea4032d4c28002a0164c5166ceea/docs/UNIVERSAL.md)
+
+古籍出处说明该格的取法。具体动作、方向与分数来自逐盘试算。个人分析从算核随盘返回的 `classical_citations` 提取方法出处。一般典籍问答会按本轮问题和追问的主题查询只读库 `/etc/guigui/classics.sqlite3`，将相关段落交给模型。正文可引所选段落中的短句，客户端的引用栏只显示实际采用的书名和篇章。
+
+部署时用 `classics_search.py` 从 GX 的 `evidence_seed.json`、`universal_sources.json` 构建检索库。三书私有工作录文置于 `/var/lib/bazi-knowledge/guigui-classics`，也可通过 `GUIGUI_CLASSICS_CORPUS` 指定。在该目录下保持原来的 `02_AI可读原文` 和 `04_既有研究成果/sources/texts` 结构。构建时会对照来源清单核验散列并筛选可定位的正文。录文、清单与 SQLite 文件均保存在仓库外，服务账号只需读取生成的 SQLite 文件。
+
+模型只在服务端请求 `https://api.deepseek.com/chat/completions`，使用官方模型名 `deepseek-flash`。意图路由关闭思考，仅返回分类 JSON。生成答复时，流式和旧版 JSON 接口都显式启用 `thinking.type=enabled` 与 `reasoning_effort=high`。专业答复的推理与正文共用 12,288 token 上限，日常聊天和资料缺失说明共用 6,144 token 上限。App 和聊天记录只接收最终正文及核对过的章节。模型收到当前问题和该账号的相关消息。在本人聊天和读盘中，回复模型可读取该轮生辰设置，包括排运性别、历法与生日、时分、出生地、时区、选填经度和已知柱位。已填字段优先于旧答复里的猜测，仅在本题需要时提及。直接查档只返回所问项目，用户名可按需单独查询。用户档案、会话和消息长期保存于私有数据库。原生分析继续由 Blessed 按既有策略记录衍生四柱和审计结果。[DeepSeek 思考模式说明](https://api-docs.deepseek.com/guides/thinking_mode/)
+
+### 命的形状
+
+聊天接口的可选字段 `shape_context` 保存用户实际查看的观测时刻、时区、流层、天干或地支通道、落点和视图。服务端按当前账号的档案修订号校验，再复算干支和作用关系。附图随用户消息保存。版本 1 的单行视图按显性干支解释，版本 2 还列出地支藏干。个人星图的来源问答与模型配色规则的每日两次限额分别处理。
+
+`shape_knowledge.json` 保存命核研究口径、当前引擎公式、五行合成与流层映射，每个主题均列明依据。高维复杂系统是项目的建模视角。现行引擎将符号映射成参数，直接求解三维数值轨迹。经典引文用于解释读图态度，轨迹与个人现实事件之间的预测关系尚无项目验证。
+
+算法解释按账号共享每日两次额度，每天北京时间零点更新。成功回复与扣次在同一事务中写入，更换或删除会话不会重置额度，同一消息重试只算一次。询问本人图上的时间、亮核、生克与其他日常问题可继续进行。流式与普通 JSON 共用同一套规则。
+
+## 部署和复核
+
+在服务器独立的 `0700` 临时目录准备程序、模板和 `0600` 的模型凭据 `model.secret`。首次部署前备份 SQLite；若为已有生产数据库，切换期间先停止接收请求。服务启动会在同一写事务中把旧账号标为停用，移除旧会话及其灵动岛订阅，保留档案和聊天记录。
+
+在 `0700` 临时目录准备 `0600` 的 `owner-account.json`，字段为 `username`、`phone`、`password`。通过标准输入交给 `runuser -u guigui -- /usr/bin/python3 -B /opt/guigui/identity.py set-owner < owner-account.json`，或在部署目录由 `bash install.sh` 完成。程序按原管理员的 UUID 更新身份，保留该管理员档案，撤销旧会话。用户名、手机号如已由普通用户占用会报错。同一组配置重复执行保持已有登录。此前的激活凭据和密码恢复码均已停用。用服务身份运行 `identity.py facts` 可复核停用账号、残余会话和外键错误计数。检查服务与公共 `/health` 后移除临时凭据。
+
+2026-12-02 使用两名一次性账号通过公网 HTTPS 验证了登录、72 小时失效、密码修改与全部旧会话撤销、登出、档案和会话授权隔离、消息重试去重、跨会话回忆、完整历史查询、真实模型典籍解释与未知时辰提示。用公开构造盘调用原算核，取得本命与当前的确定结果、两项去重出处，并完成真实个人命盘对话。测试后清除了两个账号及其私有应用记录。
+
+用户明确删除时，`DELETE /conversations/{id}` 在事务内删除本人会话及其全部消息。已经开始生成的回复会检查档案修订号，防止把已删除的上下文重新存入记忆。当完整账号档案（含元数据开销）少于 48,000 字符时，提交给模型的对话上下文包含按时间排列的全部原始消息。更大的档案会对全库执行中文片段检索、同义词扩展和相邻轮次补全。出生地、生日等档案字段可单独回看。
+
+## 灵动岛时段推送
+
+认证接口 `POST /island` 登记当前 Live Activity 的未来时段，最多 8 小时，登录过期时一并失效。`guigui-island.timer` 每约 30 秒检查到期时段，以原生算核本次当前结果计算可展示的喜用；生成时间不会冒充 OS 实际送达时间。推送使用 Apple 的固定生产/沙箱 HTTP/2 地址，包含原生 `stale-date`，由锁屏组件判断是否还能展示该时段结果。
+
+启用实际远程更新需为 App ID `com.guoxue.guigui` 开启推送能力，服务器 `/etc/guigui/apns.json` 配置其 `team_id`、`key_id`、`bundle_id` 以及对应的 `/etc/guigui/apns.p8`。凭据由 root 拥有，服务组只读。缺少配置时，登记返回 `push_configured:false`，不保存设备令牌。当前服务器未配置 Apple 推送凭据。真实 APNs 送达需要可签名的 iPhone App 与该环境的设备令牌。
+
+`python3 -B -m unittest -v test_private_service` 在临时数据库中核验完整/长档案检索、账号隔离、硬会话约束、撤销和并发写入、窗口失效、签名编码、模拟传输；测试不连接 Apple。

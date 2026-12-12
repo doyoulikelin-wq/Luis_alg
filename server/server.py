@@ -1,0 +1,609 @@
+#!/usr/bin/env python3
+import collections
+import contextlib
+import datetime
+import hashlib
+import json
+import os
+import re
+import select
+import socket
+import sys
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit,parse_qs
+from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
+import advisory
+import identity
+import lab_api
+import lab_store
+import materials
+import user_insights
+import admin_chat
+import admin_view
+import usage_meter
+import shape_context
+import shape_knowledge
+import storage as db
+import streaming
+from storage import Fault
+
+PREFIX='/guigui/api/v1'
+ADMIN_PATH = PREFIX + '/admin'
+REPORT_COOKIE = '__Secure-guigui_report'
+ID=r'[0-9a-fA-F-]{36}'
+LOCKS=[threading.Lock() for _ in range(67)]
+SLOTS=threading.BoundedSemaphore(8)
+AUTH_SLOTS=threading.BoundedSemaphore(3)
+RATE_LOCK=threading.Lock(); ATTEMPTS={}
+
+def required(value, key, length=4096):
+    s=value.get(key)
+    if not isinstance(s,str) or not s.strip() or len(s)>length:raise Fault(400,'invalid_input','请核对输入字段。')
+    return s
+
+
+def rate(key, *, check_only=False, limit=12):
+    now=time.monotonic()
+    with RATE_LOCK:
+        if len(ATTEMPTS)>2048:
+            for k in list(ATTEMPTS):
+                if ATTEMPTS[k][-1]<now-60:ATTEMPTS.pop(k)
+        attempts=ATTEMPTS.pop(key,collections.deque())
+        while attempts and attempts[0]<now-60:attempts.popleft()
+        limited=len(attempts)>=limit
+        if not check_only and not limited:
+            attempts.append(now)
+        if attempts:
+            ATTEMPTS[key]=attempts
+        if limited:
+            raise Fault(429,'too_many_attempts','尝试次数过多，请稍后再试。')
+
+
+def validate_profile(p):
+    if not isinstance(p,dict):raise Fault(422,'invalid_profile','请填写出生资料。')
+    def invalid(): raise Fault(422,'invalid_profile','请核对历法、日期、出生地与时辰。')
+    def integer(k,lo,hi):return type(p.get(k)) is int and lo<=p[k]<=hi
+    if p.get('calendar') not in ('lunar','solar') or p.get('gender') not in ('male','female','') or not integer('year',1901,2100) or not integer('month',1,12) or not integer('day',1,31):invalid()
+    if type(p.get('leap_month')) is not bool or type(p.get('hour_known')) is not bool:invalid()
+    if p['calendar']=='solar':
+        try:birth=datetime.date(p['year'],p['month'],p['day'])
+        except ValueError:invalid()
+        if p['leap_month'] or birth>datetime.date.today()+datetime.timedelta(days=1):invalid()
+    elif p['day']>30 or p['year']>datetime.date.today().year:invalid()
+    if p['hour_known'] and (not integer('hour',0,23) or not integer('minute',0,59)):invalid()
+    city=required(p,'birthplace',128); tz=required(p,'birth_timezone',80)
+    try: ZoneInfo(tz)
+    except (ValueError,ZoneInfoNotFoundError):invalid()
+    keys={'calendar','gender','year','month','day','leap_month','hour_known','birthplace','birth_timezone'}
+    if p['hour_known']:keys.update(('hour','minute'))
+    result={k:p[k] for k in keys}
+    longitude=p.get('birth_longitude')
+    if longitude is not None:
+        if type(longitude) not in (int,float) or not -180 <= longitude <= 180:
+            raise Fault(422,'invalid_profile','出生地经度需为东经正值、西经负值，范围为 -180 至 180。')
+        result['birth_longitude']=longitude
+    if p.get('pillars') is not None:
+        pillars=p['pillars']; expected={'year','month','day'}|({'hour'} if p['hour_known'] else set())
+        if not isinstance(pillars,dict) or not expected.issubset(pillars) or not all(isinstance(pillars[k],str) and re.fullmatch('[甲乙丙丁戊己庚辛壬癸][子丑寅卯辰巳午未申酉戌亥]',pillars[k]) for k in expected):invalid()
+        result['pillars']={k:pillars[k] for k in expected}
+    return result
+
+
+def session_token(headers):
+    auth=headers.get('Authorization','')
+    if not auth.startswith('Bearer ') or len(auth)>256:raise Fault(401,'session_required','请先登录。')
+    return auth[7:]
+
+
+def profile_revision(stored):
+    return hashlib.sha256((stored or 'null').encode()).hexdigest()
+
+
+def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
+    started = time.monotonic()
+    started_at = db.stamp()
+    question=required(body,'content',6000).strip(); client=required(body,'client_id',80)
+    if not re.fullmatch(r'[a-zA-Z0-9._:-]{1,80}',client):raise Fault(400,'invalid_client_id','发送标识无效。')
+    lock=LOCKS[int(hashlib.sha256(thread.encode()).hexdigest(),16)%len(LOCKS)]
+    if not lock.acquire(timeout=2):raise Fault(409,'conversation_busy','癸癸正在回复这段对话，请稍后重试。')
+    attempt = None
+    with usage_meter.capture_usage() as meter:
+        try:
+            with con:
+                con.execute('BEGIN IMMEDIATE');db.own_thread(con,acct,thread); account=db.authenticate(con,token)
+                archive_version=db.archive_version(con,acct)
+                if account['id'] != acct: raise Fault(404,'not_found','会话不存在。')
+                prior=db.turn_messages(con,thread,client)
+                requested_shape=body.get('shape_context')
+                if isinstance(requested_shape,dict):
+                    if set(requested_shape)-shape_context.FIELDS: shape_context.invalid()
+                    requested_shape={k:v for k,v in requested_shape.items() if v is not None}
+                if prior and (prior[0]['content']!=question or db.as_message(prior[0]).get('shape_context')!=requested_shape):
+                    raise Fault(409,'id_conflict','请为新内容使用新的发送标识。')
+                if len(prior)==2:return {'user_message':db.as_message(prior[0]),'message':db.as_message(prior[1])}
+                if 'profile_revision' in body and body['profile_revision'] != profile_revision(account['profile']):
+                    raise Fault(409,'profile_changed','生辰资料刚刚更新，请刷新后重试。')
+                profile=json.loads(account['profile']) if account['profile'] else None
+                revision=profile_revision(account['profile'])
+                shape=shape_context.validate(requested_shape,profile,revision) if requested_shape is not None else None
+                selected=shape
+                if 'shape_context' not in body and shape_context.refers_to_history(question):
+                    selected=db.prior_shape(con,thread,revision)
+                topic=None if shape_context.asks_element_origin(question,selected) else shape_knowledge.classify(
+                                               question, previous_mechanism=db.last_mechanism(con,thread),
+                                               in_shape_context=shape_context.asks_about_model(question,selected))
+                read_shape=(not topic and not shape_knowledge.text_task(question) and
+                            not shape_knowledge.other_science_question(question) and shape_context.asks_reading(question,selected))
+                now=db.stamp();uid=prior[0]['id'] if prior else str(uuid.uuid4())
+                if not prior:
+                    con.execute("INSERT INTO messages VALUES (?,?,?,'user',?,'[]',?)",(uid,thread,client,question,now))
+                    con.execute("UPDATE conversations SET updated_at=?, title=CASE WHEN title='新对话' THEN ? ELSE title END WHERE id=? AND account=?",(now,question[:25],thread,acct))
+                if not prior and 'shape_context' in body:
+                    con.execute('INSERT INTO shape_turns(user_message,shape_json) VALUES(?,?)',
+                                (uid,json.dumps(shape,ensure_ascii=False)))
+                attempt=admin_chat.begin_attempt(con,uid,token,request_ip,started_at,admin_chat.chart_snapshot(profile,body))
+            def check_snapshot():
+                fresh=db.authenticate(con,token)
+                db.own_thread(con,acct,thread)
+                if db.archive_version(con,acct)!=archive_version:
+                    raise Fault(409,'memory_changed','会话记忆刚刚更新，请重新发送。')
+                if fresh['profile']!=account['profile']:raise Fault(409,'profile_changed','资料刚刚更新，请重新发送。')
+            options={'username':account['username'], 'lookup': lambda terms: db.memory(con,acct,thread,terms,uid),
+                     'observation_context': body.get('observation_context')}
+            if stream is not None:
+                stream.start(client)
+                def publish(chunk):
+                    check_snapshot()
+                    stream.event('delta', {'text': chunk})
+                def progress(phase, sources=None):
+                    check_snapshot()
+                    data = {'phase': phase}
+                    if sources:
+                        data['sources'] = sources
+                    stream.event('progress', data)
+                options['on_delta']=publish
+                options['on_progress']=progress
+                progress('understanding')
+            if not topic and not read_shape:
+                context=db.memory(con,acct,thread,question,uid)
+                with streaming.request_scope(stream):
+                    text,citations=advisory.answer(question,context,profile,body.get('analysis_input'),**options)
+                    if isinstance(text, shape_knowledge.MechanismRequest):
+                        topic=text.topic
+            if stream is not None:
+                stream.check_connection()
+            with con:
+                con.execute('BEGIN IMMEDIATE')
+                check_snapshot()
+                if topic:
+                    con.execute('INSERT INTO shape_turns(user_message,mechanism_topic) VALUES(?,?) '
+                                'ON CONFLICT(user_message) DO UPDATE SET mechanism_topic=excluded.mechanism_topic',(uid,topic))
+                    if db.count_shape_answer(con,acct):
+                        text=shape_knowledge.explain(topic,question,version=selected.get('version') if selected else None)
+                    else:
+                        text='关于「命的形状」背后的算法，我们今天先聊到这里，明天可以接着聊。你的个人星图和其他问题，现在仍然可以问我。'
+                    citations=[]
+                elif read_shape:
+                    text,citations=shape_context.describe(question,selected,profile),[]
+                now=db.stamp();aid=str(uuid.uuid4());con.execute("INSERT INTO messages VALUES (?,?,?,'assistant',?,?,?)",(aid,thread,client,text,json.dumps(citations,ensure_ascii=False),now))
+                con.execute('UPDATE conversations SET updated_at=? WHERE id=? AND account=?',(now,thread,acct))
+                admin_chat.finish_attempt(con, attempt, 'completed', time.monotonic()-started, meter.summary())
+                both=db.turn_messages(con,thread,client)
+            if stream is not None and (topic or read_shape):
+                # The quota and answer are now durable; a retry replays this exact result.
+                attempt=None
+                stream.event('delta',{'text':text})
+            return {'user_message':db.as_message(both[0]),'message':db.as_message(both[1])}
+        except Exception as exc:
+            if attempt is not None:
+                disconnected = isinstance(exc, (PeerClosed, BrokenPipeError, ConnectionResetError))
+                status = 'disconnected' if disconnected else 'failed'
+                code = exc.code if isinstance(exc, Fault) else ('peer_closed' if disconnected else 'internal_error')
+                with con:
+                    admin_chat.finish_attempt(con, attempt, status, time.monotonic()-started, meter.summary(), code)
+            raise
+        finally:
+            lock.release()
+
+
+class PeerClosed(Exception):
+    pass
+
+
+class TurnStream:
+    """One HTTP response. A slow receiver cannot queue tokens or hold the model indefinitely."""
+    def __init__(self, handler):
+        self.handler = handler
+        self.started = False
+        self.closed = threading.Event()
+        self.write_lock = threading.Lock()
+        self.upstream_lock = threading.Lock()
+        self.upstream = None
+
+    def start(self, client_id):
+        if self.started:
+            return
+        h = self.handler
+        h.connection.settimeout(5)
+        h.close_connection = True
+        h.send_response(200)
+        h.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+        h.send_header('Cache-Control', 'no-store, no-transform')
+        h.send_header('X-Accel-Buffering', 'no')
+        h.send_header('X-Content-Type-Options', 'nosniff')
+        h.send_header('Connection', 'close')
+        h.end_headers()
+        self.started = True
+        self.event('start', {'client_id': client_id})
+        threading.Thread(target=self._keepalive, daemon=True).start()
+
+    def check_connection(self):
+        sock = self.handler.connection
+        try:
+            if not self.closed.is_set() and not (
+                    select.select([sock], [], [], 0)[0] and not sock.recv(1, socket.MSG_PEEK)):
+                return
+        except (OSError, ValueError):
+            pass
+        self._disconnect()
+        raise PeerClosed()
+
+    def watch_upstream(self, sock):
+        # A duplicate descriptor can interrupt reads even after urllib hands its socket
+        # to HTTPResponse. It is released at the end of this turn or when the next call starts.
+        with self.upstream_lock:
+            if self.closed.is_set():
+                raise PeerClosed()
+            if self.upstream is not None:self.upstream.close()
+            self.upstream = socket.socket(fileno=os.dup(sock.fileno()))
+
+    def release_upstream(self):
+        with self.upstream_lock:
+            if self.upstream is not None:
+                self.upstream.close()
+                self.upstream = None
+
+    def _disconnect(self):
+        self.closed.set()
+        with self.upstream_lock:
+            if self.upstream is not None:
+                with contextlib.suppress(OSError):
+                    self.upstream.shutdown(socket.SHUT_RDWR)
+
+    def _write(self, data):
+        with self.write_lock:
+            self.check_connection()
+            try:
+                self.handler.wfile.write(data)
+                self.handler.wfile.flush()
+            except OSError:
+                self._disconnect()
+                raise PeerClosed() from None
+
+    def event(self, event, payload):
+        text = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
+        self._write(f'event: {event}\ndata: {text}\n\n'.encode())
+
+    def _keepalive(self):
+        next_ping = time.monotonic() + 10
+        while not self.closed.wait(0.5):
+            try:
+                self.check_connection()
+                if time.monotonic() >= next_ping:
+                    self._write(b': keep-alive\n\n')
+                    next_ping = time.monotonic() + 10
+            except PeerClosed:
+                return
+
+
+def accepts_stream(header):
+    for media in (header or '').lower().split(','):
+        value, *params = (part.strip() for part in media.split(';'))
+        if value == 'text/event-stream':
+            quality=next((p[2:] for p in params if p.startswith('q=')), '1')
+            try:
+                if 0 < float(quality) <= 1:return True
+            except ValueError:pass
+    return False
+
+
+@dataclass
+class ReportPage:
+    html: str = ''
+    status: int = 200
+    location: str | None = None
+    cookie: str | None = None
+
+
+def report_cookie(value, max_age):
+    return f'{REPORT_COOKIE}={value}; Path={ADMIN_PATH}/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict'
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version='Guigui'; sys_version=''; protocol_version='HTTP/1.0'
+    def log_message(self,*args):pass
+
+    def send_json(self,status,data):
+        raw=json.dumps(data,ensure_ascii=False,separators=(',',':')).encode()
+        self.send_response(status)
+        self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(raw)
+
+    def send_admin_page(self, page):
+        browser = isinstance(page, ReportPage)
+        raw = (page.html if browser else page).encode('utf-8')
+        self.send_response(page.status if browser else 200)
+        if browser and page.location:
+            self.send_header('Location', page.location)
+        if browser and page.cookie:
+            self.send_header('Set-Cookie', page.cookie)
+        for key,value in {
+            'Content-Type':'text/html; charset=utf-8','Content-Length':str(len(raw)),
+            'Cache-Control':'no-store','Referrer-Policy':'same-origin' if browser else 'no-referrer',
+            'X-Content-Type-Options':'nosniff',
+            'X-Frame-Options':'DENY',
+            'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        }.items():
+            self.send_header(key,value)
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def cookie_token(self, name):
+        cookies = SimpleCookie()
+        try:
+            cookies.load(self.headers.get('Cookie', ''))
+        except CookieError:
+            return None
+        cookie = cookies.get(name)
+        if cookie and re.fullmatch(r'[A-Za-z0-9_-]{43}', cookie.value):
+            return cookie.value
+        return None
+
+    def report_form(self):
+        if self.headers.get_content_type() != 'application/x-www-form-urlencoded':
+            raise Fault(415, 'invalid_content_type', '请使用网页登录表单。')
+        try:
+            size = int(self.headers.get('Content-Length', '0'))
+            if not 0 < size <= 8192:
+                raise ValueError
+            fields = parse_qs(self.rfile.read(size).decode(), keep_blank_values=True,
+                              strict_parsing=True, max_num_fields=4, errors='strict')
+            if any(len(values) != 1 for values in fields.values()):
+                raise ValueError
+        except (UnicodeError, ValueError):
+            raise Fault(400, 'invalid_form', '请重新填写登录表单。') from None
+        return {name: values[0] for name, values in fields.items()}
+
+    def report_access(self, con, path, query):
+        login = path == '/admin/login'
+        if self.command == 'GET' and login:
+            return ReportPage(admin_view.login_page(logins=query == 'report=logins'))
+        if self.command != 'POST':
+            raise Fault(405, 'method_not_allowed', '请使用网页表单。')
+        # The TLS proxy forwards Host. Never accept a form submitted by another site.
+        origin = self.headers.get('Origin')
+        host = self.headers.get('Host')
+        if not host or origin != 'https://' + host:
+            raise Fault(403, 'origin_denied', '请从对话后台网页重新提交。')
+        if not login:
+            token = self.cookie_token(REPORT_COOKIE)
+            if token:
+                with con:
+                    con.execute('DELETE FROM sessions WHERE digest=?', (db.session_digest(token, scope='report'),))
+            return ReportPage(status=303, location=ADMIN_PATH+'/login', cookie=report_cookie('', 0))
+        form = self.report_form()
+        logins = form.get('report') == 'logins'
+        ip = admin_chat.source_ip(self.client_address[0], self.headers)
+        try:
+            rate(('identity', ip))
+            with auth_capacity():
+                session = identity.login(con, form, ip, scope='report')
+        except Fault as error:
+            return ReportPage(admin_view.login_page(error.message, logins=logins), status=error.status)
+        return ReportPage(status=303, location=ADMIN_PATH+('/chat/logins' if logins else '/chat'),
+                          cookie=report_cookie(session['token'], db.REPORT_TTL))
+
+    def admin_read(self, con, path, query):
+        if path in ('/admin/login', '/admin/logout'):
+            return self.report_access(con, path, query)
+        routes={'/admin/chat':('turns',admin_view.render),'/admin/chat/logins':('logins',admin_view.render_logins),
+                '/admin/turns':('turns',None),'/admin/logins':('logins',None)}
+        if path not in routes:
+            raise Fault(404,'not_found','未找到接口。')
+        kind,render=routes[path]
+        browser = False
+        if render and self.command == 'GET' and 'Authorization' not in self.headers:
+            token = self.cookie_token(REPORT_COOKIE)
+            accepts_html = any(part.split(';', 1)[0].strip().lower() == 'text/html'
+                               for part in self.headers.get('Accept', '').split(','))
+            browser = bool(token or accepts_html)
+        if not browser:
+            token = session_token(self.headers)
+        with con:
+            con.execute('BEGIN IMMEDIATE')
+            if browser:
+                login = ADMIN_PATH + '/login' + ('?report=logins' if kind == 'logins' else '')
+                if not token:
+                    return ReportPage(status=303, location=login)
+                try:
+                    actor = identity.require_admin(con, token, scope='report')
+                except Fault as fault:
+                    if fault.status not in (401,403):
+                        raise
+                    return ReportPage(status=303, location=login, cookie=report_cookie('', 0))
+            else:
+                actor=identity.require_admin(con,token)
+            if self.command != 'GET':
+                raise Fault(405,'read_only','该管理接口仅支持 GET。')
+            page,filters=admin_chat.read_page(con,kind,query)
+            identity.audit(con,actor,None,'read_'+kind)
+        if browser:
+            return ReportPage(render(page, filters, browser_session=True))
+        return render(page,filters) if render else page
+
+    def body(self):
+        try:length=int(self.headers.get('Content-Length','0'))
+        except ValueError:raise Fault(400,'invalid_body','无效请求。')
+        if length<0 or length>65536:raise Fault(413,'request_too_large','请求内容过长。')
+        if not length:return {}
+        if self.headers.get_content_type()!='application/json':raise Fault(415,'invalid_content_type','需要 JSON。')
+        try:b=json.loads(self.rfile.read(length));assert isinstance(b,dict);return b
+        except (ValueError,AssertionError):raise Fault(400,'invalid_body','无效 JSON。')
+
+    def dispatch(self,con):
+        parts=urlsplit(self.path); path=parts.path; verb=self.command
+        if path == '/guiguillm' or path.startswith('/guiguillm/'):
+            return lab_api.route(self, con, parts, rate=rate, auth_capacity=auth_capacity, model_capacity=gated)
+        if not path.startswith(PREFIX+'/'):raise Fault(404,'not_found','未找到接口。')
+        path=path[len(PREFIX):]
+        if path.startswith('/admin/'):
+            return self.admin_read(con,path,parts.query)
+        body=self.body() if verb in ('POST','PUT') else {}
+        if (verb,path)==('GET','/health'):return {'status':'ready','version':'1','session_hours':72}
+        if path in ('/admin-activation','/account/recover'):
+            raise Fault(410,'feature_retired','此版本已更新，请通过新版本的登录或忘记密码入口继续。')
+        auth_routes={'/login':identity.login,'/register':identity.register,
+                     '/account/recovery-requests':identity.request_recovery}
+        if verb=='POST' and path in auth_routes:
+            ip=admin_chat.source_ip(self.client_address[0],self.headers)
+            if path=='/account/recovery-requests':
+                rate(('recovery',ip),limit=5)
+            else:
+                rate(('identity',ip))
+            with auth_capacity():
+                return auth_routes[path](con,body,ip)
+        token=session_token(self.headers); user=db.authenticate(con,token);acct=user['id']
+        if (verb,path)==('GET','/me'):return {**identity.public(user),'expires_at':db.stamp(user['expires'])}
+        if (verb,path)==('GET','/manage/recovery-requests'):
+            return identity.recovery_inbox(con,token,parts.query)
+        reset=re.fullmatch(r'/manage/users/('+ID+r')/password-reset',path)
+        action=re.fullmatch(r'/manage/recovery-requests/('+ID+r')/(resolve|dismiss)',path)
+        if verb=='POST' and (reset or action):
+            rate(('reset',acct))
+            with auth_capacity():
+                if reset:return identity.reset_user(con,token,body,account=reset[1])
+                return identity.reset_user(con,token,body,request=action[1],dismiss=action[2]=='dismiss')
+        if path.startswith(('/manage/','/analytics/')):
+            return user_insights.route(con,token,verb,path,parts.query,body,self.headers.get('X-Guigui-Build'))
+        if (verb,path)==('POST','/account/delete'):
+            rate(('account',acct))
+            with auth_capacity():return identity.delete_account(con,token,user,body)
+        if (verb,path)==('POST','/logout'):
+            with con:con.execute('DELETE FROM sessions WHERE digest=?',(db.token_hash(token),))
+            return {'ok':True}
+        if (verb,path)==('POST','/password'):
+            rate(('account',acct))
+            with auth_capacity():return identity.change_password(con,token,user,body)
+        if (verb,path)==('GET','/profile'):
+            return {'profile':json.loads(user['profile']) if user['profile'] else None,
+                    'profile_revision':profile_revision(user['profile'])}
+        if (verb,path)==('PUT','/profile'):
+            profile=validate_profile(body.get('profile'))
+            with con:
+                con.execute('BEGIN IMMEDIATE');fresh=db.authenticate(con,token)
+                previous=json.loads(fresh['profile']) if fresh['profile'] else None
+                # Older apps omit longitude. Preserve it only for the same birthplace.
+                if (previous and 'birth_longitude' not in body['profile'] and 'birth_longitude' in previous
+                        and previous['birthplace']==profile['birthplace'] and previous['birth_timezone']==profile['birth_timezone']):
+                    profile['birth_longitude']=previous['birth_longitude']
+                stored=fresh['profile']
+                if previous!=profile:
+                    stored=json.dumps(profile,ensure_ascii=False)
+                    con.execute('UPDATE accounts SET profile=? WHERE id=?',(stored,acct))
+                    if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='island_subscriptions'").fetchone():
+                        con.execute('DELETE FROM island_subscriptions WHERE account=?',(acct,))
+            return {'profile':profile,'profile_revision':profile_revision(stored)}
+        if (verb,path)==('GET','/conversations'):
+            return {'conversations':[dict(r) for r in con.execute('SELECT id,title,created_at,updated_at FROM conversations WHERE account=? ORDER BY updated_at DESC,rowid DESC',(acct,))]}
+        if (verb,path)==('POST','/conversations'):
+            title=body.get('title') or '新对话'; cid=str(uuid.uuid4()); now=db.stamp()
+            if not isinstance(title,str) or len(title)>160:raise Fault(400,'invalid_title','标题过长。')
+            with con:
+                con.execute('BEGIN IMMEDIATE');db.authenticate(con,token);con.execute('INSERT INTO conversations VALUES(?,?,?,?,?)',(cid,acct,title,now,now))
+            return {'conversation':db.own_thread(con,acct,cid)}
+        if (verb,path)==('POST','/island'):
+            try:import island_updates
+            except ModuleNotFoundError:raise Fault(503,'island_unavailable','灵动岛推送尚未配置。') from None
+            return island_updates.register(con,acct,body,db.token_hash(token),user['expires'])
+        if (verb,path)==('GET','/memory/search'):
+            query=parse_qs(parts.query).get('q',[''])[0].strip()[:250]
+            if not query:return {'messages':[]}
+            return {'messages':[db.as_message(r)|{'conversation_id':r['conversation']} for r in con.execute('SELECT m.* FROM messages m JOIN conversations c ON m.conversation=c.id WHERE c.account=? AND instr(lower(m.content),lower(?))>0 ORDER BY m.rowid DESC',(acct,query))]}
+        if (verb,path)==('POST','/analysis'):
+            with gated(): return advisory.analyze(json.loads(user['profile']) if user['profile'] else None,body.get('analysis_input'),body.get('hour_known'))
+        deletion=re.fullmatch(r'/conversations/('+ID+r')',path)
+        if verb=='DELETE' and deletion:
+            with con:
+                con.execute('BEGIN IMMEDIATE');db.authenticate(con,token);db.own_thread(con,acct,deletion[1])
+                con.execute('DELETE FROM conversations WHERE id=? AND account=?',(deletion[1],acct))
+                con.execute('INSERT INTO archive_versions VALUES(?,1) ON CONFLICT(account) DO UPDATE SET revision=revision+1',(acct,))
+            return {'ok':True}
+        match=re.fullmatch(r'/conversations/('+ID+r')/messages',path)
+        if match:
+            thread=match.group(1);db.own_thread(con,acct,thread)
+            if verb=='GET':return {'messages':[db.as_message(r) for r in db.turn_messages(con,thread)]}
+            if verb=='POST':
+                ip=admin_chat.source_ip(self.client_address[0],self.headers)
+                with gated():
+                    if not accepts_stream(self.headers.get('Accept')):
+                        return save_turn(con,token,acct,thread,body,request_ip=ip)
+                    self.turn_stream=TurnStream(self)
+                    result=save_turn(con,token,acct,thread,body,stream=self.turn_stream,request_ip=ip)
+                self.turn_stream.start(body['client_id'])
+                self.turn_stream.event('done',result)
+                return None
+        raise Fault(404,'not_found','未找到接口。')
+
+    def handle_request(self):
+        self.turn_stream=None
+        try:
+            with contextlib.closing(db.conn()) as con: result=self.dispatch(con)
+            if isinstance(result,lab_api.Response):result.send(self)
+            elif isinstance(result,(str,ReportPage)):self.send_admin_page(result)
+            elif self.turn_stream is None:self.send_json(200,result)
+        except Fault as ex:self.send_fault(ex)
+        except (PeerClosed,BrokenPipeError,ConnectionResetError,TimeoutError):return
+        except Exception as ex:
+            print('request error: '+type(ex).__name__,file=sys.stderr,flush=True)
+            self.send_fault(Fault(500,'internal_error','暂时无法完成请求。'))
+        finally:
+            if self.turn_stream is not None:self.turn_stream.closed.set()
+
+    def send_fault(self, fault):
+        body={'error':{'code':fault.code,'message':fault.message}}
+        try:
+            if self.turn_stream is not None and self.turn_stream.started:
+                self.turn_stream.event('error',dict(body,status=fault.status))
+            else:self.send_json(fault.status,body)
+        except (PeerClosed,BrokenPipeError,ConnectionResetError,TimeoutError):pass
+    do_GET=do_POST=do_PUT=do_DELETE=handle_request
+
+
+@contextlib.contextmanager
+def auth_capacity():
+    if not AUTH_SLOTS.acquire(blocking=False):
+        raise Fault(429,'busy','登录服务繁忙，请稍后再试。')
+    try:yield
+    finally:AUTH_SLOTS.release()
+
+
+@contextlib.contextmanager
+def gated():
+    if not SLOTS.acquire(blocking=False):raise Fault(429,'busy','服务正在处理其他请求，请稍后重试。')
+    try:yield
+    finally:SLOTS.release()
+
+
+if __name__=='__main__':
+    os.umask(0o077);db.initialize()
+    with ThreadingHTTPServer(('127.0.0.1',int(os.environ.get('GUIGUI_PORT',8776))),Handler) as server:
+        with contextlib.closing(db.conn()) as con:
+            with con:
+                admin_chat.recover_attempts(con)
+                lab_store.recover_attempts(con)
+            materials.recover_uploads(con)
+        server.serve_forever()

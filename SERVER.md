@@ -1,0 +1,47 @@
+# 从模型测试回查资料
+
+[模型测试台](https://8.160.185.134/guiguillm/) · [资料评注](https://8.160.185.134/guiguillm/#page=materials) · [作品与卷页索引](materials/INDEX.md) · [App](https://github.com/doyoulikelin-wq/Luis_ios/tree/main/Guigui) · [服务接口和部署](server/README.md)
+
+## 先看一轮测试
+
+1. 登录测试台，在自己的会话选一轮。记录会话、轮次、当时的四柱和命盘修订号。换盘会改变后续记忆范围。测试者对提问或回答做的文字标注、评注都随该轮保存。
+2. 管理员在「全部测试」导出该会话，查对应轮次的 `citations`。这里保存书名和篇章。当前网页的消息正文没有列出这一字段。没有引用的轮次就按无引用记录，不能凭相似措辞补出处。
+3. 在[按章节回查](materials/INDEX.md#按章节回查)查该书、该章，打开对应作品。例子为[《子平真诠》](https://8.160.185.134/guiguillm/#page=materials&work=ziping-zhenquan)的《论印》，`H1-PRINT-OFFICIAL-P72-P73` 对应上海世界图书馆本 PDF 第 72、73 页。这个例子展示目录查法。同章多条时还要用实际引句核对原文，单凭书章无法确定段落。
+4. 核对版本和页码后，在资料评注页对**该件资料**评分或写评注。待评问题是模型表达或推理时，回到测试会话标注回答。两种评注保留各自的对象，不会自动修改路由、提示词或引文。
+
+## 从请求定位代码
+
+| 环节 | 源码和数据 | 如何核对 |
+| --- | --- | --- |
+| 网页测试 | [lab.html](server/lab.html) · [lab.js](server/lab.js) · [lab_api.py](server/lab_api.py) · [lab_store.py](server/lab_store.py) | `POST /guiguillm/api/sessions/{id}/turns` → `send_turn` → `advisory.answer`。按会话、命盘修订号和已完成状态取前文。对话、标注和评论分别在 `lab_turns`、`lab_anchors`、`lab_comments`。 |
+| 正式 App | [server.py](server/server.py) · [storage.py](server/storage.py) · [streaming.py](server/streaming.py) | `POST /guigui/api/v1/conversations/{id}/messages`，正式账号记忆与测试历史分开。最终 `done.message.citations` 对应客户端展开的书章。 |
+| 个人命盘、时点与路由 | [advisory.py](server/advisory.py) · [reading_context.py](server/reading_context.py) · [GX](gx/) | 比较同一时区、观测有效期、四柱和样本。手填八字未必有可复算的流盘。比较网页 JSON 与 App 流式回复时，先核对模型收到的事实。 |
+| 资料评注 | [materials.js](server/materials.js) · [material_works.py](server/material_works.py) · [materials.py](server/materials.py) | `work_id` 选作品，版本下的路径决定归档 `material_id`。评分与评论在 `lab_material_ratings`、`lab_material_comments`。上传资料单列，改路径前须处理原编号关联。 |
+| 典籍依据 | [路由书目](server/classics.json) · [来源关联](materials/classic_links.json) · [检索](server/classics_search.py) | 路由 ID → 来源卡 → PDF 哈希及页码 → 阅览件 ID。对照段落库的 `id` 与 `sha`。24 条直接对应 PDF，18 条按页图来源卡指向父本。 |
+| 运行环境 | [安装脚本](server/install.sh) · [systemd](server/guigui.service) · [反向代理](server/guigui.conf) · [灵动岛](server/guigui-island.timer) | 线上服务位于 `/opt/guigui`。凭据、原件、SQLite、上传、账号和测试导出由服务器保存。公开代码将一处历史注册保留名和对应测试替换为占位值，部署前保留环境原值。 |
+
+## 2026-12-12 核对基线
+
+| 检查对象 | 线上只读复核结果 |
+| --- | --- |
+| 服务与配置 | 30 个服务程序和静态文件、3 个发布工具或定位文件、3 个 systemd 单元及 1 个代理配置，共 37 个文件匹配。注册保留名按占位值比较。 |
+| 资料评注 | 49 项作品，78 个稳定文件编号。16 件原始文件、62 件恢复文本。逐件核对发布清单、标题、大小、哈希和数据库，恢复文本另核正文哈希。 |
+| 路由书目 | 《子平真诠》23 条、《三命通会》7 条、《滴天髓阐微》12 条，共 42 条，对应 4 份 PDF。 |
+| 对话检索库 | 5,159 条逐项按来源重算。包括上述 42 条、GX 方法及上下文 139 条、私有工作录文 4,978 条。比对正文、哈希、篇章、适用说明与检索字段。 |
+| 独立来源 | 录文包括《三命通会》4,072 条、《子平真诠》399 条、《穷通宝鉴》507 条。《穷通宝鉴》还提供 GX 条目，在[单独的来源表](gx/rules/universal_source_locations.json)查找，当前 49 项作品中未收这部书。 |
+
+实时评注和测试数据仅在授权环境查看。这里记录的是发布目录及检索库范围。新增一条评注不会改变上述文件数。改变收录、版本、段落或方法规则时须重新核对。
+
+## 如何复核和更新
+
+在仓库根目录执行离线测试。已获服务器读取权限的维护者，可把第二条命令输出的 Python 程序通过 SSH 送到对应主机执行。程序只读查询，输出数量和差异位置，不发送聊天内容、不写库、不调用模型。
+
+```sh
+python3 -B verify.py
+python3 -B tools/check_server.py | ssh "$GUIGUI_SSH" 'python3 -B -'
+```
+
+- 变更资料时，先核实 [原件清单](server/prepare_material_corpus.py)、[抽取位置](server/material_excerpt_index.json) 和 [归并表](server/material_works.json)。更新 [materials](materials/) 对应文件。沿用原相对路径保留编号。新上传件在归并前按独立项核对。
+- 变更路由或方法依据时，在授权环境按 [说明](materials/README.md#从-llm-测试查到资料评注) 重建 `classic_links.json`，再执行 `python3 -B materials/build_index.py` 更新人读目录。原始证据、全文和私有数据库不进入 Git。
+- [模块检查](tools/check_modules.py) 对照独立算法与服务的共享实现。网页会话和存储只比较离线抽取的部分，上游地址与凭据配置保留各自的接入方式。线上核对由 [check_server.py](tools/check_server.py) 完成。
+- 推送到 GitHub 后，部署须单独安排。部署前后都要确认版本。若索引不符，先检查发布版本和原始来源，避免直接重建覆盖现有库。

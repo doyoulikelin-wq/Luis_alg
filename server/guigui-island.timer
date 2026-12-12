@@ -1,0 +1,9 @@
+[Unit]
+Description=Check Guigui Live Activity hour and term boundaries
+[Timer]
+OnBootSec=60s
+OnUnitInactiveSec=30s
+AccuracySec=1s
+Unit=guigui-island.service
+[Install]
+WantedBy=timers.target

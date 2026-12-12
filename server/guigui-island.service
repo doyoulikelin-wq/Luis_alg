@@ -1,0 +1,19 @@
+[Unit]
+Description=Guigui Live Activity window updates
+After=guigui.service network-online.target
+[Service]
+Type=oneshot
+User=guigui
+Group=guigui
+WorkingDirectory=/opt/guigui
+ExecStart=/usr/bin/python3 -B /opt/guigui/island_updates.py
+UMask=0077
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/guigui
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+TasksMax=40
+MemoryMax=192M

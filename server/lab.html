@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>癸癸 · 模型调试台</title>
+  <link rel="stylesheet" href="/guiguillm/lab.css">
+  <link rel="stylesheet" href="/guiguillm/materials.css">
+  <script src="/guiguillm/materials.js" defer></script>
+  <script src="/guiguillm/lab.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">癸</span><strong>癸癸</strong><span class="brand-divider"></span><span>模型调试台</span></div>
+    <nav id="main-nav" class="main-nav" aria-label="调试台工作区" hidden><button type="button" data-area="chat" aria-pressed="true">测试对话</button><button type="button" data-area="materials" aria-pressed="false">资料评注</button></nav>
+    <div id="account-tools" class="actions" hidden><span id="account-name"></span><button id="logout" class="plain" type="button">退出</button></div>
+  </header>
+  <main id="auth-screen" class="auth-screen" hidden>
+    <section class="auth-card" aria-labelledby="auth-title">
+      <div class="short-line"></div>
+      <h1 id="auth-title">登录调试台</h1>
+      <p id="auth-intro" class="muted">使用已有的癸癸账号进入测试工作区。</p>
+      <form id="auth-form">
+        <label>手机号<input id="phone" name="phone" type="tel" autocomplete="tel" required></label>
+        <label>用户名<input id="username" name="username" type="text" autocomplete="username" required></label>
+        <label>密码<input id="password" name="password" type="password" autocomplete="current-password" required></label>
+        <p id="auth-error" class="error" role="alert" hidden></p>
+        <button id="auth-submit" class="primary wide" type="submit">登录</button>
+      </form>
+      <p class="auth-switch"><span id="auth-switch-label">还没有账号？</span> <button id="auth-switch" class="link" type="button">注册账号</button></p>
+    </section>
+  </main>
+  <main id="desk" hidden>
+    <div class="workspace-top">
+      <div class="work-title"><h1>模型调试</h1><div class="scope-tabs" id="scope-tabs" hidden><button type="button" data-scope="self" aria-pressed="true">我的测试</button><button type="button" data-scope="all" aria-pressed="false">全部测试</button></div></div>
+      <div class="actions session-actions">
+        <div class="session-control"><label for="sessions">测试会话</label><select id="sessions"></select></div>
+        <button class="subtle" type="button" id="more-sessions" hidden>更多会话</button>
+        <button class="secondary" type="button" id="new-session">新建会话</button>
+        <a class="secondary" id="export-session" hidden>导出本次</a><a class="primary" id="export-all" href="/guiguillm/api/admin/export" hidden>导出全部</a>
+      </div>
+    </div>
+    <div id="notice" role="status" aria-live="polite" hidden></div>
+    <div class="dash-tabs" id="dash-tabs"><button type="button" data-pane="chat" aria-pressed="true">测试对话</button><button type="button" data-pane="comments" aria-pressed="false">评注</button></div>
+    <div class="workspace" id="workspace" data-pane="chat">
+      <section class="panel chat-panel" aria-labelledby="chat-heading">
+        <header class="panel-header"><div><span class="panel-symbol chat-symbol" aria-hidden="true"></span><h2 id="chat-heading">测试对话</h2></div><span class="count" id="turn-count"></span></header>
+        <div class="chart-row"><span class="chart-label">本次八字</span><div class="chart-values" id="chart-values"></div><button class="link" id="edit-chart" type="button">调整</button></div>
+        <div id="chat-list" class="scroll-pane chat-list" tabindex="0" aria-label="对话内容"></div>
+        <div id="send-area" class="input-area">
+          <form id="send-form" class="composer"><label for="prompt" class="sr-only">测试消息</label><textarea id="prompt" placeholder="输入测试消息…" rows="2" maxlength="6000" required></textarea><div class="composer-footer"><span class="muted" id="send-hint">⌘ / Ctrl + Enter 发送</span><button id="send" class="primary" type="submit">发送</button></div></form>
+        </div>
+      </section>
+      <section class="panel comment-panel" aria-labelledby="comments-heading">
+        <header class="panel-header"><div><span class="panel-symbol notes-symbol" aria-hidden="true"></span><h2 id="comments-heading">轮次评注</h2></div><span class="count" id="comment-count"></span></header>
+        <div class="comment-toolbar"><label for="turn-picker">当前轮次</label><select id="turn-picker"></select><button class="link" id="goto-turn" type="button">定位原文</button></div>
+        <div id="comment-list" class="scroll-pane comment-list" tabindex="0" aria-label="会话评注"></div>
+        <div id="comment-area" class="input-area">
+          <form id="comment-form" class="composer"><label for="comment" class="sr-only">轮次评注</label><textarea id="comment" rows="2" placeholder="写下本轮的测试评注…" maxlength="16000" required></textarea><div class="composer-footer"><button id="insert-ref" class="link" type="button">插入标注</button><button id="save-comment" type="submit" class="secondary">保存评注</button></div></form>
+        </div>
+      </section>
+    </div>
+  </main>
+  <main id="materials-desk" hidden aria-labelledby="material-title">
+    <div class="materials-head"><div><h1 id="material-title">资料评注</h1><p id="mat-total" class="muted" aria-live="polite"></p></div>
+      <div class="mat-actions"><form id="mat-search-form" role="search"><label for="mat-query" class="sr-only">搜索作品、版本、章节或文件路径</label><input type="search" id="mat-query" placeholder="搜索作品、版本或章节" autocomplete="off" maxlength="200"><button class="secondary" type="submit">搜索</button></form><button type="button" class="primary" id="mat-upload">上传资料</button><input id="mat-files" type="file" multiple hidden></div>
+    </div>
+    <div id="mat-status" class="mat-status" role="status" aria-live="polite" hidden></div>
+    <section id="mat-uploads" aria-label="上传任务" hidden><header><h2>上传进度</h2><button type="button" id="mat-hide-uploads" class="plain">收起</button></header><ul id="mat-upload-list"></ul></section>
+    <section id="mat-catalog" class="mat-panel" aria-label="作品目录">
+      <div class="mat-filters">
+        <div class="mat-kinds" id="mat-kinds" role="group" aria-label="作品类型">
+          <button type="button" data-kind="" aria-pressed="true">全部</button>
+          <button type="button" data-kind="book" aria-pressed="false">书籍</button>
+          <button type="button" data-kind="article" aria-pressed="false">文章</button>
+          <button type="button" data-kind="other" aria-pressed="false">其他资料</button>
+          <button type="button" data-kind="unassigned" aria-pressed="false">未归并</button>
+        </div>
+        <label class="mat-coverage-filter">收录范围 <select id="mat-coverage"><option value="">全部范围</option><option value="full">整本或全文</option><option value="partial">部分收录</option><option value="unverified">完整性待核</option></select></label>
+      </div>
+      <div class="mat-table-wrap" id="mat-table-wrap"><table class="mat-works-table" aria-label="按作品归并的资料"><thead><tr><th scope="col">作品名称</th><th scope="col">类型</th><th scope="col">收录范围</th><th scope="col">版本与资料</th></tr></thead><tbody id="mat-works"></tbody></table><div id="mat-empty" class="empty" hidden></div></div>
+      <footer class="mat-pages"><span id="mat-range" class="muted"></span><div><button id="mat-prev" class="secondary" type="button">上一页</button><button id="mat-next" class="secondary" type="button">下一页</button></div></footer>
+    </section>
+    <section id="mat-detail" class="mat-panel" aria-labelledby="mat-work-title" hidden>
+      <header class="mat-work-head"><button id="mat-back" type="button" class="link">‹ 返回作品目录</button><div class="mat-work-heading"><h2 id="mat-work-title" tabindex="-1"></h2><span id="mat-work-range"></span></div><p id="mat-work-note"></p></header>
+      <div id="mat-editions" tabindex="-1"></div>
+    </section>
+  </main>
+  <dialog id="mat-preview" class="mat-preview" aria-labelledby="mat-preview-title"><header class="mat-dialog-head"><div><h2 id="mat-preview-title"></h2><p id="mat-preview-path" class="muted"></p></div><button class="plain" type="button" data-mat-close="mat-preview" aria-label="关闭预览">关闭</button></header><div id="mat-preview-body" class="mat-preview-body"></div><footer class="mat-dialog-foot"><span id="mat-preview-info" class="muted"></span><a id="mat-download" class="secondary" download>下载原文件</a></footer></dialog>
+  <dialog id="mat-comments" class="mat-comments" aria-labelledby="mat-comments-title"><header class="mat-dialog-head"><div><h2 id="mat-comments-title">资料评注</h2><p id="mat-comment-file"></p><p id="mat-comment-path" class="muted"></p></div><button class="plain" type="button" data-mat-close="mat-comments" aria-label="关闭评注">关闭</button></header><div id="mat-comment-scroll" class="mat-comment-scroll"><p id="mat-comment-count" class="muted"></p><div id="mat-comment-list"></div><button type="button" class="secondary" id="mat-more-comments" hidden>更多评注</button></div>
+    <form id="mat-comment-form"><label for="mat-comment-body">我的评注</label><textarea id="mat-comment-body" rows="3" maxlength="16000" required placeholder="写下你对这份资料的评注…"></textarea><div><span class="mat-feedback" id="mat-comment-status" role="status" aria-live="polite"></span><button class="primary" id="mat-add-comment" type="submit">保存评注</button></div></form>
+  </dialog>
+  <dialog id="chart-dialog"><form id="chart-form">
+    <div class="dialog-head"><h2>调整测试八字</h2><button class="plain" type="button" data-close="chart-dialog" aria-label="关闭">×</button></div>
+    <p class="muted">更换八字后，模型从新盘开始对话。先前轮次和评注仍可查看，时柱可留空。</p>
+    <div class="chart-fields"><label>年柱<input name="year" placeholder="如 戊寅" maxlength="2"></label><label>月柱<input name="month" placeholder="如 甲子" maxlength="2"></label><label>日柱<input name="day" placeholder="如 戊午" maxlength="2"></label><label>时柱<input name="hour" placeholder="可留空" maxlength="2"></label></div>
+    <p id="chart-error" class="error" role="alert" hidden></p><div class="dialog-actions"><button class="secondary" type="button" data-close="chart-dialog">取消</button><button class="primary" type="submit">保存八字</button></div>
+  </form></dialog>
+  <div id="context-menu" class="context-menu" role="menu" aria-label="标注操作" hidden></div>
+  <div id="startup" role="status">正在打开调试台…</div>
+  <noscript>请开启 JavaScript 以使用模型调试台。</noscript>
+</body>
+</html>

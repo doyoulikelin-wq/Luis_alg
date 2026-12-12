@@ -1,0 +1,18 @@
+name: Check each commit
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  changelog:
+    name: README changelog
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          sparse-checkout: .githooks
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check every new commit
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 .githooks/check.py "$BEFORE" "$(git rev-parse HEAD)"

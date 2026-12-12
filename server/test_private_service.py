@@ -1,0 +1,155 @@
+"""Synthetic regressions for archive recall and session-scoped ActivityKit updates."""
+import contextlib, json, subprocess, tempfile, time, unittest, uuid, threading
+from pathlib import Path
+from unittest.mock import patch
+import island_updates as island
+import storage as db
+import server
+
+
+class PrivateServiceTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
+        self.dir=Path(tmp.name);p=patch.object(db,'DB',self.dir/'archive.sqlite');p.start();self.addCleanup(p.stop)
+        db.initialize();self.conn=db.conn();self.addCleanup(self.conn.close)
+        self.now=int(time.time());self.exp=self.now+3*86400
+        for user in ('u','other'):
+            self.conn.execute('INSERT INTO accounts VALUES(?,?,?,NULL)',(user,user,'test-only'))
+            self.conn.execute("INSERT INTO identity_accounts(account,username_key,role,status) VALUES(?,?,'user','active')",(user,user))
+            self.conn.execute('INSERT INTO sessions VALUES(?,?,?)',(user+'-digest',user,self.exp))
+        self.conn.commit()
+        self.config={'team_id':'ABCDE12345','key_id':'ABCDE67890','bundle_id':'com.guoxue.guigui'}
+
+    def register(self,user='u',activity='island-1',windows=None):
+        windows=windows if windows is not None else [{'at':self.now+5,'until':self.now+300,'analysis_input':None}]
+        return island.register(self.conn,user,{'activity_id':activity,'token':'ab'*40,'environment':'sandbox','windows':windows},user+'-digest',self.exp)
+
+    def test_short_archive_all_threads_in_order(self):
+        c=self.conn
+        for thread,user in [('one','u'),('two','u'),('private','other')]:c.execute('INSERT INTO conversations VALUES(?,?,?,?,?)',(thread,user,'标题','now','now'))
+        for i in range(40):
+            c.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?)',(str(i),'one' if i%2 else 'two',str(i),'user','曲社名称为青鹊' if i==3 else '第'+str(i)+'件往事','[]','now'))
+        c.execute("INSERT INTO messages VALUES('foreign','private','private','user','另一用户','[]','now')");c.commit()
+        context=db.memory(c,'u','two','那个弹奏团队的称呼？','none');self.assertEqual(len(context['archive']),40);self.assertEqual(context['archive'][3]['content'],'曲社名称为青鹊');self.assertNotIn('另一用户',str(context))
+
+    def test_large_archive_old_match_at_end(self):
+        c=self.conn;c.execute("INSERT INTO conversations VALUES('old','u','旧','0','0')")
+        for i in range(700):c.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?)',(str(i),'old',str(i),'user','山。'*900+'古琴名称是青鹊' if i==1 else '伙伴','[]','0'))
+        c.commit();context=db.memory(c,'u','new','古琴名称','x');self.assertNotIn('archive',context);self.assertIn('青鹊',str(context))
+
+    def test_apns_unconfigured_never_stores(self):
+        with patch.object(island,'configuration',return_value=None):
+            self.assertFalse(self.register()['push_configured']);self.assertFalse(self.conn.execute('SELECT 1 FROM island_subscriptions').fetchone())
+
+    def test_permission_cancel_and_expiry(self):
+        with patch.object(island,'configuration',return_value=self.config):
+            self.register()
+            with self.assertRaises(db.Fault):self.register('other')
+            with self.assertRaises(db.Fault):self.register(windows=[{'at':self.now,'until':0}])
+            self.conn.execute("DELETE FROM sessions WHERE digest='u-digest'");self.conn.commit()
+            self.assertIsNone(self.conn.execute('SELECT 1 FROM island_subscriptions').fetchone())
+            with self.assertRaises(db.Fault):self.register()
+
+    def test_worker_expiry_transport_and_logout_race(self):
+        with patch.object(island,'configuration',return_value=self.config):self.register()
+        sent=[]
+        island.run_worker(self.conn,self.config,now=lambda:self.now+9,transport=lambda c,s,data:sent.append(data) or (200,''))
+        self.assertEqual(len(sent),1);aps=sent[0]['aps'];self.assertEqual(aps['content-state'],{'phase':'idle','validUntilEpoch':float(self.now+300),'wave':1});self.assertEqual(aps['stale-date'],self.now+300)
+        self.assertEqual(island.favorable({'current':{'status':'determined','alternatives':[{'elements':['金','水'],'primary':['金'],'secondary':['水']},{'elements':['土'],'primary':[],'secondary':[]}]}}),'主金、辅水 或 土')
+        self.assertIsNone(island.favorable({'current':{'status':'undetermined'}}))
+        # Native work and transport run without holding a SQL write transaction.
+        native={'schema':'core-yongshen-input-0.1','input_origin':'external_pillars','pillars':{'year':'甲子','month':'丙寅','day':'甲子','hour':'甲子'},'samples':[]}
+        self.conn.execute("UPDATE accounts SET profile=? WHERE id='u'",(json.dumps({'hour_known':True,'pillars':native['pillars']}),));self.conn.commit()
+        with patch.object(island,'configuration',return_value=self.config):self.register(windows=[{'at':self.now,'until':self.now+100,'analysis_input':native}])
+        def revoke(profile,request):
+            with contextlib.closing(db.conn()) as other, other:other.execute("DELETE FROM sessions WHERE digest='u-digest'")
+            return {}
+        island.run_worker(self.conn,self.config,now=lambda:self.now+15,analyze=revoke,transport=lambda *args:self.fail('revoked registration was sent'))
+
+    def test_delete_while_model_generates(self):
+        token='synthetic-auth'; self.conn.execute('UPDATE sessions SET digest=? WHERE account=?',(db.token_hash(token),'u'))
+        thread=str(uuid.uuid4());self.conn.execute('INSERT INTO conversations VALUES(?,?,?,?,?)',(thread,'u','测试','0','0'));self.conn.commit()
+        started,go=threading.Event(),threading.Event();result=[]
+        def fake(*args,**kwargs):
+            started.set();self.assertTrue(go.wait(3));return '合成回复',[]
+        def pending():
+            with contextlib.closing(db.conn()) as con:
+                try:server.save_turn(con,token,'u',thread,{'content':'合成问题','client_id':'unique'})
+                except db.Fault as error:result.append(error.status)
+        with patch.object(server.advisory,'answer',fake):
+            worker=threading.Thread(target=pending);worker.start();self.assertTrue(started.wait(3))
+            h=object.__new__(server.Handler);h.command='DELETE';h.path='/guigui/api/v1/conversations/'+thread;h.headers={'Authorization':'Bearer '+token}
+            self.assertEqual(h.dispatch(self.conn),{'ok':True});go.set();worker.join(3)
+        self.assertEqual(result,[404]);self.assertFalse(self.conn.execute('SELECT 1 FROM messages WHERE conversation=?',(thread,)).fetchone())
+
+    def test_message_uses_profile_revision_and_preserves_completed_retry(self):
+        token='scope-test'
+        thread=str(uuid.uuid4())
+        c=self.conn
+        with c:
+            c.execute('UPDATE sessions SET digest=? WHERE account=?',(db.token_hash(token),'u'))
+            c.execute('INSERT INTO conversations VALUES(?,?,?,?,?)',(thread,'u','测试','0','0'))
+        def profile_call(method,body=None):
+            h=object.__new__(server.Handler)
+            h.command=method
+            h.path='/guigui/api/v1/profile'
+            h.headers={'Authorization':'Bearer '+token}
+            h.body=lambda:body
+            return h.dispatch(c)
+        missing=profile_call('GET')['profile_revision']
+        p=dict(year=2000,month=1,day=1,calendar='solar',hour_known=True,hour=12,minute=0,
+               birthplace='北京',birth_timezone='Asia/Shanghai',leap_month=False,gender='female')
+        saved=profile_call('PUT',{'profile':p})
+        self.assertNotEqual(missing,saved['profile_revision'])
+        self.assertEqual(saved,profile_call('GET'))
+        self.assertEqual(saved,profile_call('PUT',{'profile':p}))
+        changed=profile_call('PUT',{'profile':dict(p,gender='male')})
+        payload={'client_id':'m1','content':'今天的喜用','profile_revision':saved['profile_revision']}
+        with patch.object(server.advisory,'answer',return_value=('合成回答',[])) as answer:
+            with self.assertRaises(db.Fault) as error:server.save_turn(c,token,'u',thread,payload)
+            self.assertEqual(error.exception.code,'profile_changed')
+            self.assertFalse(c.execute('SELECT 1 FROM messages').fetchone())
+            live=server.save_turn(c,token,'u',thread,dict(payload,profile_revision=changed['profile_revision']))
+            replay=server.save_turn(c,token,'u',thread,payload)
+            self.assertEqual(live,replay)
+            answer.assert_called_once()
+
+
+    def test_profile_longitude_legacy_clients_explicit_clear_and_bounds(self):
+        token='longitude-test'
+        with self.conn:
+            self.conn.execute('UPDATE sessions SET digest=? WHERE account=?',(db.token_hash(token),'u'))
+        p=dict(year=2000,month=12,day=22,calendar='solar',hour_known=False,
+               birthplace='北京',birth_timezone='Asia/Shanghai',leap_month=False,gender='')
+        def profile(method='GET', **updates):
+            h=object.__new__(server.Handler)
+            h.command=method
+            h.path='/guigui/api/v1/profile'
+            h.headers={'Authorization':'Bearer '+token}
+            h.body=lambda:{'profile':dict(p,**updates)}
+            return h.dispatch(self.conn)
+        self.assertNotIn('birth_longitude',profile('PUT')['profile'])
+        for value in (0,116.397,180,-180):
+            self.assertEqual(profile('PUT',birth_longitude=value)['profile']['birth_longitude'],value)
+        before=profile()
+        for bad in (True,False,'116.397',float('nan'),float('inf'),-180.01,180.01,{},[]):
+            with self.subTest(bad=bad),self.assertRaises(db.Fault) as raised:
+                profile('PUT',birth_longitude=bad)
+            self.assertEqual((raised.exception.status,raised.exception.code),(422,'invalid_profile'))
+        self.assertEqual(profile(),before)
+        self.assertEqual(profile('PUT'),before)
+        self.assertEqual(profile('PUT',gender='female')['profile']['birth_longitude'],-180)
+        for change in ({'birthplace':'上海'},{'birth_timezone':'Asia/Tokyo'},{'birth_longitude':None}):
+            profile('PUT',birth_longitude=116.397)
+            result=profile('PUT',**change)
+            self.assertNotIn('birth_longitude',result['profile'])
+            self.assertEqual(profile(),result)
+
+    def test_jwt_with_throwaway_key(self):
+        key=self.dir/'fixture.pem'; subprocess.run(['/usr/bin/openssl','ecparam','-name','prime256v1','-genkey','-noout','-out',str(key)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        with patch.object(island,'KEY',key):
+            token=island.provider_token(self.config,self.now); self.assertEqual(token,island.provider_token(self.config,self.now+60))
+        from base64 import urlsafe_b64decode
+        head,claims,sig=token.split('.');self.assertEqual(len(urlsafe_b64decode(sig+'==')),64);self.assertEqual(json.loads(urlsafe_b64decode(claims+'=='))['iat'],self.now)
+
+if __name__=='__main__':unittest.main()

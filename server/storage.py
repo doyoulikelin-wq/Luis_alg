@@ -1,0 +1,235 @@
+"""Private account, session, archive and retrieval storage."""
+import base64
+import contextlib
+import hashlib
+import heapq
+import hmac
+import json
+import math
+import os
+import re
+import secrets
+import sqlite3
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+TTL = 72 * 3600
+REPORT_TTL = 3600
+SESSION_LIFETIMES = {'app': TTL, 'report': REPORT_TTL, 'lab': 8 * 3600}
+DB = Path(os.environ.get('GUIGUI_DB', '/var/lib/guigui/archive.sqlite3'))
+SCHEMA = '''
+CREATE TABLE IF NOT EXISTS accounts (
+ id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_digest TEXT NOT NULL, profile TEXT);
+CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS sessions_account ON sessions(account);
+CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS threads_account ON conversations(account,updated_at);
+CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, client_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, citations TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(conversation,client_id,role));
+CREATE INDEX IF NOT EXISTS archive_conversation ON messages(conversation);
+CREATE TABLE IF NOT EXISTS shape_turns (
+ user_message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ shape_json TEXT, mechanism_topic TEXT);
+CREATE TABLE IF NOT EXISTS shape_daily_usage (
+ account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ local_day TEXT NOT NULL, answered INTEGER NOT NULL CHECK(answered BETWEEN 1 AND 2),
+ PRIMARY KEY(account,local_day));
+
+CREATE TABLE IF NOT EXISTS archive_versions(account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, revision INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_logins (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ session_digest TEXT NOT NULL UNIQUE, at TEXT NOT NULL, ip TEXT);
+CREATE INDEX IF NOT EXISTS chat_logins_account ON chat_logins(account,id);
+CREATE TABLE IF NOT EXISTS chat_attempts (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, user_message TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+ login_id INTEGER REFERENCES chat_logins(id) ON DELETE SET NULL, request_ip TEXT,
+ started_at TEXT NOT NULL, finished_at TEXT, response_ms INTEGER, status TEXT NOT NULL, error_code TEXT,
+ chart_json TEXT NOT NULL, usage_json TEXT);
+CREATE INDEX IF NOT EXISTS chat_attempts_message ON chat_attempts(user_message,id);
+'''
+
+class Fault(Exception):
+    def __init__(self, status, code, message):
+        self.status, self.code, self.message = status, code, message
+        super().__init__(code)
+
+
+def conn():
+    con = sqlite3.connect(DB, timeout=15)
+    con.row_factory = sqlite3.Row
+    con.execute('PRAGMA foreign_keys=ON')
+    return con
+
+
+def initialize():
+    DB.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with contextlib.closing(conn()) as con, con:
+        con.execute('PRAGMA journal_mode=WAL')
+        con.executescript(SCHEMA)
+        import identity
+        import lab_store
+        import materials
+        import user_insights
+        identity.initialize(con)
+        user_insights.initialize(con)
+        lab_store.initialize(con)
+        materials.initialize(con)
+    DB.chmod(0o600)
+
+
+def stamp(epoch=None):
+    return datetime.fromtimestamp(time.time() if epoch is None else epoch, timezone.utc).isoformat(timespec='seconds').replace('+00:00','Z')
+
+
+def digest(password, salt=None):
+    salt = salt or secrets.token_bytes(16)
+    key = hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, maxmem=96*1024*1024)
+    return base64.b64encode(salt + key).decode()
+
+
+def matches(password, stored):
+    return hmac.compare_digest(digest(password, base64.b64decode(stored)[:16]), stored)
+
+
+def token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def session_digest(token, *, scope='app'):
+    # Existing App keys are bare hashes. Each browser application has a distinct namespace.
+    if scope not in SESSION_LIFETIMES:
+        raise ValueError('unknown session scope')
+    return ('' if scope == 'app' else scope + ':') + token_hash(token)
+
+
+def authenticate(con, token, *, scope='app'):
+    row = con.execute("SELECT a.*,i.phone,i.role,i.status,s.expires FROM sessions s JOIN accounts a ON a.id=s.account "
+                      "JOIN identity_accounts i ON i.account=a.id WHERE s.digest=? AND s.expires>? AND i.status='active'",
+                      (session_digest(token, scope=scope),int(time.time()))).fetchone()
+    if not row:
+        raise Fault(401,'session_expired','请重新登录。')
+    return row
+
+
+def own_thread(con, account, thread):
+    row=con.execute('SELECT id,title,created_at,updated_at FROM conversations WHERE account=? AND id=?',(account,thread)).fetchone()
+    if not row:
+        raise Fault(404,'not_found','会话不存在。')
+    return dict(row)
+
+
+def archive_version(con, account):
+    row=con.execute('SELECT revision FROM archive_versions WHERE account=?',(account,)).fetchone()
+    return row[0] if row else 0
+
+
+def as_message(row):
+    result = {k:row[k] for k in ('id','role','content','created_at')} | {'citations':json.loads(row['citations'])}
+    if 'shape_json' in row.keys() and row['shape_json']:
+        result['shape_context'] = json.loads(row['shape_json'])
+    return result
+
+
+def turn_messages(con, thread, client=None):
+    query = ('SELECT m.*, s.shape_json FROM messages m LEFT JOIN shape_turns s ON s.user_message=m.id '
+             'WHERE m.conversation=?')
+    args = (thread,)
+    if client is not None:
+        query += ' AND m.client_id=?'
+        args += (client,)
+    return con.execute(query+' ORDER BY m.rowid', args).fetchall()
+
+
+def prior_shape(con, thread, revision):
+    # An explicit clear is a barrier, even if sending that turn subsequently failed.
+    row=con.execute("SELECT s.shape_json FROM messages u JOIN shape_turns s ON s.user_message=u.id "
+                    "WHERE u.conversation=? AND u.role='user' AND s.shape_json IS NOT NULL AND "
+                    "(s.shape_json='null' OR EXISTS (SELECT 1 FROM messages a WHERE a.conversation=u.conversation "
+                    "AND a.client_id=u.client_id AND a.role='assistant')) ORDER BY u.rowid DESC LIMIT 1",
+                    (thread,)).fetchone()
+    if row is None: return None
+    shape=json.loads(row[0])
+    return shape if shape and shape['profile_revision']==revision else None
+
+
+def last_mechanism(con, thread):
+    row=con.execute("SELECT s.mechanism_topic FROM messages a JOIN messages u ON u.conversation=a.conversation "
+                    "AND u.client_id=a.client_id AND u.role='user' LEFT JOIN shape_turns s ON s.user_message=u.id "
+                    "WHERE a.conversation=? AND a.role='assistant' ORDER BY a.rowid DESC LIMIT 1",(thread,)).fetchone()
+    return row[0] if row else None
+
+
+def count_shape_answer(con, account):
+    """Called inside the same write transaction as the completed assistant message."""
+    day=datetime.fromtimestamp(time.time(), timezone(timedelta(hours=8))).date().isoformat()
+    return con.execute('INSERT INTO shape_daily_usage VALUES(?,?,1) ON CONFLICT(account,local_day) '
+                       'DO UPDATE SET answered=answered+1 WHERE answered<2',(account,day)).rowcount == 1
+
+
+def grams(s):
+    chunks=re.findall(r'[a-z0-9]+|[\u3400-\u9fff]+',s.lower())
+    return {g for ch in chunks for g in ([ch] if ch.isascii() or len(ch)==1 else [ch[i:i+n] for n in (2,3) for i in range(len(ch)-n+1)])}
+
+
+def memory(con, account, thread, question, current_id):
+    # All prior messages are candidates across the owner's entire archive. Recent
+    # turns remain in conversation order and lexical retrieval uses Chinese n-grams.
+    fields = 'm.rowid AS seq,m.id,m.conversation,m.role,m.content,m.created_at'
+    owned = f'SELECT {fields} FROM messages m JOIN conversations c ON c.id=m.conversation WHERE c.account=? AND m.id<>?'
+    # Preserve every original turn across every private conversation when the
+    # whole account fits. The budget includes per-row JSON and metadata overhead.
+    total = con.execute('SELECT COALESCE(SUM(length(m.content)+96),0) FROM messages m JOIN conversations c '
+                        'ON c.id=m.conversation WHERE c.account=? AND m.id<>?', (account, current_id)).fetchone()[0]
+    if total <= 48000:
+        return {'archive': [{'role': r['role'], 'content': r['content'], 'at': r['created_at'],
+                             'thread': r['conversation'], 'is_current': r['conversation']==thread}
+                            for r in con.execute(owned + ' ORDER BY m.rowid', (account, current_id))]}
+    recent = list(reversed(con.execute(owned + ' AND m.conversation=? ORDER BY m.rowid DESC LIMIT 18',
+                                      (account, current_id, thread)).fetchall()))
+    skip = {row['id'] for row in recent}
+    query = grams(question)
+    best = []
+    # Stream the entire archive. Only the best matching turns are kept in memory,
+    # so account age does not increase per-request memory usage.
+    for row in con.execute(owned, (account, current_id)):
+        if row['id'] in skip:
+            continue
+        overlap = query & grams(row['content'])
+        if overlap:
+            score = sum(len(w) for w in overlap) / math.sqrt(max(1, math.log(4 + len(row['content']))))
+            entry = (score, row['seq'], row)
+            if len(best) < 9:
+                heapq.heappush(best, entry)
+            elif entry[:2] > best[0][:2]:
+                heapq.heapreplace(best, entry)
+    selected = {}
+    for _, seq, row in best:
+        selected[seq] = row
+        for condition in ('m.rowid<? ORDER BY m.rowid DESC', 'm.rowid>? ORDER BY m.rowid ASC'):
+            neighbor = con.execute(owned + ' AND m.conversation=? AND ' + condition + ' LIMIT 1',
+                                   (account, current_id, row['conversation'], seq)).fetchone()
+            if neighbor and neighbor['id'] not in skip:
+                selected[neighbor['seq']] = neighbor
+    for row in con.execute(owned + ' AND m.conversation<>? ORDER BY m.rowid DESC LIMIT 6',
+                           (account, current_id, thread)):
+        selected[row['seq']] = row
+
+    def excerpt(row, limit):
+        value = row['content']
+        if len(value) > limit:
+            starts = list(range(0, len(value) - limit, max(1, limit // 2))) + [len(value) - limit]
+            start = max(starts, key=lambda i: sum(len(g) for g in (query & grams(value[i:i + limit]))))
+            value = ('…' if start else '') + value[start:start + limit] + ('…' if start + limit < len(value) else '')
+        return {'role': row['role'], 'content': value, 'at': row['created_at'],
+                'thread': row['conversation'], 'is_current': row['conversation']==thread}
+
+    return {'past_excerpts': [excerpt(selected[key], 600) for key in sorted(selected)],
+            'current_thread': [excerpt(row, 1500) for row in recent]}
+
+if __name__=='__main__':
+    import sys
+    if sys.argv[1:] == ['initialize']:
+        initialize()
+    else:
+        raise SystemExit('Use initialize. Users register with their phone in the app.')

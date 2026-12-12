@@ -1,0 +1,139 @@
+"""Read-only production check. Pipe this program's output to python3 -B - on the host."""
+import hashlib
+import inspect
+import json
+from pathlib import Path
+
+
+def check(expected, links):
+    from collections import Counter
+    import hashlib
+    from itertools import chain
+    import json
+    from pathlib import Path
+    import re
+    import sqlite3
+    import sys
+    import uuid
+
+    app = Path('/opt/guigui')
+    tools = Path('/opt/guigui-tools')
+    gx = Path('/opt/bazi-knowledge/current/app')
+    library = Path('/var/lib/guigui-materials/current').resolve(strict=True)
+    sys.path[:0] = [str(app), str(tools)]
+
+    def require(ok, message):
+        if not ok:
+            raise SystemExit(message)
+
+    def read(path):
+        return json.loads(path.read_text(encoding='utf-8'))
+
+    for file, digest in expected.items():
+        data = Path(file).read_bytes()
+        if file.endswith('/identity.py'):
+            data = re.sub(rb"(?m)^OWNER = '[^']+'$", b"OWNER = 'reserved-owner'", data)
+        require(hashlib.sha256(data).hexdigest() == digest, f'部署文件与仓库不符 {file}')
+    print(f'已核对 {len(expected)} 个部署文件（注册保留名按占位值比较）。')
+
+    import classics_search as search
+    import material_works
+    import materials
+    from prepare_material_corpus import BOOKS
+
+    db = sqlite3.connect('file:/var/lib/guigui/archive.sqlite3?mode=ro', uri=True)
+    db.row_factory = sqlite3.Row
+    db.execute('BEGIN')
+    catalogue, paths = material_works.catalogue()
+    files = {r['relative_path']: r for r in db.execute(
+        "SELECT id,relative_path,name,size FROM lab_materials WHERE origin='archive' AND state='ready'")}
+    originals = {path: sha for path, sha, _ in BOOKS}
+    excerpts = {'档案原文/' + r['filename']: r for r in read(tools / 'material_excerpt_index.json')}
+    receipt = {r['path']: r for r in read(library.parent / 'provenance.json')}
+    titles = read(library.parent / 'titles.json')
+    require(set(files) == set(json.loads(paths)) == set(titles) == set(receipt) == originals.keys() | excerpts.keys(),
+            '归档文件、发布清单、书目或数据库范围不一致')
+    for path, row in files.items():
+        record = receipt[path]
+        data = (library / path).read_bytes()
+        mid = str(uuid.uuid5(materials.ARCHIVE_NAMESPACE, path))
+        require(row['id'] == mid and row['name'] == record['title'] == titles[path]
+                and row['size'] == record['bytes'] == len(data)
+                and hashlib.sha256(data).hexdigest() == record['sha256'], f'文件有差异 {mid}')
+        if path in originals:
+            require(originals[path] == record['sha256'], f'原件已变更 {mid}')
+        else:
+            item = excerpts[path]
+            body = data.split(b'\n\n', 1)[1].removesuffix(b'\n')
+            require(all(record.get(k) == v for k, v in item.items())
+                    and hashlib.sha256(body).hexdigest() == item['body_sha256'], f'摘录已变更 {mid}')
+    for table in ('lab_material_ratings', 'lab_material_comments'):
+        missing = db.execute(f"SELECT count(*) FROM {table} r LEFT JOIN lab_materials m ON m.id=r.material "
+                             "WHERE m.id IS NULL OR m.state!='ready'").fetchone()[0]
+        require(not missing, f'{table} 有 {missing} 项关联到缺失资料')
+    uploads = db.execute("SELECT count(*) FROM lab_materials WHERE origin='upload' AND state='ready'").fetchone()[0]
+    print(f'目录 {len(catalogue)} 项，原件 {len(originals)}，摘录 {len(excerpts)}，另有未归并上传 {uploads}。')
+    print('星评、资料评论、测试完成轮数、含引用轮数', tuple(db.execute(
+        "SELECT (SELECT count(*) FROM lab_material_ratings),(SELECT count(*) FROM lab_material_comments),"
+        "count(*),coalesce(sum(json_array_length(citations)>0),0) FROM lab_turns WHERE status='completed'").fetchone()))
+    db.close()
+
+    seed = gx / 'evidence_seed.json'
+    evidence = read(seed)
+    sources = {s['source_id']: s for s in evidence['sources']}
+    passages = {p['passage_id']: p for p in evidence['passages']}
+    route = read(app / 'classics.json')['entries']
+    require([p['id'] for p in links['entries']] == [p['id'] for p in route], '路由条目与卷页索引不一致')
+    for link, entry in zip(links['entries'], route):
+        pid = link['id']
+        p = passages[pid]
+        src = sources[p['source_id']]
+        f = links['materials'][link['material_id']]
+        require((src['title'], p['section'], p['support_scope']) == (entry['book'], entry['chapter'], entry['scope'])
+                and p['source_id'] == link['source_id'] and p['quote_sha256'] == link['quote_sha256']
+                and p['pdf_pages'] == link['pdf_pages'] and p['printed_pages'] == link['printed_pages']
+                and src['content_sha256'] == link['source_sha256']
+                and src[link['link_basis']] == f['pdf_sha256'] == receipt[f['relative_path']]['sha256']
+                and files[f['relative_path']]['id'] == link['material_id'], f'卷页或来源已变更 {pid}')
+        if link['link_basis'] == 'book_pdf_sha256':
+            require([src['source_pdf_page']] == link['pdf_pages'], f'父本页码已变更 {pid}')
+
+    classics = sqlite3.connect('file:/etc/guigui/classics.sqlite3?mode=ro', uri=True)
+    indexed = {r[0]: r[1:] for r in classics.execute(
+        'SELECT id,book,chapter,quote,scope,source_kind,sha,heading,lookup FROM passages')}
+    classics.close()
+    counts = Counter()
+    for pid, r, tags in chain(search.gx_rows(seed, gx / 'universal_sources.json'),
+                              search.corpus_rows('/var/lib/bazi-knowledge/guigui-classics')):
+        kind = 'gx' if pid.startswith('gx-') else 'tx' if pid.startswith('tx-') else 'seed'
+        scope = r['scope'] if kind == 'seed' else ''
+        require(indexed.pop(pid, None) == (r['book'], r['chapter'], r['quote'], r['scope'], r['source_kind'],
+                search.digest(r['quote']), search.norm(r['chapter'] + ' ' + tags), search.norm(r['quote'] + ' ' + scope)),
+                f'线上检索记录或检索字段不符 {pid}')
+        counts[kind] += 1
+    require(not indexed and counts['seed'] == len(route), '检索库存在额外记录或路由数量不一致')
+    print(f'核对 {len(route)} 条路由及 {len(links["materials"])} 份 PDF，逐项匹配 {sum(counts.values())} 条检索记录', dict(counts))
+
+
+def program():
+    root = Path(__file__).resolve().parents[1]
+    mapping = {}
+    for path in (root / 'server').iterdir():
+        name = path.name
+        if name in ('material_excerpts.py', 'material_excerpt_index.json', 'prepare_material_corpus.py'):
+            folder = '/opt/guigui-tools'
+        elif name in ('guigui.service', 'guigui-island.service', 'guigui-island.timer'):
+            folder = '/etc/systemd/system'
+        elif name == 'guigui.conf':
+            folder = '/www/server/panel/vhost/nginx/extension/8.160.185.134'
+        elif path.suffix in {'.py', '.js', '.json', '.html', '.css'} and not name.startswith(('test_', 'build_')) and name != 'check_catalog.py':
+            folder = '/opt/guigui'
+        else:
+            continue
+        mapping[f'{folder}/{name}'] = hashlib.sha256(path.read_bytes()).hexdigest()
+    links = json.loads((root / 'materials/classic_links.json').read_text(encoding='utf-8'))
+    return inspect.getsource(check) + f'\ncheck({mapping!r}, {links!r})\n'
+
+
+if __name__ == '__main__':
+    print(program())

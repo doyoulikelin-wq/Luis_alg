@@ -14,6 +14,8 @@ def main():
         raise SystemExit("Node.js is required to verify the shape engine.")
     python = [sys.executable, "-B"]
     suites = [
+        ("服务与独立模块对齐", python + ["tools/check_modules.py"]),
+        ("服务器和测试台", python + ["-m", "unittest", "discover", "-s", "server", "-q"]),
         ("资料目录和引文检索", python + ["-m", "unittest", "discover", "-s", "materials", "-q"]),
         ("喜用匹配", python + ["-m", "unittest", "discover", "-s", "gx/tests", "-q"]),
         ("模型路由与对话", python + ["llm/test_pipeline.py"]),
@@ -33,7 +35,7 @@ def main():
     ]
     if not all(checks):
         raise SystemExit("The chart-to-chat result differs from the verified synthetic example.")
-    print("四模块与跨模块合成示例均通过。")
+    print("服务、四模块与跨模块合成示例均通过。")
 
 
 if __name__ == "__main__":

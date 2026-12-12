@@ -1,0 +1,26 @@
+[Unit]
+Description=Guigui private companion API
+After=network-online.target blessed-gateway.service
+[Service]
+Type=simple
+User=guigui
+Group=guigui
+WorkingDirectory=/opt/guigui
+Environment=GUIGUI_MATERIAL_ROOT=/var/lib/guigui-materials/current
+ExecStart=/usr/bin/python3 -B /opt/guigui/server.py
+Restart=on-failure
+RestartSec=3
+UMask=0077
+StateDirectory=guigui
+StateDirectoryMode=0700
+ProtectHome=true
+ProtectSystem=strict
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+# Bubblewrap configures loopback in the isolated PDF renderer's private network namespace.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+TasksMax=100
+MemoryMax=512M
+[Install]
+WantedBy=multi-user.target

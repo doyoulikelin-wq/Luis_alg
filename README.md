@@ -1,5 +1,18 @@
 # Luis_alg · 癸癸后端与算法
 
+[模型测试台](https://8.160.185.134/guiguillm/) · [资料评注](https://8.160.185.134/guiguillm/#page=materials) · [49 项作品和 42 条卷页索引](materials/INDEX.md) · [服务核对](SERVER.md) · [iOS 工程](https://github.com/doyoulikelin-wq/Luis_ios/tree/main/Guigui)
+
+## 更改日志
+
+- 2026-12-12 · 补齐 [服务源码与测试](server/)、网页测试台、资料评注和部署配置。建立 42 条方法依据到 4 份 PDF 的页码索引。只读核实线上 37 个部署文件、78 件资料和 5,159 条检索记录。233 项 Python 测试、形状数值和跨模块示例通过。启用逐提交日志检查和自动推送。
+- 2026-12-12 · [首次整理算法](https://github.com/doyoulikelin-wq/Luis_alg/commit/dff306ffc8be222a8e08f3da96e3474879ffbfcd)，包含对话、资料索引、形状与 GX 取用算法及离线测试。
+
+[完整提交历史](https://github.com/doyoulikelin-wq/Luis_alg/commits/main/) · [提交与推送规则](AGENTS.md)
+
+## 项目导航
+
+**查一条模型回答**时，从[测试台记录](SERVER.md#先看一轮测试)的书名和篇章进入[卷页表](materials/INDEX.md#按章节回查)。查线上接口、测试会话和发布配置看 [server](server/README.md)。下列四个目录可独立离线核验。
+
 癸癸收到一个问题后，会先判断是否需要用到命盘。涉及喜用时，GX 用本命四柱与指定时点的流盘计算排序；涉及原文时，服务查询可定位的段落；问到「命的形状」时，服务核对用户正在查看的图层与落点。这三种结果都可以进入对话，各有可单独运行的代码。
 
 | 想了解什么 | 先读这里 | 可复核的结果 |

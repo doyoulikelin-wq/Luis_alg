@@ -1,0 +1,435 @@
+"""Isolated LLM testing sessions, immutable turn snapshots and text annotations."""
+import json
+import re
+import time
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import advisory
+import luck_periods
+import reading_context
+import shape_knowledge
+import storage as db
+import usage_meter
+from storage import Fault
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS lab_sessions (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
+ account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, title TEXT NOT NULL,
+ base_profile TEXT, pillars TEXT NOT NULL, chart_source TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS lab_sessions_account ON lab_sessions(account,seq);
+CREATE TABLE IF NOT EXISTS lab_turns (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
+ session_id TEXT NOT NULL REFERENCES lab_sessions(id) ON DELETE CASCADE, client_id TEXT NOT NULL,
+ user TEXT NOT NULL, assistant TEXT, status TEXT NOT NULL, attempt TEXT, lease_until INTEGER,
+ revision INTEGER NOT NULL, chart_source TEXT NOT NULL, pillars TEXT NOT NULL,
+ native_input TEXT, observation TEXT, created_at TEXT NOT NULL, answered_at TEXT,
+ citations TEXT, usage TEXT, response_ms INTEGER, error_code TEXT,
+ UNIQUE(session_id,client_id), UNIQUE(session_id,id));
+CREATE INDEX IF NOT EXISTS lab_turns_revision ON lab_turns(session_id,revision,seq);
+CREATE TABLE IF NOT EXISTS lab_anchors (
+ session_id TEXT NOT NULL, number INTEGER NOT NULL, turn_id TEXT NOT NULL, role TEXT NOT NULL,
+ start INTEGER NOT NULL, end INTEGER NOT NULL, quote TEXT NOT NULL, client_id TEXT, created_at TEXT NOT NULL,
+ PRIMARY KEY(session_id,number), UNIQUE(session_id,client_id),
+ FOREIGN KEY(session_id,turn_id) REFERENCES lab_turns(session_id,id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS lab_comments (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, session_id TEXT NOT NULL,
+ turn_id TEXT NOT NULL, content TEXT NOT NULL, refs TEXT NOT NULL, client_id TEXT, created_at TEXT NOT NULL,
+ UNIQUE(session_id,client_id),
+ FOREIGN KEY(session_id,turn_id) REFERENCES lab_turns(session_id,id) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS lab_comments_session ON lab_comments(session_id,seq);
+"""
+SESSION_SELECT = ('SELECT s.*,a.username FROM lab_sessions s JOIN accounts a ON a.id=s.account ')
+LEASE_SECONDS = 600
+POSITIONS = ('year', 'month', 'day', 'hour')
+
+
+def initialize(con):
+    con.executescript(SCHEMA)
+
+
+def encoded(value):
+    return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+
+
+def identity_key(body, required=False):
+    value = body.get('client_id')
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or not re.fullmatch('[A-Za-z0-9._:-]{1,80}', value):
+        raise Fault(422, 'invalid_client_id', '发送标识无效。')
+    return value
+
+
+def checked_text(value, length):
+    if not isinstance(value, str) or not value.strip() or len(value) > length:
+        raise Fault(422, 'invalid_text', '请检查内容和长度。')
+    try:
+        value.encode('utf-8')
+    except UnicodeError:
+        raise Fault(422, 'invalid_text', '内容包含无效字符。') from None
+    return value
+
+
+def normalize_pillars(raw):
+    if not isinstance(raw, dict) or raw.keys() - set(POSITIONS):
+        raise Fault(422, 'invalid_pillars', '请输入年、月、日柱，时柱可留空。')
+    result = {k: raw[k] for k in POSITIONS if raw.get(k) not in ('', None)}
+    if result and (set(POSITIONS[:3]) - result.keys() or not all(map(reading_context.valid_pillar, result.values()))):
+        raise Fault(422, 'invalid_pillars', '请核对年、月、日柱及可选的时柱，每项应为六十甲子中的干支。')
+    return result
+
+
+def civil_pillars(local):
+    # Same sect-1 civil day used by CalendarResources/guigui-calendar.js: 23:00 opens the next day.
+    periods = reading_context.calendar_periods(local)
+    if not periods:
+        return {}
+    day_index = (local.date() - date(2000, 1, 7)).days + int(local.hour == 23)
+    hour_branch = ((local.hour + 1) // 2) % 12
+    return {'year': periods['year'][0], 'month': periods['month'][0],
+            'day': luck_periods.CYCLE[day_index % 60],
+            'hour': luck_periods.STEMS[(2 * (day_index % 5) + hour_branch) % 10] + luck_periods.BRANCHES[hour_branch]}
+
+
+def birth_pillars(profile):
+    if not profile:
+        return {}
+    try:
+        known = profile.get('hour_known') is True
+        local = datetime.combine(luck_periods.birth_date(profile), datetime.min.time()).replace(
+            hour=profile['hour'] if known else 12, minute=profile['minute'] if known else 0,
+            tzinfo=ZoneInfo(profile['birth_timezone']))
+        if local.replace(fold=1).utcoffset() != local.utcoffset():
+            return {}
+        values = civil_pillars(local)
+        if not known:
+            values.pop('hour', None)
+        return values
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return {}
+
+
+def saved_pillars(profile):
+    if profile and profile.get('pillars'):
+        try:
+            saved = normalize_pillars(profile['pillars'])
+            if profile.get('hour_known') is False:
+                saved.pop('hour', None)
+            elif 'hour' not in saved:
+                derived = birth_pillars(profile)
+                if saved and all(derived.get(k) == v for k,v in saved.items()):
+                    return derived
+            if saved:
+                return saved
+        except Fault:
+            pass
+    return birth_pillars(profile)
+
+
+def session_row(con, account, sid, all_users=False):
+    sql = SESSION_SELECT + 'WHERE s.id=?'
+    args = (sid,) if all_users else (sid, account)
+    row = con.execute(sql if all_users else sql + ' AND s.account=?', args).fetchone()
+    if row is None:
+        raise Fault(404, 'session_not_found', '找不到这个测试会话。')
+    return row
+
+
+def public_session(row):
+    return {'id': row['id'], 'account_id': row['account'], 'username': row['username'],
+            'title': row['title'], 'pillars': json.loads(row['pillars']), 'chart_source': row['chart_source'],
+            'revision': row['revision'], 'created_at': row['created_at'], 'updated_at': row['updated_at']}
+
+
+def public_turn(row):
+    result = {k: row[k] for k in ('id','session_id','client_id','user','assistant','status','revision',
+                                  'chart_source','created_at','answered_at','response_ms','error_code')}
+    for key, default in (('pillars', {}), ('citations', []), ('usage', None), ('native_input', None), ('observation', None)):
+        result[key] = json.loads(row[key]) if row[key] is not None else default
+    if row['status'] == 'running' and row['lease_until'] <= time.time():
+        result.update(status='failed', error_code='interrupted')
+    return result
+
+
+def public_anchor(row):
+    return {k: row[k] for k in ('number','session_id','turn_id','role','start','end','quote','created_at')}
+
+
+def public_comment(row):
+    return {k: row[k] for k in ('id','session_id','turn_id','content','created_at')} | {'refs': json.loads(row['refs'])}
+
+
+def list_sessions(con, account, *, all_users=False, cursor=None, limit=30):
+    try:
+        limit = int(limit)
+        boundary = int(cursor) if cursor is not None else 2**63 - 1
+        if not 1 <= limit <= 100 or not 0 < boundary <= 2**63 - 1:
+            raise ValueError
+    except (ValueError, TypeError):
+        raise Fault(422, 'invalid_page', '分页参数无效。') from None
+    where = 'WHERE s.seq<?' if all_users else 'WHERE s.seq<? AND s.account=?'
+    args = (boundary,) if all_users else (boundary, account)
+    rows = con.execute(SESSION_SELECT + where + ' ORDER BY s.seq DESC LIMIT ?', (*args, limit+1)).fetchall()
+    return {'sessions': [public_session(r) for r in rows[:limit]],
+            'next_cursor': str(rows[limit-1]['seq']) if len(rows) > limit else None}
+
+
+def get_session(con, account, sid, *, all_users=False):
+    row = session_row(con, account, sid, all_users)
+    return {'session': public_session(row),
+            'turns': [public_turn(r) for r in con.execute('SELECT * FROM lab_turns WHERE session_id=? ORDER BY seq',(sid,))],
+            'anchors': [public_anchor(r) for r in con.execute('SELECT * FROM lab_anchors WHERE session_id=? ORDER BY number',(sid,))],
+            'comments': [public_comment(r) for r in con.execute('SELECT * FROM lab_comments WHERE session_id=? ORDER BY seq',(sid,))]}
+
+
+def create_session(con, account, body=None):
+    body = body or {}
+    title = checked_text(body.get('title', '新测试会话'), 160).strip()
+    sid = str(uuid.uuid4())
+    with con:
+        con.execute('BEGIN IMMEDIATE')
+        profile_raw = con.execute('SELECT profile FROM accounts WHERE id=?', (account,)).fetchone()
+        if profile_raw is None:
+            raise Fault(401, 'session_expired', '请重新登录。')
+        profile = json.loads(profile_raw[0]) if profile_raw[0] else None
+        original = saved_pillars(profile)
+        if profile and original:
+            profile['pillars'] = original
+        pillars = normalize_pillars(body['pillars']) if 'pillars' in body else original
+        source = ('saved_profile' if original == pillars else 'manual') if pillars else 'empty'
+        now = db.stamp()
+        con.execute('INSERT INTO lab_sessions(id,account,title,base_profile,pillars,chart_source,created_at,updated_at) '
+                    'VALUES(?,?,?,?,?,?,?,?)', (sid,account,title,encoded(profile),encoded(pillars),source,now,now))
+        return get_session(con, account, sid)
+
+
+def clear_expired(con, sid):
+    con.execute("UPDATE lab_turns SET status='failed',error_code='interrupted',attempt=NULL,lease_until=NULL "
+                "WHERE session_id=? AND status='running' AND lease_until<=?", (sid,int(time.time())))
+
+
+def recover_attempts(con):
+    """The single service process calls this after successfully binding its listener."""
+    con.execute("UPDATE lab_turns SET status='failed',error_code='interrupted',attempt=NULL,lease_until=NULL "
+                "WHERE status='running'")
+
+
+def assert_idle(con, sid):
+    clear_expired(con, sid)
+    if con.execute("SELECT 1 FROM lab_turns WHERE session_id=? AND status='running'", (sid,)).fetchone():
+        raise Fault(409, 'session_busy', '该会话正在生成回答，请稍后再试。')
+
+
+def update_chart(con, account, sid, body):
+    pillars = normalize_pillars(body.get('pillars'))
+    with con:
+        con.execute('BEGIN IMMEDIATE')
+        row = session_row(con, account, sid)
+        if json.loads(row['pillars']) != pillars:
+            assert_idle(con, sid)
+            profile = json.loads(row['base_profile'])
+            source = ('saved_profile' if saved_pillars(profile) == pillars else 'manual') if pillars else 'empty'
+            con.execute('UPDATE lab_sessions SET pillars=?,chart_source=?,revision=revision+1,updated_at=? WHERE id=?',
+                        (encoded(pillars),source,db.stamp(),sid))
+        return get_session(con, account, sid)
+
+
+def chart_input(profile, pillars, source, zone, now):
+    if not pillars:
+        return (profile if source == 'saved_profile' else None), None, None
+    active = (dict(profile) if source == 'saved_profile' and profile else {}) | {
+        'pillars': pillars, 'hour_known': 'hour' in pillars}
+    if 'hour' not in pillars:
+        return active, None, None
+    native = {'schema':'core-yongshen-input-0.1','input_origin':'external_pillars','pillars':pillars,'samples':[]}
+    if source != 'saved_profile' or birth_pillars(profile) != pillars:
+        return active, native, None
+    flow = civil_pillars(now.astimezone(zone))
+    schedule = luck_periods.timeline(active, now)
+    if not (flow and schedule):
+        return active, native, None
+    current = schedule['current']
+    flow['luck'] = current['pillar'] if current else None
+    native['samples'].append({'at':db.stamp(now.timestamp()),'pillars':flow})
+    local = now.astimezone(zone)
+    # A short upper bound also covers civil clock transitions. Near such a change,
+    # check each minute (current IANA civil transitions are minute-aligned).
+    next_minute = now.replace(second=0,microsecond=0) + timedelta(minutes=1)
+    end = now + timedelta(minutes=5)
+    for i in range(5):
+        boundary = next_minute + timedelta(minutes=i)
+        wall = boundary.astimezone(zone)
+        if wall.utcoffset() != local.utcoffset() or wall.date()!=local.date() or (wall.hour+1)//2 != (local.hour+1)//2:
+            end = min(end, boundary)
+            break
+    for kind in ('year','month'):
+        end = min(end, datetime.fromtimestamp(reading_context.TERM_TIMES[reading_context.calendar_periods(now)[kind][2]], timezone.utc))
+    end = min(end, datetime.fromisoformat(current['ends_before'] if current else schedule['first_starts_at']))
+    return active, native, {'timezone':zone.key,'valid_until':db.stamp(end.timestamp())}
+
+
+def test_memory(con, sid, revision, before):
+    rows = con.execute("SELECT user,assistant,created_at,answered_at FROM lab_turns WHERE session_id=? AND revision=? "
+                       "AND status='completed' AND seq<? ORDER BY seq DESC LIMIT 40", (sid,revision,before))
+    pairs = []
+    used = 0
+    for row in rows:
+        pair = [{'role':role,'content':value,'at':at,'thread':sid,'is_current':True} for role,value,at in (
+            ('user',row['user'],row['created_at']), ('assistant',row['assistant'],row['answered_at']))]
+        cost = sum(len(m['content']) + 96 for m in pair)
+        if used + cost > 48000 and pairs:
+            break
+        used += cost
+        pairs.append(pair)
+    return {'archive': [message for pair in reversed(pairs) for message in pair]}
+
+
+def send_turn(con, account, sid, body, *, check_access=None):
+    content = checked_text(body.get('content'), 6000).strip()
+    client = identity_key(body, required=True)
+    try:
+        zone = ZoneInfo(body.get('timezone', 'Asia/Shanghai'))
+    except (ZoneInfoNotFoundError, ValueError, TypeError):
+        raise Fault(422, 'invalid_timezone', '观测时区无效。') from None
+    attempt = str(uuid.uuid4())
+    with con:
+        con.execute('BEGIN IMMEDIATE')
+        if check_access:
+            check_access(con)
+        session = session_row(con, account, sid)
+        prior = con.execute('SELECT * FROM lab_turns WHERE session_id=? AND client_id=?', (sid,client)).fetchone()
+        if prior:
+            if prior['user'] != content:
+                raise Fault(409, 'client_conflict', '同一发送标识已经用于其他内容。')
+            if prior['status'] == 'completed':
+                return public_turn(prior)
+            if prior['revision'] != session['revision']:
+                raise Fault(409, 'chart_changed', '当时的命盘已更新，请作为新消息发送。')
+        assert_idle(con, sid)
+        if prior and con.execute('SELECT 1 FROM lab_turns WHERE session_id=? AND seq>? LIMIT 1',
+                                 (sid,prior['seq'])).fetchone():
+            raise Fault(409, 'turn_superseded', '后续轮次已经开始，请作为新消息发送。')
+        now = datetime.now(timezone.utc)
+        profile, native, observation = chart_input(json.loads(session['base_profile']), json.loads(session['pillars']),
+                                                  session['chart_source'], zone, now)
+        tid = prior['id'] if prior else str(uuid.uuid4())
+        deadline = int(now.timestamp()) + LEASE_SECONDS
+        if prior:
+            con.execute("UPDATE lab_turns SET status='running',attempt=?,lease_until=?,error_code=NULL,"
+                        "native_input=?,observation=? WHERE id=?",
+                        (attempt,deadline,encoded(native),encoded(observation),tid))
+        else:
+            con.execute("INSERT INTO lab_turns(id,session_id,client_id,user,status,attempt,lease_until,revision,chart_source,"
+                        "pillars,native_input,observation,created_at) VALUES(?,?,?,?,'running',?,?,?,?,?,?,?,?)",
+                        (tid,sid,client,content,attempt,deadline,session['revision'],session['chart_source'],session['pillars'],
+                         encoded(native),encoded(observation),db.stamp(now.timestamp())))
+        con.execute("UPDATE lab_sessions SET updated_at=?,title=CASE WHEN title='新测试会话' THEN ? ELSE title END WHERE id=?",
+                    (db.stamp(now.timestamp()),content[:32],sid))
+        seq = con.execute('SELECT seq FROM lab_turns WHERE id=?',(tid,)).fetchone()[0]
+        memory = test_memory(con,sid,session['revision'],seq)
+    started = time.monotonic()
+    try:
+        with usage_meter.capture_usage() as meter:
+            text, citations = advisory.answer(content, memory, profile, native, observation_context=observation,
+                                             username=session['username'])
+            if isinstance(text, shape_knowledge.MechanismRequest):
+                text, citations = shape_knowledge.explain(text.topic, content), []
+            if not isinstance(text, str) or not text.strip():
+                raise Fault(502, 'empty_answer', '模型没有返回正文，请重试。')
+        with con:
+            con.execute('BEGIN IMMEDIATE')
+            if check_access:
+                check_access(con)
+            session_row(con, account, sid)
+            at = db.stamp()
+            written = con.execute("UPDATE lab_turns SET assistant=?,citations=?,usage=?,answered_at=?,response_ms=?,"
+                                  "status='completed',attempt=NULL,lease_until=NULL WHERE id=? AND attempt=?",
+                                  (text,encoded(citations),encoded(meter.summary()),at,round((time.monotonic()-started)*1000),tid,attempt))
+            if written.rowcount != 1:
+                raise Fault(409, 'turn_replaced', '此轮已被重试，请刷新。')
+            con.execute('UPDATE lab_sessions SET updated_at=? WHERE id=?', (at,sid))
+            return public_turn(con.execute('SELECT * FROM lab_turns WHERE id=?',(tid,)).fetchone())
+    except Exception as error:
+        with con:
+            con.execute("UPDATE lab_turns SET status='failed',error_code=?,attempt=NULL,lease_until=NULL WHERE id=? AND attempt=?",
+                        (error.code if isinstance(error, Fault) else 'generation_failed',tid,attempt))
+        raise
+
+
+def owned_turn(con, account, sid, tid):
+    session_row(con, account, sid)
+    if not isinstance(tid, str):
+        raise Fault(422, 'invalid_turn', '请指定一轮测试对话。')
+    turn = con.execute('SELECT * FROM lab_turns WHERE session_id=? AND id=?', (sid,tid)).fetchone()
+    if turn is None:
+        raise Fault(404, 'turn_not_found', '找不到这轮测试对话。')
+    return turn
+
+
+def add_anchor(con, account, sid, body):
+    client = identity_key(body)
+    role = body.get('role')
+    start, end, quote = body.get('start'), body.get('end'), body.get('quote')
+    if role not in ('user','assistant') or type(start) is not int or type(end) is not int or not 0 <= start < end:
+        raise Fault(422, 'invalid_selection', '请选择同一条消息内的文字。')
+    if not isinstance(quote,str) or not quote:
+        raise Fault(422,'invalid_selection','没有选取文字。')
+    with con:
+        con.execute('BEGIN IMMEDIATE')
+        turn = owned_turn(con,account,sid,body.get('turn_id'))
+        data = (turn[role] or '').encode('utf-16-le')
+        try:
+            if end > len(data)//2 or data[2*start:2*end].decode('utf-16-le') != quote:
+                raise ValueError
+        except (ValueError, UnicodeError):
+            raise Fault(422, 'invalid_selection', '选区和原文不一致，请重新选择。') from None
+        if client:
+            existing = con.execute('SELECT * FROM lab_anchors WHERE session_id=? AND client_id=?',(sid,client)).fetchone()
+            if existing:
+                if (existing['turn_id'],existing['role'],existing['start'],existing['end']) != (turn['id'],role,start,end):
+                    raise Fault(409,'client_conflict','此标注标识已使用。')
+                return public_anchor(existing)
+        existing = con.execute('SELECT * FROM lab_anchors WHERE session_id=? AND turn_id=? AND role=? AND start=? AND end=?',
+                               (sid,turn['id'],role,start,end)).fetchone()
+        if existing:
+            return public_anchor(existing)
+        number = con.execute('SELECT coalesce(max(number),0)+1 FROM lab_anchors WHERE session_id=?',(sid,)).fetchone()[0]
+        at = db.stamp()
+        con.execute('INSERT INTO lab_anchors(session_id,number,turn_id,role,start,end,quote,client_id,created_at) '
+                    'VALUES(?,?,?,?,?,?,?,?,?)',(sid,number,turn['id'],role,start,end,quote,client,at))
+        con.execute('UPDATE lab_sessions SET updated_at=? WHERE id=?',(at,sid))
+        return public_anchor(con.execute('SELECT * FROM lab_anchors WHERE session_id=? AND number=?',(sid,number)).fetchone())
+
+
+def add_comment(con, account, sid, body):
+    text = checked_text(body.get('content'), 16000)
+    refs = body.get('refs', [])
+    client = identity_key(body)
+    if not isinstance(refs,list) or len(refs)>256 or any(type(n) is not int or not 0<n<2**63 for n in refs):
+        raise Fault(422,'invalid_refs','请使用本测试会话内的标注序号。')
+    refs = list(dict.fromkeys(refs))
+    with con:
+        con.execute('BEGIN IMMEDIATE')
+        turn = owned_turn(con,account,sid,body.get('turn_id'))
+        if refs:
+            params = ','.join('?' for _ in refs)
+            count = con.execute('SELECT count(*) FROM lab_anchors WHERE session_id=? AND number IN ('+params+')',
+                                (sid,*refs)).fetchone()[0]
+            if count != len(refs):
+                raise Fault(422,'invalid_refs','引用的标注在本会话中不存在。')
+        if client:
+            existing = con.execute('SELECT * FROM lab_comments WHERE session_id=? AND client_id=?',(sid,client)).fetchone()
+            if existing:
+                if (existing['turn_id'],existing['content'],json.loads(existing['refs'])) != (turn['id'],text,refs):
+                    raise Fault(409,'client_conflict','此评注标识已使用。')
+                return public_comment(existing)
+        cid, at = str(uuid.uuid4()), db.stamp()
+        con.execute('INSERT INTO lab_comments(id,session_id,turn_id,content,refs,client_id,created_at) VALUES(?,?,?,?,?,?,?)',
+                    (cid,sid,turn['id'],text,encoded(refs),client,at))
+        con.execute('UPDATE lab_sessions SET updated_at=? WHERE id=?',(at,sid))
+        return public_comment(con.execute('SELECT * FROM lab_comments WHERE id=?',(cid,)).fetchone())
