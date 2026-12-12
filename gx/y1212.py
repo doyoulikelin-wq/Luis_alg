@@ -143,7 +143,25 @@ def number(x):
     return round(float(x), 9)
 
 
+def preference_facts(labels):
+    """Build all H2 predicates from the currently present gods, including aggregate wealth."""
+    f = {}
+    for g in GODS:
+        for d in '喜忌':
+            f[g+d] = None if labels.get(g)=='待核' else labels.get(g)==d
+    wealth = MONEY.intersection(labels)
+    if wealth and all(f[g+'忌'] for g in wealth):
+        f['财忌'] = True
+    elif not wealth or any(f[g+'喜'] for g in wealth):
+        f['财忌'] = False
+    return f
+
+
 def scores(p):
+    return _evaluate(p)[:2]
+
+
+def _evaluate(p):
     """H1-H3 are research proxies, not published model facts. Use exact arithmetic for all signs."""
     _, slots = gx.validate_and_normalize_pillars(p)
     dm, month = p[2][0], p[1][1]
@@ -192,13 +210,7 @@ def scores(p):
         flag = preference(5)
         polarity[g] = {'干':stem,'K3':preference(3),'K5':flag,'K7':preference(7),
                        'actions':{r['name']:[r['rank'],bottom[r['id']],number(r['delta_J'])] for r in a}}
-        for direction in '喜忌':
-            f[g+direction] = (flag==direction if flag!='待核' else None) if g in seen else False
-    present_money = MONEY & seen
-    if present_money and all(f[g+'忌'] is True for g in present_money):
-        f['财忌'] = True
-    elif not present_money or any(f[g+'喜'] for g in present_money):
-        f['财忌'] = False
+    f.update(preference_facts({g:polarity[g]['K5'] for g in seen}))
     row = []
     kill = gods.index('七杀')
     food, resource = ('食神',), ('正印','偏印')
@@ -246,7 +258,7 @@ def scores(p):
                                生扶占比=number(s['rho'])) for s in states],
                   amounts={g:[number(base['u'][i]),number(base['h'][i]),number(external['h'][i])] for i,g in enumerate(gods)},
                   day_retained=number(trace['day_retained']),
-                  top5=[r['name'] for r in actions if r['rank']<=5])
+                  top5=[r['name'] for r in actions if r['rank']<=5]),actions,base,trace
 
 
 def review(p, gender, *, numeric=True):
