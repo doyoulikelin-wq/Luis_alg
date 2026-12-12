@@ -299,6 +299,9 @@ function showChart() {
   for (const [key,label] of Object.entries(columns)) {
     const group = el('span','pillar'); group.append(el('small','',label),document.createTextNode(p[key] || '未知')); box.append(group);
   }
+  if (current().chart_source === 'manual' && !readOnly()) {
+    box.append(el('span','pillar',({male:'男命',female:'女命'})[current().gender] || '性别未知'));
+  }
 }
 function setTurn(id, {toChat = false, toComments = false} = {}) {
   if (!state.detail?.turns.some(t => t.id === id)) return;
@@ -804,7 +807,7 @@ for (const key of pillarKeys) {
   chartForm.elements[key].addEventListener('change',()=>{ $('chart-paste').value = ''; });
 }
 $('chart-clear').addEventListener('click',()=>{
-  fillPillars({}); $('chart-paste').value = ''; showError('chart-error','');
+  fillPillars({}); $('chart-paste').value = ''; $('manual-gender').value = ''; showError('chart-error','');
 });
 function pastedPillars() {
   const clean = $('chart-paste').value.replace(/[\s，、,。/｜|年月日时時柱：:]+/g,'');
@@ -928,6 +931,7 @@ $('edit-chart').addEventListener('click',()=>{
   birthRequest++; birthRegions = null;
   chartForm.reset();
   fillPillars(current().pillars);
+  $('manual-gender').value = current().gender || '';
   setChartMode(current().chart_source === 'birth');
   $('chart-dialog').showModal();
 });
@@ -942,7 +946,7 @@ chartForm.addEventListener('submit',event=>saveEdit(event,'chart',async sid=>{
     if (Object.keys(pillars).length && !(pillars.year && pillars.month && pillars.day)) {
       throw new Error('请选择年、月、日三柱，时柱可留空。');
     }
-    payload = {pillars};
+    payload = {pillars,gender:$('manual-gender').value};
   }
   const data = await api(pathFor(sid,'/chart'),'PUT',payload);
   installDetail(data); showNotice('本次测试八字已保存。');

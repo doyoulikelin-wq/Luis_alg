@@ -101,6 +101,30 @@ class LabBirthTest(unittest.TestCase):
             self.request(self.path+'/turns','POST',dict(content='看手填盘',client_id='same'))
             self.assertEqual(answer.call_args.args[2],dict(body,hour_known=True))
 
+    def test_manual_gender_is_scoped_to_this_revision_and_never_supplies_a_birthday(self):
+        pillars = self.request(self.path)['session']['pillars']
+        session = self.request('sessions','POST',dict(pillars=pillars,gender='male'))['session']
+        path = 'sessions/'+session['id']
+        self.assertEqual(self.request(path)['session']['gender'],'male')
+        self.assertNotIn('birth',session)
+        self.assertNotIn('gender',lab_store.get_session(self.con,'admin',session['id'],all_users=True)['session'])
+        with patch('advisory.answer',return_value=('已回答',[])) as answer:
+            for i, gender in enumerate(('male','female','')):
+                body = dict(pillars=pillars,gender=gender)
+                changed = self.request(path+'/chart','PUT',body)['session']
+                self.assertEqual(changed['revision'],session['revision']+i)
+                self.assertEqual(changed.get('gender',''),gender)
+                self.request(path+'/turns','POST',dict(content='看手填盘',client_id='manual'+str(i)))
+                _, memory, profile, native = answer.call_args.args
+                self.assertEqual(memory['archive'],[])
+                self.assertEqual(profile,dict(pillars=pillars,hour_known=True) | ({'gender':gender} if gender else {}))
+                self.assertEqual(native['samples'],[])
+        with self.assertRaises(db.Fault) as error:
+            self.request(path+'/chart','PUT',dict(pillars=pillars,gender='invalid'))
+        self.assertEqual(error.exception.status,422)
+        self.assertEqual(self.request(path)['session']['revision'],session['revision']+2)
+        self.assertEqual(self.con.execute('SELECT profile FROM accounts').fetchone()[0],self.original)
+
     def test_leap_month_unknown_hour_timezone_and_invalid_dates(self):
         lunar = self.save(calendar='lunar',year=2023,month=2,day=1,leap_month=True)
         self.assertEqual(lunar['pillars'],self.save(year=2023,month=3,day=22)['pillars'])

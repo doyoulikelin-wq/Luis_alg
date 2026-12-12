@@ -64,12 +64,14 @@ def saved_pillars(profile):
     return birth_pillars(profile)
 
 
-def chart_input(profile, pillars, source, zone, now):
+def chart_input(profile, pillars, source, zone, now, *, manual_gender=''):
     if not pillars:
         return (profile if source == 'saved_profile' else None), None, None
     has_birth = source in ('saved_profile','birth') and bool(profile)
     active = (dict(profile) if has_birth else {}) | {
         'pillars': pillars, 'hour_known': 'hour' in pillars}
+    if source == 'manual' and manual_gender:
+        active['gender'] = manual_gender
     if 'hour' not in pillars:
         return active, None, None
     native = {'schema':'core-yongshen-input-0.1','input_origin':'external_pillars','pillars':pillars,'samples':[]}

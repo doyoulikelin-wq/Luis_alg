@@ -20,6 +20,10 @@
 | 典籍依据 | [路由书目](server/classics.json) · [来源关联](materials/classic_links.json) · [检索](server/classics_search.py) | 路由 ID → 来源卡 → PDF 哈希及页码 → 阅览件 ID。对照段落库的 `id` 与 `sha`。24 条直接对应 PDF，18 条按页图来源卡指向父本。 |
 | 运行环境 | [安装脚本](server/install.sh) · [systemd](server/guigui.service) · [反向代理](server/guigui.conf) · [灵动岛](server/guigui-island.timer) | 线上服务位于 `/opt/guigui`。凭据、原件、SQLite、上传、账号和测试导出由服务器保存。公开代码将一处历史注册保留名和对应测试替换为占位值，部署前保留环境原值。 |
 
+## 当代供稿与命盘核对
+
+在资料评注中搜索 [Y1212](materials/README.md#y1212)。这份上传件可独立预览、评分和评注。资料入库和服务代码发布分开操作。核对服务时，用相同四柱在手填模式依次选男、女和未知，查看 `revision` 和交给模型的 `chart_reading.reading_notes`。宫位相同，专条随所选性别变化，未知时 `specific` 为空。评注、原文、线上文件编号和账号均保留在授权环境。
+
 ## 2026-12-12 核对基线
 
 | 检查对象 | 线上只读复核结果 |

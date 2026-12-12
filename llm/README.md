@@ -33,6 +33,12 @@ flowchart TD
 | 命的形状的机制说明、图中个人选项 | [shape_knowledge.py](../shape/shape_knowledge.py) 与 [shape_context.py](../shape/shape_context.py) |
 | 用量如何累加 | [usage_meter.py](usage_meter.py) 的 `capture_usage`、`UsageMeter.summary` |
 
+## 个人判断先核对当事人
+
+对话先确认分析对象，再从当轮命盘取排运性别。男命、女命各取通用线索和相应专条。未填时只保留通用内容，不从旧盘或称呼猜测。App 的完整档案要求照旧。测试台直接填四柱时另选本次性别，改变它会切换命盘修订号。性别本身不足以补出生日、地点或大运。
+
+本命解读（`chart`）把 [Y1212 当代资料索引](../materials/README.md#y1212)放在 `chart_reading.reading_notes` 中。单查流日和单查 GX 排名不附整份索引。日干阴阳决定十二宫顺逆，排运性别只筛该资料的解释分支。身强弱、喜忌和制化要另有依据。用[同盘分支测试](../server/test_reading_notes.py)和[对话回归](../server/test_chart_dialogue.py)核对模型收到的字段。
+
 ## 网页与 iOS 怎样传入事实
 
 | 环节 | iOS | 网页调试台 |

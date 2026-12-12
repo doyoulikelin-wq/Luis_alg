@@ -125,6 +125,14 @@ def normalize_pillars(raw):
     return result
 
 
+def manual_profile(body):
+    # A manually selected chart has no birthday or place, even if it matches the account.
+    gender = body.get('gender', '')
+    if gender not in ('', 'male', 'female'):
+        raise Fault(422, 'invalid_gender', '请选择本次排运性别。')
+    return {'gender': gender} if gender else None
+
+
 def civil_pillars(local):
     # Same sect-1 civil day used by CalendarResources/guigui-calendar.js: 23:00 opens the next day.
     periods = reading_context.calendar_periods(local)
@@ -237,7 +245,10 @@ def get_session(con, account, sid, *, all_users=False):
     session = public_session(row)
     if row['account'] == account and row['birth_profile']:
         birth = json.loads(row['birth_profile'])
-        session['birth'] = {k:birth[k] for k in lab_birth.FORM}
+        if row['chart_source'] == 'manual':
+            session['gender'] = birth['gender']
+        else:
+            session['birth'] = {k:birth[k] for k in lab_birth.FORM}
     return {'session': session,
             'turns': [public_turn(r) for r in con.execute('SELECT * FROM lab_turns WHERE session_id=? ORDER BY seq',(sid,))],
             'anchors': [public_anchor(r) for r in con.execute('SELECT * FROM lab_anchors WHERE session_id=? ORDER BY number',(sid,))],
@@ -259,10 +270,11 @@ def create_session(con, account, body=None):
             profile['pillars'] = original
         pillars = normalize_pillars(body['pillars']) if 'pillars' in body else original
         source = ('manual' if 'pillars' in body else 'saved_profile') if pillars else 'empty'
+        manual = manual_profile(body) if source == 'manual' else None
         now = activity_time()
-        con.execute('INSERT INTO lab_sessions(id,account,title,base_profile,pillars,chart_source,created_at,updated_at,latest_activity) '
-                    'VALUES(?,?,?,?,?,?,?,?,?)', (sid,account,title,encoded(profile),encoded(pillars),source,now,now,
-                                                 encoded({'type':'created'})))
+        con.execute('INSERT INTO lab_sessions(id,account,title,base_profile,birth_profile,pillars,chart_source,created_at,updated_at,latest_activity) '
+                    'VALUES(?,?,?,?,?,?,?,?,?,?)', (sid,account,title,encoded(profile),encoded(manual) if manual else None,
+                                                    encoded(pillars),source,now,now,encoded({'type':'created'})))
         return get_session(con, account, sid)
 
 
@@ -297,15 +309,16 @@ def update_title(con, account, sid, body):
 def update_chart(con, account, sid, body):
     if 'birth' in body and 'pillars' in body:
         raise Fault(422, 'invalid_chart', '请只选择一种排盘方式。')
-    birth = lab_birth.test_profile(body['birth']) if 'birth' in body else None
-    if birth:
+    if 'birth' in body:
+        birth = lab_birth.test_profile(body['birth'])
+        source = 'birth'
         pillars = birth_pillars(birth)
         if not pillars:
             raise Fault(422, 'invalid_birth', '出生地当地时间不存在或有歧义，请核对时分。')
     else:
         pillars = normalize_pillars(body.get('pillars'))
-    # Matching pillars alone never identify a birthday, place or direction of luck.
-    source = 'birth' if birth else ('manual' if pillars else 'empty')
+        source = 'manual' if pillars else 'empty'
+        birth = manual_profile(body) if pillars else None
     with con:
         con.execute('BEGIN IMMEDIATE')
         row = session_row(con, account, sid)
@@ -318,12 +331,14 @@ def update_chart(con, account, sid, body):
         return get_session(con, account, sid)
 
 
-def chart_input(profile, pillars, source, zone, now):
+def chart_input(profile, pillars, source, zone, now, *, manual_gender=''):
     if not pillars:
         return (profile if source == 'saved_profile' else None), None, None
     has_birth = source in ('saved_profile','birth') and bool(profile)
     active = (dict(profile) if has_birth else {}) | {
         'pillars': pillars, 'hour_known': 'hour' in pillars}
+    if source == 'manual' and manual_gender:
+        active['gender'] = manual_gender
     if 'hour' not in pillars:
         return active, None, None
     native = {'schema':'core-yongshen-input-0.1','input_origin':'external_pillars','pillars':pillars,'samples':[]}
@@ -434,9 +449,11 @@ def send_turn(con, account, sid, body, *, check_access=None):
                                  (sid,prior['seq'])).fetchone():
             raise Fault(409, 'turn_superseded', '后续轮次已经开始，请作为新消息发送。')
         now = datetime.now(timezone.utc)
-        raw_profile = session['birth_profile'] if session['chart_source'] == 'birth' else session['base_profile']
-        profile, native, observation = chart_input(json.loads(raw_profile), json.loads(session['pillars']),
-                                                  session['chart_source'], zone, now)
+        source = session['chart_source']
+        raw_profile = session['base_profile'] if source == 'saved_profile' else session['birth_profile']
+        selected = json.loads(raw_profile) if raw_profile else {}
+        profile, native, observation = chart_input(selected, json.loads(session['pillars']), source, zone, now,
+                                                  manual_gender=selected.get('gender','') if source == 'manual' else '')
         tid = prior['id'] if prior else str(uuid.uuid4())
         deadline = int(now.timestamp()) + LEASE_SECONDS
         if prior:

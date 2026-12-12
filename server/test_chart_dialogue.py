@@ -57,6 +57,22 @@ class ChartDialogueTests(unittest.TestCase):
         self.history += [{'role':'user', 'content':question}, {'role':'assistant', 'content':result}]
         return self.prompts[-1]
 
+    def test_contemporary_references_follow_the_selected_chart_without_creating_citations(self):
+        for stream, gender in ((True, 'female'), (False, 'male'), (False, None)):
+            with self.subTest(stream=stream, gender=gender):
+                profile = dict(PROFILE, gender=gender)
+                data = self.turn('从我的八字看相处方式', '先看日支与月支的关系。', focus=['chart'],
+                                 stream=stream, profile=profile)
+                facts = data['chart_reading']
+                self.assertEqual(facts['natal'].get('gender'), gender)
+                refs = facts['reading_notes']
+                self.assertEqual(refs['source'], 'Y1212')
+                self.assertEqual(refs['scope'], gender or 'unknown')
+                self.assertEqual('日刃' in refs['specific'].get('G05', ''), gender == 'female')
+                self.assertFalse(data['evidence'])
+        flow = self.turn('今天的日柱是什么', '以当天干支为准。', focus=['day'])
+        self.assertNotIn('reading_notes', flow['chart_reading'])
+
     def test_detailed_reading_replaces_the_canned_intro_even_with_a_previous_favorable_reply(self):
         old = '按你的本命四柱，喜用为木、火共同需要。'
         self.history = [{'role':'user', 'content':'我的喜用是什么？'}, {'role':'assistant', 'content':old}]

@@ -209,6 +209,8 @@ def build(profile, focuses, *, flow=None, observed_at=None, now=None):
     result.update(status='ready', natal={'pillars':natal, 'day_master':natal['day']['stem'],
                   'month_command':month_command, 'day_master_element_roots':roots,
                   'month_hidden_stems_visible_at':revealed, 'interactions':_interactions(positions)})
+    if profile.get('gender') in ('male', 'female'):
+        result['natal']['gender'] = profile['gender']
     if not known:
         result['limits'].append('时柱未知；三柱按出生日期白天排定。晚子时或交节附近可能改动日柱或年月柱。')
 

@@ -121,7 +121,7 @@
   </form></dialog>
   <dialog id="chart-dialog" aria-labelledby="chart-heading"><form id="chart-form" autocomplete="off">
     <div class="dialog-head"><h2 id="chart-heading">调整测试八字</h2><button class="plain" type="button" data-close="chart-dialog" aria-label="关闭">×</button></div>
-    <p class="muted">只调整本次测试。换盘后从新盘开始对话，保留原有轮次和评注。</p>
+    <p class="muted">只调整本次测试。换盘或更改排运性别后重新开始对话，保留原有轮次和评注。</p>
     <div class="scope-tabs" role="group" aria-label="录入方式">
       <button id="chart-manual-mode" type="button" aria-pressed="true">直接填八字</button>
       <button id="chart-birth-mode" type="button" aria-pressed="false">按出生信息排盘</button>
@@ -130,6 +130,7 @@
       <label>年柱<select name="year"></select></label><label>月柱<select name="month"></select></label>
       <label>日柱<select name="day"></select></label><label>时柱<select name="hour"></select></label>
       <label class="chart-wide">也可输入或粘贴整组八字<input id="chart-paste" placeholder="例如 庚辰 壬午 戊申 癸亥" maxlength="64"></label>
+      <label class="chart-wide">本次排运性别<select id="manual-gender"><option value="">未知</option><option value="male">男</option><option value="female">女</option></select></label>
     </fieldset>
     <fieldset id="chart-birth" class="chart-fields" hidden disabled>
       <label>历法<select id="birth-calendar"><option value="solar">阳历（公历）</option><option value="lunar">阴历（农历）</option></select></label>
