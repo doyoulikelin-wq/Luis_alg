@@ -24,11 +24,18 @@ class ShapeContextParity(unittest.TestCase):
         self.assertEqual(list(shape_context.birth_chart(self.profile)[1].values()), self.fixture["pillars"])
         for link in self.fixture["matches"]:
             with self.subTest(**link):
+                # The App sends only the identifiers. Compare the independently rebuilt
+                # server answer against what the renderer actually showed for that pair.
+                fields = {k:link[k] for k in ("layer", "pillar", "channel", "target_slot")}
                 payload = dict(version=2, mode="explicit", profile_revision="fixture", screen="compare",
-                               observed_at=self.fixture["observed_at"], timezone=self.fixture["timezone"], **link)
+                               observed_at=self.fixture["observed_at"], timezone=self.fixture["timezone"], **fields)
                 selected = shape_context.validate(payload, self.profile, "fixture")
                 self.assertEqual(selected, payload)
-                self.assertIn("本命落点", shape_context.describe("为什么这个核亮", selected, self.profile))
+                prompt = "为我解答这个信息。"
+                self.assertTrue(shape_context.asks_reading(prompt, selected))
+                answer = shape_context.describe(prompt, selected, self.profile)
+                self.assertIn(link["sentence"].rstrip("。"), answer)
+                self.assertIn("本命落点是" + link["target"] + "核", answer)
                 with self.assertRaises(Fault) as invalid:
                     shape_context.validate({**payload, "target_slot": (payload["target_slot"] + 2) % 8},
                                            self.profile, "fixture")

@@ -46,7 +46,7 @@ def shift_months(moment, months):
 _NOT_SUPPLIED = object()
 
 
-def timeline(profile, now, *, expected_luck=_NOT_SUPPLIED):
+def timeline(profile, now, *, expected_luck=_NOT_SUPPLIED, resolved_birth=None):
     """Derive the period boundaries; corroborate the app's current pillar when supplied."""
     from reading_context import TERM_TIMES, calendar_periods
     if (not isinstance(profile, dict) or profile.get('hour_known') is not True
@@ -54,10 +54,14 @@ def timeline(profile, now, *, expected_luck=_NOT_SUPPLIED):
         return None
     try:
         local_zone = ZoneInfo(profile['birth_timezone'])
-        birth = datetime.combine(birth_date(profile), datetime.min.time()).replace(
-            hour=profile['hour'], minute=profile['minute'], tzinfo=local_zone)
-        if birth.replace(fold=1).utcoffset() != birth.utcoffset():
-            return None
+        # A saved shape uses the same first occurrence as Calendar.date(from:).
+        # General readings without a resolved instant still reject ambiguous wall times.
+        birth = resolved_birth
+        if birth is None:
+            birth = datetime.combine(birth_date(profile), datetime.min.time()).replace(
+                hour=profile['hour'], minute=profile['minute'], tzinfo=local_zone)
+            if birth.replace(fold=1).utcoffset() != birth.utcoffset():
+                return None
         china = birth.astimezone(BEIJING)
         if china.astimezone(local_zone).replace(tzinfo=None) != birth.replace(tzinfo=None) or birth > now:
             return None

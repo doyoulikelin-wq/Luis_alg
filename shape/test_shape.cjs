@@ -64,8 +64,10 @@ for (const [index,layer] of temporal.layers.entries()) {
     for (let axis=0; axis<3; axis++)
       assert.equal(slice.points[point*3+axis], full[point*18+axis]);
   for (const link of meta.links) {
-    assert.ok(engine.ShapeInfluence.describe(layer, link).caption.length);
-    matches.push({layer:layer.id, pillar:layer.pillar, channel:link.channel, target_slot:link.targetSlot});
+    const shown = engine.ShapeInfluence.describe(layer, link);
+    assert.ok(shown.caption.length);
+    matches.push({layer:layer.id, pillar:layer.pillar, channel:link.channel, target_slot:link.targetSlot,
+                  sentence:shown.sentence, target:shown.target});
   }
 }
 const sample = {birth:input.birth, gender:input.gender, timezone:input.observationZone,

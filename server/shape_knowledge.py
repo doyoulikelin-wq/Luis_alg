@@ -52,7 +52,7 @@ def other_science_question(question):
     return bool(other and not product)
 
 
-def classify(question, *, previous_mechanism=False, in_shape_context=False):
+def classify(question, *, previous_mechanism=False, in_shape_context=False, personal_reading=False):
     """Return a billable explanation topic, or None for a personal/ordinary chat turn."""
     q = unicodedata.normalize('NFKC', question or '').lower().strip()
     if not q or DECLINE.search(q) or text_task(q) or other_science_question(q):
@@ -61,6 +61,11 @@ def classify(question, *, previous_mechanism=False, in_shape_context=False):
     technical = bool(METHOD.search(q))
     science = bool(SCIENCE.search(q))
     math = bool(MATH.search(q))
+    # “这张图是什么意思” with a verified selection is a personal reading.
+    # Keep actual questions about the method on the shared explanation budget.
+    if personal_reading and not (technical or science or math or
+                                 re.search(r'长短|长度|弧长|粒子.{0,7}(?:多少|疏密)|同八字|同一八字|双胞胎|为何是三维|生成过程|背后', q)):
+        return None
     in_context = previous_mechanism or in_shape_context
     if not (technical or science) and re.search(r'我的(?:这张)?(?:命核|星图|吸引子|命的形状).{0,6}(?:颜色|亮|运势|喜|是什么五行)|(?:怎么|如何|怎样)(?:打开|返回|旋转|放大|暂停|切换|拖动|缩放)', q):
         return None
@@ -76,7 +81,8 @@ def classify(question, *, previous_mechanism=False, in_shape_context=False):
         return None
     standalone_method = re.fullmatch(r'(?:那|具体|请问|请|再)?(?:它是)?(?:怎么算的|怎么计算的|用什么算法|依据是什么|怎么生成的|什么原理|算法原理|底层算法|具体算法|能展开吗|讲下原理|怎么推导的)[呢吗呀啊？?。! ]*', q)
     short_challenge = re.fullmatch(r'(?:那|这|它)?(?:有(?:什么)?(?:科学)?(?:依据|证据)|真的?靠谱吗|准不准|能证明吗|科学吗|怎么验证)[呢吗呀啊？?。! ]*', q)
-    related_followup = in_context and (deictic or short_followup or standalone_method or short_challenge or math)
+    related_followup = (in_shape_context and technical) or (in_context and (
+        deictic or short_followup or standalone_method or short_challenge or math))
     encoded_bazi = re.search(r'八字.{0,16}(?:粒子|轨迹|曲线|三维)|(?:粒子|轨迹|曲线|三维).{0,16}八字|流盘.{0,8}(?:轨迹|形状|驱动)', q)
     direct = bool(DIRECT.search(q))
     subject = named or (math and CONTEXT.search(q)) or encoded_bazi or related_followup

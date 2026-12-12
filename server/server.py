@@ -150,11 +150,12 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 selected=shape
                 if 'shape_context' not in body and shape_context.refers_to_history(question):
                     selected=db.prior_shape(con,thread,revision)
-                topic=None if shape_context.asks_element_origin(question,selected) else shape_knowledge.classify(
-                                               question, previous_mechanism=db.last_mechanism(con,thread),
-                                               in_shape_context=shape_context.asks_about_model(question,selected))
-                read_shape=(not topic and not shape_knowledge.text_task(question) and
-                            not shape_knowledge.other_science_question(question) and shape_context.asks_reading(question,selected))
+                read_shape=(not shape_knowledge.text_task(question) and not shape_knowledge.other_science_question(question)
+                            and shape_context.asks_reading(question,selected))
+                topic=None if read_shape and shape_context.personal_detail(question,selected) else shape_knowledge.classify(
+                    question, previous_mechanism=db.last_mechanism(con,thread),
+                    in_shape_context=shape_context.asks_about_model(question,selected),
+                    personal_reading=read_shape and selected is not None)
                 now=db.stamp();uid=prior[0]['id'] if prior else str(uuid.uuid4())
                 if not prior:
                     con.execute("INSERT INTO messages VALUES (?,?,?,'user',?,'[]',?)",(uid,thread,client,question,now))
