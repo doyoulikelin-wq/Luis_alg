@@ -49,6 +49,7 @@ async function api(path, method = 'GET', body) {
   if (!res.ok) {
     const err = new Error(data.error?.message || ('请求失败（' + res.status + '）。'));
     err.status = res.status;
+    err.code = data.error?.code;
     if (res.status === 401 && state.user && !['/login', '/register', '/logout'].includes(path)) signedOut();
     throw err;
   }
@@ -65,7 +66,7 @@ function showError(id, message) {
 function switchAuth(registering) {
   state.registering = registering;
   $('auth-title').textContent = registering ? '注册测试账号' : '登录调试台';
-  $('auth-intro').textContent = registering ? '注册癸癸账号后即可开始测试和评注。' : '使用已有的癸癸账号进入测试工作区。';
+  $('auth-intro').textContent = registering ? '调试台和癸癸 App 共用账号。已在 App 注册？请直接返回登录。' : '使用癸癸 App 的手机号、用户名和密码登录，无需重复注册。';
   $('auth-submit').textContent = registering ? '注册并进入' : '登录';
   $('auth-switch-label').textContent = registering ? '已有账号？' : '还没有账号？';
   $('auth-switch').textContent = registering ? '返回登录' : '注册账号';
@@ -734,7 +735,10 @@ $('main-nav').addEventListener('click',event=>{
   if (state.area !== button.dataset.area) switchArea(button.dataset.area);
   else if (state.area === 'chat' && !state.writing && !state.loading) loadSessions();
 });
-$('auth-switch').addEventListener('click',()=>switchAuth(!state.registering));
+$('auth-switch').addEventListener('click',()=>{
+  switchAuth(!state.registering);
+  if (!state.registering && $('phone').value && $('username').value) $('password').focus();
+});
 $('auth-form').addEventListener('submit',async(event)=>{
   event.preventDefault(); const registering = state.registering;
   const payload = {phone:$('phone').value.trim(),username:$('username').value.trim(),password:$('password').value};
@@ -743,7 +747,11 @@ $('auth-form').addEventListener('submit',async(event)=>{
     const signed = await api(registering ? '/register' : '/login','POST',payload);
     const user = signed.user || (await api('/me')).user;
     $('password').value = ''; await startUser(user);
-  } catch(e) { showError('auth-error',errorText(e)); }
+  } catch(e) {
+    showError('auth-error', registering && e.code === 'identity_in_use'
+      ? '用户名或手机号不可用。已有账号请点「返回登录」，输入原密码。首次注册请核对手机号或换个用户名。'
+      : errorText(e));
+  }
   finally { $('auth-submit').disabled = $('auth-switch').disabled = false; }
 });
 $('logout').addEventListener('click',async()=>{
