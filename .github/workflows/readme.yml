@@ -14,5 +14,5 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Check every new commit
         env:
-          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BEFORE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || 'origin/main' }}
         run: python3 .githooks/check.py "$BEFORE" "$(git rev-parse HEAD)"

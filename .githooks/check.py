@@ -43,6 +43,6 @@ if __name__ == '__main__':
         for line in sys.stdin:
             ref, head, target, base = line.split()
             if target.startswith('refs/heads/'):
-                commits(base, head)
+                commits(base if target == 'refs/heads/main' else 'origin/main', head)
     else:
         commits(sys.argv[1], sys.argv[2])

@@ -67,6 +67,12 @@ def check(expected, links):
             body = data.split(b'\n\n', 1)[1].removesuffix(b'\n')
             require(all(record.get(k) == v for k, v in item.items())
                     and hashlib.sha256(body).hexdigest() == item['body_sha256'], f'摘录已变更 {mid}')
+    visible = set()
+    for wid, work in catalogue.items():
+        detail = material_works.get_work(db, 'readonly', wid)
+        require(detail['title'] == work['title'] and detail['coverage'] == work['coverage'], f'作品状态不符 {wid}')
+        visible.update(i['material']['id'] for e in detail['editions'] for i in e['items'])
+    require(visible == {row['id'] for row in files.values()}, '资料详情展示范围与归档不符')
     for table in ('lab_material_ratings', 'lab_material_comments'):
         missing = db.execute(f"SELECT count(*) FROM {table} r LEFT JOIN lab_materials m ON m.id=r.material "
                              "WHERE m.id IS NULL OR m.state!='ready'").fetchone()[0]
@@ -95,6 +101,8 @@ def check(expected, links):
                 and src['content_sha256'] == link['source_sha256']
                 and src[link['link_basis']] == f['pdf_sha256'] == receipt[f['relative_path']]['sha256']
                 and files[f['relative_path']]['id'] == link['material_id'], f'卷页或来源已变更 {pid}')
+        hits = search.exact_matches(p['quote'], f"《{entry['book']}》{entry['chapter']}", limit=8)
+        require(pid in hits, f'检索库未能按原句核引 {pid}')
         if link['link_basis'] == 'book_pdf_sha256':
             require([src['source_pdf_page']] == link['pdf_pages'], f'父本页码已变更 {pid}')
 
@@ -112,7 +120,7 @@ def check(expected, links):
                 f'线上检索记录或检索字段不符 {pid}')
         counts[kind] += 1
     require(not indexed and counts['seed'] == len(route), '检索库存在额外记录或路由数量不一致')
-    print(f'核对 {len(route)} 条路由及 {len(links["materials"])} 份 PDF，逐项匹配 {sum(counts.values())} 条检索记录', dict(counts))
+    print(f'核对 {len(route)} 条路由的原句命中及 {len(links["materials"])} 份 PDF，逐项匹配 {sum(counts.values())} 条检索记录', dict(counts))
 
 
 def program():
