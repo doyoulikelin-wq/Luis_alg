@@ -1,0 +1,12 @@
+{
+  "scene": "partners",
+  "zi_mode": "split-zi",
+  "people": [
+    {"id": "A", "birth": {"at": "2000-01-01T12:00:00+08:00", "longitude": "120", "gender": "male"}},
+    {"id": "B", "birth": {"at": "2001-02-03T15:00:00+08:00", "longitude": "120", "gender": "female"}}
+  ],
+  "timeline": [
+    {"observation": {"at": "2026-02-01T12:00:00+08:00", "longitude": "120"}, "rounds": 4},
+    {"observation": {"at": "2026-02-05T12:00:00+08:00", "longitude": "120"}, "rounds": 4}
+  ]
+}

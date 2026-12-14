@@ -1,0 +1,7 @@
+{
+  "scene": "partners",
+  "people": [
+    {"id": "甲方", "gender": "male", "pillars": ["壬子", "癸卯", "甲寅", "丙寅"]},
+    {"id": "乙方", "gender": "female", "pillars": ["辛酉", "丁酉", "乙卯", "丁亥"]}
+  ]
+}

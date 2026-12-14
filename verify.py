@@ -1,4 +1,4 @@
-"""Run all four modules in separate processes, then check their shared chart contract."""
+"""Run the offline modules in separate processes, then check their shared chart contract."""
 import json
 from pathlib import Path
 import shutil
@@ -18,6 +18,7 @@ def main():
         ("服务器和测试台", python + ["-m", "unittest", "discover", "-s", "server", "-q"]),
         ("资料目录和引文检索", python + ["-m", "unittest", "discover", "-s", "materials", "-q"]),
         ("喜用匹配", python + ["-m", "unittest", "discover", "-s", "gx/tests", "-q"]),
+        ("双人匹配与多人动力学", python + ["-m", "unittest", "discover", "-s", "matching/tests", "-q"]),
         ("模型路由与对话", python + ["llm/test_pipeline.py"]),
         ("形状上下文", python + ["shape/test_context.py"]),
         ("形状数值引擎", [node, "shape/test_shape.cjs"]),
@@ -35,7 +36,7 @@ def main():
     ]
     if not all(checks):
         raise SystemExit("The chart-to-chat result differs from the verified synthetic example.")
-    print("服务、四模块与跨模块合成示例均通过。")
+    print("服务、独立模块与跨模块合成示例均通过。")
 
 
 if __name__ == "__main__":
