@@ -2,7 +2,7 @@
 
 先看**双方分别得到了什么**，再问**第三人加入后，谁的处境发生了变化**。这里给出一套可重复的传统术数模型实验。它以 [GX 取用](../gx/README.md) 为单人算核，使用各人的月令、日主、藏干和流层。数值表示模型里的相对效用，尚无真实伴侣或团队追踪样本用于校准。
 
-[数学定义与收敛证明](MODEL.md) · [古籍、供稿、开源对照及验证设计](SOURCES.md) · [接口](api.py) · [双人例](examples/pair.json) · [三人例](examples/team.json)
+[数学定义与收敛证明](MODEL.md) · [古籍、供稿、开源对照及验证设计](SOURCES.md) · [双向盲答与校准](CALIBRATION.md) · [接口](api.py) · [双人例](examples/pair.json) · [三人例](examples/team.json)
 
 ## 先运行一组
 
