@@ -69,6 +69,19 @@ class YangTest(unittest.TestCase):
         self.assertIn('月支第二藏己', f['明藏']['比肩'])
         self.assertEqual(yang_evidence(['丙寅','甲午','己卯'])['facts']['干合候选五行在原局本属支'], {'土':[]})
 
+    def test_stages_are_per_stem_not_per_person(self):
+        # Column order is the ten stems, row order follows the twelve stages.
+        branches = ('亥午寅酉寅酉巳子申卯','子巳卯申卯申午亥酉寅','丑辰辰未辰未未戌戌丑',
+                    '寅卯巳午巳午申酉亥子','卯寅午巳午巳酉申子亥','辰丑未辰未辰戌未丑戌',
+                    '巳子申卯申卯亥午寅酉','午亥酉寅酉寅子巳卯申','未戌戌丑戌丑丑辰辰未',
+                    '申酉亥子亥子寅卯巳午','酉申子亥子亥卯寅午巳','戌未丑戌丑戌辰丑未辰')
+        cycle = '长生 沐浴 冠带 临官 帝旺 衰 病 死 墓 绝 胎 养'.split()
+        for stem, column in zip(STEMS, zip(*branches)):
+            for state, branch in zip(cycle, column):
+                month = ('丙' if BRANCHES.index(branch)%2==0 else '丁')+branch
+                data = yang_evidence(['壬午', month, '己亥'])['facts']
+                self.assertEqual(data['逐干十二宫']['月支'+branch][stem], state)
+
     def test_wealth_gender_stage_and_period(self):
         p = ['丙辰', '庚子', '己亥']
         r = yang_evidence(p, 'female', ['乙巳', '戊申', None, None, '戊辰'])
@@ -77,6 +90,9 @@ class YangTest(unittest.TestCase):
         self.assertNotIn('时', f['已知柱'])
         self.assertIsNone(f['女命伤劫位置核对']['月时分居'])
         self.assertEqual((f['日干查十二宫']['月'], f['月干自坐']), ('绝', '死'))
+        self.assertEqual(f['逐干十二宫']['月支子']['丙'], '胎')
+        self.assertEqual(f['逐干十二宫']['月支子']['己'], '绝')
+        self.assertEqual(f['外来流层']['流年']['各干查此支']['丙'], '病')
         self.assertIn('年辰、月子 半合候水', f['原局关系'])
         self.assertEqual(f['外来流层']['流年']['财干查此支'], {'正财壬':'长生', '偏财癸':'死'})
         self.assertNotIn('庚', f['同干明藏'])  # 流年申不能冒充月支藏庚

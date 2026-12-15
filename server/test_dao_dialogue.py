@@ -46,6 +46,8 @@ class Dialogue(TestCase):
         self.assertEqual(answer['evidence']['references'][0]['id'],'ref1')
         self.assertEqual(answer['evidence']['display']['clock']['pillars']['day'],'己未')
         self.assertNotIn('甲乙同看',json.dumps(answer['evidence'],ensure_ascii=False))
+        month = answer['evidence']['display']['charts'][0]['month_stages']
+        self.assertEqual([month[s] for s in '丙庚己'], ['胎','死','绝'])
         self.assertNotIn('private alias',str(self.writer))
         self.assertNotIn('hidden place',str(self.writer))
 

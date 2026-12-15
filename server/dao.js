@@ -295,6 +295,10 @@
       const d=el('details','dao-stems');
       d.append(el('summary','','明干、藏干与出处'));
       for(const [star,positions] of Object.entries(c.stars||{}))d.append(el('p','',star+'　'+positions.join('、')));
+      if(c.month_stages){
+        const names=Object.entries(c.month_stages).map(([stem,state])=>stem+'见'+c.pillars[1][1]+state);
+        d.append(el('strong','','月支十二宫'),el('p','',names.join('、')));
+      }
       if(c.locator?.['书']){
         const loc=c.locator;
         const label=loc['与原文关系']==='explicit_pair'?'原文明列尊佐':'章节线索，取法由规则归纳';
@@ -355,7 +359,15 @@
         if(turn.display?.clock){
           const d=el('details');
           const summary=el('summary','','查看本轮依据');
-          d.append(summary,facts(turn.display,false));
+          const evidence=facts(turn.display,false);
+          const note=turn.insights;
+          if(note?.quote && ['纠正','补充条件','反例','经验'].includes(note.kind)){
+            const excerpt=el('div','dao-evidence');
+            excerpt.append(el('strong','',note.kind+' · 待复核'),el('p','','发言原文　'+note.quote));
+            if(note.point)excerpt.append(el('p','','模型摘记　'+note.point));
+            evidence.prepend(excerpt);
+          }
+          d.append(summary,evidence);
           d.addEventListener('toggle',()=>{if(d.open)showBoard(turn);}); actions.append(d);
         }
         if(turn.response_ms)actions.append(el('small','',(turn.response_ms/1000).toFixed(1)+' 秒'));
@@ -423,6 +435,16 @@
     for(const b of document.querySelectorAll('[data-dao-new]'))b.onclick=()=>prepare(b.dataset.daoNew);
     for(const b of document.querySelectorAll('.dao-back'))b.onclick=()=>home();
     for(const b of g('scope').children)b.onclick=()=>{scope=b.dataset.dscope;home();};
+    // An expanded card can start just above the composer. Keep its title and
+    // first lines visible, even when the card itself is taller than the pane.
+    g('room').addEventListener('toggle',({target})=>{
+      if(!target.open || target.tagName!=='DETAILS')return;
+      const pane=target.closest('#dao-transcript, #dao-side');
+      if(!pane)return;
+      const view=pane.getBoundingClientRect(), card=target.getBoundingClientRect();
+      if(card.bottom>view.bottom-10 || card.top<view.top)
+        pane.scrollTop+=card.top-view.top-10;
+    },true);
     g('filter').onchange=()=>home(); g('more').onclick=()=>home(true);
     g('example').onclick=()=>{
       const samples=[['丙戌 庚子 己亥 癸酉','male'],['甲子 癸酉 戊辰 戊午','female']];

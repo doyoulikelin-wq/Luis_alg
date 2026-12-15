@@ -2,7 +2,7 @@
 import reading_context as rc
 from reading_notes import stage
 
-VERSION = 'Y1212-positions-2.0'
+VERSION = 'Y1212-positions-2.1'
 _NATAL = '年月日时'
 _FLOW = ('大运', '流年', '流月', '流日', '流时')
 _LEVEL = ('干', '支本气', '支第二藏', '支第三藏')
@@ -10,6 +10,11 @@ _LEVEL = ('干', '支本气', '支第二藏', '支第三藏')
 _TARGET = {frozenset(pair): e for pair, e in zip(
     ('甲己','乙庚','丙辛','丁壬','戊癸','子丑','寅亥','卯戌','辰酉','巳申','午未'), '土金水木火土木火金水火')}
 _HARMONIES = ('亥卯未', '寅午戌', '巳酉丑', '申子辰')
+
+
+def palace_row(branch):
+    """Each stem has its own cycle on this branch, including hidden stems."""
+    return {s: stage(s, branch) for s in rc._STEMS}
 
 
 def _stars(pillar, master, day=False):
@@ -76,6 +81,7 @@ def _periods(natal, flows, master, stars):
         signs = value[0] + rc.hidden_stems(value[1])
         result[name] = {
             '柱': value, '日干查十二宫': stage(master, value[1]),
+            '各干查此支': palace_row(value[1]),
             '财干查此支': {g + stars[g][0][-1]:stage(stars[g][0][-1], value[1])
                           for g in ('正财', '偏财') if g in stars},
             '干及藏干': [s + g for s, g in zip(signs, gods)],
@@ -183,6 +189,7 @@ def yang_evidence(pillars, gender='unknown', flows=None):
     stages = {p: stage(master, b) for p, (_, b) in natal.items()}
     facts = {'性别': gender, '已知柱': natal, '日支本气': seat, '明藏': stars,
              '同干明藏': same, '日干查十二宫': stages, '月干自坐': stage(*natal['月']),
+             '逐干十二宫': {p+'支'+b: palace_row(b) for p, (_, b) in natal.items()},
              '原局关系': links, '干合候选五行在原局本属支': roots,
              '日冲来自': [p + b for p, (_, b) in natal.items()
                        if abs(rc._BRANCHES.index(b) - rc._BRANCHES.index(natal['日'][1])) == 6],
