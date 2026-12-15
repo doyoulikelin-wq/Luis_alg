@@ -125,12 +125,13 @@ def check(expected, links):
 
 def program():
     root = Path(__file__).resolve().parents[1]
-    mapping = {}
+    from prepare_dao import expected
+    mapping = {f'/opt/guigui/{name}': digest for name, digest in expected()}
     for path in (root / 'server').iterdir():
         name = path.name
         if name in ('material_excerpts.py', 'material_excerpt_index.json', 'prepare_material_corpus.py'):
             folder = '/opt/guigui-tools'
-        elif name in ('guigui.service', 'guigui-island.service', 'guigui-island.timer'):
+        elif name in ('guigui.service', 'guigui-island.service', 'guigui-island.timer', 'guigui-asr.service'):
             folder = '/etc/systemd/system'
         elif name == 'guigui.conf':
             folder = '/www/server/panel/vhost/nginx/extension/8.160.185.134'
@@ -139,6 +140,7 @@ def program():
         else:
             continue
         mapping[f'{folder}/{name}'] = hashlib.sha256(path.read_bytes()).hexdigest()
+    mapping['/opt/guigui-asr/dao_voice.py'] = mapping['/opt/guigui/dao_voice.py']
     links = json.loads((root / 'materials/classic_links.json').read_text(encoding='utf-8'))
     return inspect.getsource(check) + f'\ncheck({mapping!r}, {links!r})\n'
 

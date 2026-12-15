@@ -8,6 +8,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote
 
 import admin_chat
+import dao_store
+import dao_voice
 import identity
 import lab_birth
 import lab_store
@@ -23,6 +25,9 @@ COOKIE = '__Secure-guigui_lab'
 ASSETS = {
     ROOT: ('lab.html', 'text/html'),
     ROOT + '/': ('lab.html', 'text/html'),
+    ROOT + '/dao.js': ('dao.js', 'text/javascript'),
+    ROOT + '/dao_voice.js': ('dao_voice.js', 'text/javascript'),
+    ROOT + '/dao.css': ('dao.css', 'text/css'),
     ROOT + '/lab.js': ('lab.js', 'text/javascript'),
     ROOT + '/lab.css': ('lab.css', 'text/css'),
     ROOT + '/materials.js': ('materials.js', 'text/javascript'),
@@ -213,7 +218,13 @@ def material_route(handler, con, path, query, account, check_access):
             handle.close()
 
 
-def export_sessions(con, account, sid):
+def export_sessions(con, account, sid, *, dao=False, all_users=True):
+    store = dao_store if dao else lab_store
+    def snapshot(key):
+        if dao:
+            return store.get_session(con, account, key, all_users=all_users, export=True)
+        return store.get_session(con, account, key, all_users=all_users)
+
     # A single SQLite snapshot keeps annotation references and turns in sync across all pages.
     # Spool large downloads to disk, and release the DB snapshot before sending to the client.
     output = tempfile.SpooledTemporaryFile(max_size=1024 * 1024)
@@ -221,30 +232,74 @@ def export_sessions(con, account, sid):
         stamp = db.stamp()
         output.write(b'{"schema_version":1,"exported_at":' + encoded(stamp) + b',"sessions":[')
         if sid:
-            output.write(encoded(lab_store.get_session(con, account, sid, all_users=True)))
+            output.write(encoded(snapshot(sid)))
         else:
             cursor = None
             first = True
             while True:
-                page = lab_store.list_sessions(con, account, all_users=True, cursor=cursor, limit=100)
+                page = store.list_sessions(con, account, all_users=all_users, cursor=cursor, limit=100)
                 for row in page['sessions']:
                     if not first:
                         output.write(b',')
                     first = False
-                    output.write(encoded(lab_store.get_session(con, account, row['id'], all_users=True)))
+                    output.write(encoded(snapshot(row['id'])))
                 cursor = page['next_cursor']
                 if not cursor:
                     break
         output.write(b']}')
-        name = 'guigui-llm-' + (sid or 'all') + '-' + stamp[:10] + '.json'
+        name = ('guigui-dao-' if dao else 'guigui-llm-') + (sid or 'all') + '-' + stamp[:10] + '.json'
         return Response(output, headers={'Content-Disposition': f'attachment; filename="{name}"'})
     except BaseException:
         output.close()
         raise
 
 
+def dao_list(con, account, query, *, all_users=False):
+    fields = material_query(query, ('mode', 'cursor', 'limit'))
+    return dao_store.list_sessions(con, account, all_users=all_users, **fields)
+
+
+def dao_route(handler, con, path, query, account, check_access, rate, model_capacity):
+    verb = handler.command
+    if path == 'dao/chart':
+        require_method(verb, 'POST')
+        return dao_store.preview(con, account, handler.body())
+    if path == 'dao/voice':
+        require_method(verb, 'POST')
+        rate(('dao_voice', account))
+        transcript = dao_voice.transcribe(handler)
+        check_access(con)
+        return transcript
+    if path == 'dao/sessions':
+        if verb == 'GET':
+            return dao_list(con, account, query)
+        require_method(verb, 'POST')
+        return dao_store.create_session(con, account, handler.body())
+    match = re.fullmatch(r'dao/sessions/(' + SID + r')(?:/(title|turns|export))?', path)
+    if not match:
+        raise Fault(404, 'not_found', '未找到论道接口。')
+    sid, action = match.groups()
+    if action in (None, 'export'):
+        require_method(verb, 'GET')
+        with con:
+            con.execute('BEGIN')
+            check_access(con)
+            if action == 'export':
+                return export_sessions(con, account, sid, dao=True, all_users=False)
+            return dao_store.get_session(con, account, sid)
+    require_method(verb, 'POST')
+    body = handler.body()
+    if action == 'title':
+        return dao_store.update_title(con, account, sid, body)
+    with model_capacity():
+        return dao_store.send_turn(con, account, sid, body, check_access=check_access)
+
+
 def admin_route(con, token, verb, path, query):
     require_method(verb, 'GET')
+    dao = path.startswith('admin/dao/')
+    if dao:
+        path = path.replace('admin/dao/', 'admin/', 1)
     single = re.fullmatch(r'admin/sessions/(' + SID + r')(/export)?', path)
     export = path == 'admin/export' or bool(single and single[2])
     result = None
@@ -253,7 +308,11 @@ def admin_route(con, token, verb, path, query):
             con.execute('BEGIN')
             actor = identity.require_admin(con, token, scope='lab')
             if export:
-                result = export_sessions(con, actor, single[1] if single else None)
+                result = export_sessions(con, actor, single[1] if single else None, dao=dao)
+            elif dao and path == 'admin/sessions':
+                result = dao_list(con, actor, query, all_users=True)
+            elif dao and single:
+                result = dao_store.get_session(con, actor, single[1], all_users=True)
             elif path == 'admin/sessions':
                 result = lab_store.list_sessions(con, actor, all_users=True, **list_options(query))
             elif single:
@@ -263,7 +322,7 @@ def admin_route(con, token, verb, path, query):
         with con:
             con.execute('BEGIN IMMEDIATE')
             identity.require_admin(con, token, scope='lab')
-            identity.audit(con, actor, None, 'lab_export' if export else 'lab_read')
+            identity.audit(con, actor, None, ('dao_' if dao else 'lab_') + ('export' if export else 'read'))
         return result
     except BaseException:
         if isinstance(result, Response):
@@ -311,6 +370,8 @@ def route(handler, con, parts, *, rate, auth_capacity, model_capacity):
 
     user = check_access(con)
     account = user['id']
+    if path.startswith('dao/'):
+        return dao_route(handler, con, path, parts.query, account, check_access, rate, model_capacity)
     if path == 'materials' or path.startswith('materials/'):
         return material_route(handler, con, path, parts.query, account, check_access)
     if path == 'me':

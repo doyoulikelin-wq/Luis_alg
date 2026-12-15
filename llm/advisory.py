@@ -17,6 +17,12 @@ from storage import Fault
 import usage_meter
 from streaming import ANSWER_DEADLINE, MODEL_ENDPOINT, chat_request, open_upstream
 
+# The standalone llm example shares the production adapters in the same repository.
+if Path(__file__).parent.name == 'llm':
+    import sys
+    sys.path.append(str(Path(__file__).resolve().parents[1] / 'server'))
+import dao_context
+
 CLASSICS=json.loads(Path(__file__).with_name('classics.json').read_text())['entries']
 BOOKS={entry['id']:entry for entry in CLASSICS}
 UNKNOWN='出生时辰未填写，时柱未知。现有算核需要完整四柱，涉及时柱的判断和个人喜用暂时无法确定。'
@@ -843,6 +849,10 @@ def compose(data, sources, on_delta, on_progress=None):
     language = data.get('delivery_language')
     professional = data['route'] in ('theory','personal') and 'chart_limit' not in data
     system = PERSONA + (PROFESSIONAL if professional else '')
+    if 'pair_reading' in data:
+        system += ('\n系统已经输出了这段开头。\n' + data['pair_reading']['day_comparison'] +
+                   '\n只续写下文，从具体柱位或相处方式切入。不要重复日干互看的十神。'
+                   '双方的年、月、日、时柱逐个取自 source_pillars。不跨位置拼接成柱。')
     if data.get('chart_reading', {}).get('reading_notes'):
         system += '\n若有 reading_notes，它是当代整理的本命条目索引。check 是要核对的问题，specific 是本盘性别适用的参考角度，均不能当成事实、古籍引文或喜用结果。只用与问题相关且条件可核实的部分，不输出内部编号。喜忌须核实制约关系，未进排名不算忌，见食神或印不等于制杀或化杀已成。日上口诀不能推翻带条件的细论。十二宫只按对应柱位读，不凭宫名或口诀断疾病、寿命、灾祸、财产、犯罪或伴侣行为。'
     if 'daily_fortune' in data:
@@ -1304,6 +1314,7 @@ def chart_answer(question, memory, profile, native, observation, focus, routes, 
             'evidence':sources,'instruction':instructions}
     if daily_fortune:
         data['daily_fortune'] = daily_fortune
+    dao_context.attach(data)
     if 'day' in focus and 'day' not in facts.get('unavailable_periods',[]) and not facts.get('observation'):
         # The public calendar needs a clock and zone, not a user's birthday.
         zone = observation_zone(observation) or ZoneInfo('Asia/Shanghai')
@@ -1396,6 +1407,20 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     subject = routes.get('chart_request')
     text_task = (subject == 'text_task' or shape_knowledge.text_task(question)
                  or (route == 'chat' and bool(routes.get('delivery_language'))))
+    if not text_task:
+        pair = dao_context.comparison(question, nearby, profile)
+        if isinstance(pair, str):
+            if on_delta:
+                on_delta(pair)
+            return pair, []
+        if pair:
+            opening = pair['day_comparison'] + '\n\n'
+            if on_delta:
+                on_delta(opening)
+            body, refs = compose({'question': question, 'route': 'personal', 'memory': {}, 'evidence': {},
+                                  'pair_reading': pair, 'instruction': dao_context.PAIR_GUIDE}, {},
+                                 on_delta, on_progress)
+            return opening + body, refs
     if test_chart and not text_task and route != 'theory':
         # A tester may be reading a third person's chart intentionally selected
         # in the editor. Never relax the App's own-vs-other account boundary.
@@ -1708,6 +1733,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         if len(focus)>1:
             data['chart_reading'] = narrative_facts(profile,native,observation_context,focus,routes,question,nearby,report)
             data['instruction'] += _NARRATIVE_READING
+            dao_context.attach(data)
     if not confirmed:
         return compose(data,sources,on_delta,on_progress)
     # Make the verified facts available to the writer. Sending the preformatted

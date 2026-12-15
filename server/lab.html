@@ -8,12 +8,15 @@
   <link rel="stylesheet" href="/guiguillm/lab.css">
   <link rel="stylesheet" href="/guiguillm/materials.css">
   <script src="/guiguillm/materials.js" defer></script>
+  <link rel="stylesheet" href="/guiguillm/dao.css">
+  <script src="/guiguillm/dao_voice.js" defer></script>
+  <script src="/guiguillm/dao.js" defer></script>
   <script src="/guiguillm/lab.js" defer></script>
 </head>
 <body>
   <header class="topbar">
     <div class="brand"><span class="brand-icon" aria-hidden="true">癸</span><strong>癸癸</strong><span class="brand-divider"></span><span>模型调试台</span></div>
-    <nav id="main-nav" class="main-nav" aria-label="调试台工作区" hidden><button type="button" data-area="chat" aria-pressed="true">测试对话</button><button type="button" data-area="materials" aria-pressed="false">资料评注</button></nav>
+    <nav id="main-nav" class="main-nav" aria-label="调试台工作区" hidden><button type="button" data-area="chat" aria-pressed="true">测试对话</button><button type="button" data-area="dao" aria-pressed="false">论道</button><button type="button" data-area="materials" aria-pressed="false">资料评注</button></nav>
     <div id="account-tools" class="actions" hidden><span id="account-name"></span><button id="logout" class="plain" type="button">退出</button></div>
   </header>
   <main id="auth-screen" class="auth-screen" hidden>
@@ -30,6 +33,115 @@
       </form>
       <p class="auth-switch"><span id="auth-switch-label">还没有账号？</span> <button id="auth-switch" class="link" type="button">注册账号</button></p>
     </section>
+  </main>
+  <main id="dao-desk" hidden>
+    <section id="dao-home" class="dao-page" aria-labelledby="dao-heading">
+      <header class="dao-intro"><div><h1 id="dao-heading">论道<span class="dao-seal">研</span></h1>
+        <p>选一张盘，或把两张盘放在一起。和癸癸逐条推敲，留下每一轮见解。</p></div>
+        <span class="dao-status"><i></i> 对话自动归档</span>
+      </header>
+      <div class="dao-portals">
+        <button class="dao-portal dao-one" data-dao-new="basic" type="button">
+          <svg viewBox="0 0 560 236" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+            <defs>
+              <linearGradient id="ridge" x1="0" x2="0.9" y1="1" y2=".2"><stop stop-color="#306559" stop-opacity="0"/><stop offset="1" stop-color="#7fa395"/></linearGradient>
+              <linearGradient id="paper"><stop stop-color="#edf1e8"/><stop offset="1" stop-color="#d2e4d8"/></linearGradient>
+              <radialGradient id="sun"><stop stop-color="#da8959"/><stop offset="1" stop-color="#c86744"/></radialGradient>
+            </defs>
+            <path d="M0 0h560v236H0z" fill="url(#paper)"/>
+            <circle cx="444" cy="90" r="39" fill="url(#sun)"/>
+            <g stroke="#a7bcac" fill="none" stroke-width=".85"><circle cx="444" cy="90" r="63"/><circle cx="444" cy="90" r="91"/><circle cx="444" cy="90" r="119"/></g>
+            <path fill="#b5cbbd" d="M225 196 Q292 164 320 169L365 130 376 130 411 105 417 111 442 99 471 110 499 78 523 85 560 42V236H225Z"/>
+            <path fill="url(#ridge)" d="M174 235L247 206 292 195 328 182 354 155 374 148 400 133 408 137 445 121 478 132 520 103 560 90V236Z"/>
+            <path fill="#417967" opacity=".7" d="M271 236L318 220 361 202 392 175 428 171 451 142 468 149 482 138 502 150 540 115 560 110V236Z"/>
+            <path fill="#225545" d="M328 236L362 228 408 216 422 210 451 210 480 181 504 175 548 146 560 144V236Z"/>
+            <g fill="none" stroke="#f6f6e9" stroke-linecap="round" opacity=".8"><path d="M389 95h107m-50 6h54m-124 11h55M293 202q38 3 87-1t61 1m-131 7h79m-27-14h86m-19-24h47"/><path d="M504 218h40M517 214h32M493 222h35"/></g>
+            <path d="M364 70q6-4 12 1 2-6 9-7m-34 14q4-3 8 1 2-4 7-5" stroke="#41675b" stroke-width="1.6" fill="none"/>
+          </svg>
+          <span class="dao-kicker">壹　·　单人命盘</span><strong>基础论道</strong>
+          <span>辨原局，谈喜用，推演岁运</span><span class="dao-cta">选盘论道 <b>→</b></span>
+        </button>
+        <button class="dao-portal dao-two" data-dao-new="pair" type="button">
+          <svg viewBox="0 0 560 236" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+            <defs><linearGradient id="night"><stop stop-color="#133e37"/><stop offset="1" stop-color="#1f514a"/></linearGradient>
+            <radialGradient id="glow"><stop stop-color="#c4ddd3" stop-opacity=".22"/><stop offset="1" stop-color="#6a988e" stop-opacity="0"/></radialGradient></defs>
+            <path fill="url(#night)" d="M0 0h560v236H0z"/><circle fill="url(#glow)" cx="437" cy="117" r="153"/>
+            <g fill="none" stroke-width=".9" stroke="#abc7b4">
+              <circle cx="436" cy="118" r="145" opacity=".16"/><circle cx="436" cy="118" r="119" opacity=".23"/>
+              <circle cx="436" cy="118" r="103" opacity=".55" stroke-dasharray="1 6"/>
+              <circle cx="436" cy="118" r="93" opacity=".45"/>
+              <g transform="rotate(-28,436,118)"><circle cx="402" cy="118" r="56" stroke="#c7dbca"/><circle cx="470" cy="118" r="56" stroke="#dfba7c"/>
+              <circle cx="402" cy="118" r="49" stroke-dasharray="1 5"/><circle cx="470" cy="118" r="49" stroke-dasharray="1 5"/>
+              <path opacity=".55" d="M304 118h263M436 0v236"/><circle cx="402" cy="118" r="8" fill="#daeee1"/><circle cx="470" cy="118" r="8" fill="#edca91" stroke="#edca91"/></g>
+              <path d="M335 61L372 50 399 62 429 45 477 49 480 23M477 49L516 64 535 95M398 184L452 189 474 208 514 187" stroke="#c4cfbc" opacity=".45"/>
+            </g>
+            <g fill="#f5d7a3"><circle cx="372" cy="50" r="2.8"/><circle cx="399" cy="62" r="1.6"/><circle cx="477" cy="49" r="2"/><circle cx="452" cy="189" r="1.6"/><circle cx="514" cy="187" r="3"/><path d="M321 130l2 7 7 2-7 2-2 7-2-7-7-2 7-2zm203-93 1 4 5 2-5 1-1 5-2-5-5-1 5-2z"/></g>
+          </svg>
+          <span class="dao-kicker">贰　·　双人合盘</span><strong>多人匹配论道</strong>
+          <span>分别看彼此的作用，再谈分歧</span><span class="dao-cta">两人合盘 <b>→</b></span>
+        </button>
+      </div>
+      <header class="dao-row dao-list-head"><h2>论道记录 <small id="dao-count"></small></h2>
+        <div class="dao-actions">
+          <div class="scope-tabs" id="dao-scope" hidden><button type="button" data-dscope="self">我的</button><button type="button" data-dscope="all">全部</button></div>
+          <select id="dao-filter" aria-label="筛选论道类型"><option value="">全部类型</option><option value="basic">基础论道</option><option value="pair">多人匹配</option></select>
+          <a href="/guiguillm/api/admin/dao/export" id="dao-export-all" class="secondary" hidden download>导出全部</a>
+        </div>
+      </header>
+      <div class="dao-log" id="dao-list"></div>
+      <button id="dao-more" class="secondary" hidden type="button">查看更多</button>
+    </section>
+    <section id="dao-setup" class="dao-page" hidden aria-labelledby="dao-setup-heading">
+      <button type="button" class="link dao-back">‹　论道首页</button>
+      <header class="dao-intro"><div><h1 id="dao-setup-heading">基础论道</h1><p id="dao-setup-lead"></p></div>
+        <button class="secondary" type="button" id="dao-example">试用示例盘</button></header>
+      <form id="dao-new" autocomplete="off">
+        <div id="dao-people"></div>
+        <div class="dao-row dao-options">
+          <label class="dao-title-field">论道题目<input id="dao-title" maxlength="160" placeholder="选填，留空将按命盘命名"></label>
+          <label id="dao-scene-field">合盘方向<select id="dao-scene"><option value="general">综合关系</option><option value="partners">伴侣相处</option><option value="team">团队协作</option></select></label>
+        </div>
+        <footer class="dao-row dao-start"><p>请用代号。发言、命盘和计算依据会保存，供本人和管理员复核。请在获得对方同意后填写。</p>
+          <button type="submit" id="dao-create" class="primary">进入论道　→</button></footer>
+      </form>
+    </section>
+    <section id="dao-room" hidden aria-labelledby="dao-room-title">
+      <header class="dao-row dao-room-head">
+        <div class="dao-actions"><button type="button" class="link dao-back">‹　记录</button><h1 id="dao-room-title"></h1>
+          <button type="button" class="link" id="dao-rename">改名</button></div>
+        <div class="dao-actions"><button type="button" id="dao-recast" class="secondary">换盘新聊</button><a id="dao-export" class="secondary" download>导出</a></div>
+      </header>
+      <div id="dao-main">
+        <aside id="dao-side">
+          <button id="dao-collapse" type="button" aria-expanded="false" aria-controls="dao-panel"><span id="dao-mini"></span><span>盘面 ▾</span></button>
+          <div id="dao-panel">
+            <div class="dao-row"><h2 id="dao-room-type">本次命盘</h2><span id="dao-scene-tag"></span></div>
+            <div id="dao-boards"></div>
+            <div class="dao-time" id="dao-time"><div class="dao-row"><label for="dao-at">观测时间 · 北京</label><button id="dao-now" type="button" class="link">跟随当前</button></div>
+              <input id="dao-at" type="datetime-local" min="1901-02-05T00:00" max="2098-12-31T23:59" aria-label="固定北京时间">
+              <small id="dao-at-note">默认每轮按当前时间起流盘</small></div>
+            <div id="dao-latest"></div>
+          </div>
+        </aside>
+        <div id="dao-discussion">
+          <div id="dao-transcript" aria-live="polite" aria-label="论道内容" role="log"></div>
+          <div id="dao-readonly" hidden></div>
+          <form id="dao-composer">
+            <textarea id="dao-input" aria-label="论道发言" rows="2" maxlength="6000" placeholder="写下你的看法，或点语音输入…"></textarea>
+            <div class="dao-row dao-tools">
+              <div class="dao-actions"><button type="button" id="dao-mic" aria-label="语音输入">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="8" y="2" width="8" height="13" rx="4"/><path d="M5 10v1a7 7 0 0014 0v-1M12 18v4m-3 0h6"/></svg>
+                <span id="dao-mic-label">语音输入</span></button>
+                <button type="button" class="link" id="dao-cancel" hidden>取消</button><small id="dao-voice-info">语音转文字后可校对</small>
+              </div>
+              <button class="primary" id="dao-send" type="submit">发送 ↑</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+    <div id="dao-message" role="alert" hidden></div>
+    <dialog id="dao-name-dialog"><form id="dao-name-form"><div class="dialog-head"><h2>修改论道题目</h2><button class="plain" type="button" data-close="dao-name-dialog">×</button></div><input id="dao-new-name" maxlength="160" required aria-label="论道题目"><div class="dialog-actions"><button type="submit" class="primary">保存题目</button></div></form></dialog>
   </main>
   <main id="desk" hidden>
     <div class="workspace-top">

@@ -37,6 +37,18 @@ Python 3.11 标准库。生产入口 `https://8.160.185.134/guigui/api/v1`，sys
 
 管理员在「全部测试」可查阅各测试人员的会话，并下载单次或全部会话的 JSON。导出按测试会话组织，包含测试者用户名、会话 ID、轮次 ID、各轮四柱、问答、引用、标注原文和评注。时间为 UTC ISO 8601。管理员的查看和导出均记入审计。
 
+### 论道
+
+[基础论道](https://8.160.185.134/guiguillm/#page=dao&mode=basic) · [多人匹配论道](https://8.160.185.134/guiguillm/#page=dao&mode=pair)
+
+在 `/guiguillm/api` 下使用原登录态。论道与普通测试、正式对话各有独立的历史和上下文。输入只用代号，取得另一位当事人同意后再填盘。
+
+- `POST /dao/chart` 预览单人的四柱。每人给 `name`，并任选 `profile: true`、`birth` 或 `pillars` 一种。手工三或四柱同时注明 `gender`（`male`、`female` 或 `unknown`）。手填盘不编造起运时间。
+- `POST /dao/sessions` 创建会话，`mode` 为 `basic` 或 `pair`，`people` 依次给一或两人，合盘的 `scene` 可选 `general`、`team`、`partners`。用 `GET /dao/sessions` 看历史，按 `/<built-in function id>` 回看详情，按 `/<built-in function id>/export` 下载 JSON。
+- `POST /dao/sessions/{id}/turns` 传 `client_id`、`content` 和可选的 `at`、`timezone`、`input_mode`。同一发言重试沿用原客户端编号。发言先入 `dao_turns`，完成后保存答复、可追溯的算法结果和版本、出处、耗时和用量。原话、摘记和模型观点分列。引用摘记须在本轮原话中找到。会话归属和固定盘面存于 `dao_sessions`。
+- `POST /dao/voice` 接收最长 60 秒、16 kHz 单声道、16 位 PCM WAV。浏览器录音经本机独立服务转写，音频不归档，返回的文字由发言者校对后发送。未获麦克风权限可继续打字。
+- 管理员 `GET /admin/dao/sessions` 只读查看其他人的记录，`GET /admin/dao/export` 导出全部，查看与导出留审计。论道没有另设评注框。普通测试的标注与资料评注仍照常使用。
+
 ### 资料评注
 
 使用原账号打开[资料评注](https://8.160.185.134/guiguillm/#page=materials)，可按作品、版本或章节搜索，点开作品查看每个版本收录的卷、章或文章原件。每个原件可在线查看、选 1–5 星及展开所有人的评注。每人对同一资料保留一个星级，修改后更新全体均分。评注逐条保留署名和服务器提交时间。作品、版本和原件优先显示有评注的项目，按最近一条评注倒序。蓝色显示有评注及条数，灰色表示未评注。
@@ -91,6 +103,15 @@ iOS 中进入「设置 → 用户管理」查看账号和档案。在浏览器�
 算法解释按账号共享每日两次额度，每天北京时间零点更新。成功回复与扣次在同一事务中写入，更换或删除会话不会重置额度，同一消息重试只算一次。询问本人图上的时间、亮核、生克与其他日常问题可继续进行。流式与普通 JSON 共用同一套规则。
 
 ## 部署和复核
+
+论道与普通问答共用算核。先从 Luis_alg 根目录运行以下命令，目标暂存目录中应尚无 alg 和 relations 两个目录。脚本会核对 12 个公开算法文件和 32 个独立匹配运行文件。若封存的运行包内已有对应的 reading.json，可省略 aggregate 参数。
+
+```sh
+python3 -B tools/prepare_dao.py "$STAGE" --relations "$RELATIONS_ROOT" --aggregate "$READING_JSON"
+GUIGUI_RELATIONS_ROOT="$STAGE/relations" python3 -B verify.py
+```
+
+将暂存的 `alg/`、`relations/` 与 `dao.sha256` 一起交给 `install.sh`。运行时分别从 `/opt/guigui/alg` 和 `/opt/guigui/relations` 加载。语音使用独立封存的 `voice-deps.tar`，与 `install-asr.sh`、`dao_voice.py`、`guigui-asr.service` 同目录。初装时随安装脚本一起运行，也可单独运行 `bash install-asr.sh`。安装会检查依赖和模型校验值，保留许可证。服务 `guigui-asr` 仅监听本机 Unix 套接字。模型、独立运行包、数据库、账号和导出件均不纳入版本库。更新现有服务时先核对生产差异，再选择文件发布。
 
 在服务器独立的 `0700` 临时目录准备程序、模板和 `0600` 的模型凭据 `model.secret`。首次部署前备份 SQLite；若为已有生产数据库，切换期间先停止接收请求。服务启动会在同一写事务中把旧账号标为停用，移除旧会话及其灵动岛订阅，保留档案和聊天记录。
 

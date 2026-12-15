@@ -79,6 +79,7 @@ function signedOut() {
   state.detail = null; state.turnId = null; state.selection = null; state.writing = false; state.loading = false;
   state.drafts.clear(); state.sendDrafts.clear(); state.requests.clear(); closeMenu();
   state.area = 'chat'; state.initialSession = null; window.MaterialReview.reset();
+  window.DaoDesk.reset(); $('dao-desk').hidden = true;
   $('materials-desk').hidden = $('main-nav').hidden = true; document.body.classList.remove('signed-in');
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   $('edit-comment-text').value = $('session-title-input').value = '';
@@ -138,15 +139,22 @@ async function startUser(user) {
   $('account-tools').hidden = $('main-nav').hidden = false; document.body.classList.add('signed-in');
   state.initialSession = initial.get('session');
   setPane('chat');
-  await switchArea(initial.get('page') === 'materials' ? 'materials' : 'chat');
+  await switchArea(['dao','materials'].includes(initial.get('page')) ? initial.get('page') : 'chat');
 }
 async function switchArea(area) {
   if (!state.user) return;
+  if (state.area === 'dao' && area !== 'dao') window.DaoDesk.leave();
   state.area = area;
   const materials = area === 'materials';
-  $('desk').hidden = materials; $('materials-desk').hidden = !materials;
+  $('desk').hidden = area !== 'chat'; $('materials-desk').hidden = !materials;
+  $('dao-desk').hidden = area !== 'dao';
   for (const button of $('main-nav').querySelectorAll('[data-area]')) {
     button.setAttribute('aria-pressed', String(button.dataset.area === area));
+  }
+  if (area === 'dao') {
+    closeMenu(); window.MaterialReview.leave();
+    await window.DaoDesk.enter(state.user);
+    return;
   }
   syncHash();
   if (materials) {
@@ -163,6 +171,7 @@ function rememberDrafts() {
   if (state.turnId) state.drafts.set(sid + '/' + state.turnId, $('comment').value);
 }
 function syncHash() {
+  if (state.area === 'dao') return;
   const hash = new URLSearchParams({scope:state.scope});
   if (state.area === 'materials') {
     hash.set('page','materials');
@@ -736,6 +745,7 @@ $('main-nav').addEventListener('click',event=>{
   const button=event.target.closest('[data-area]');
   if (!button) return;
   if (state.area !== button.dataset.area) switchArea(button.dataset.area);
+  else if (state.area === 'dao') window.DaoDesk.home();
   else if (state.area === 'chat' && !state.writing && !state.loading) loadSessions();
 });
 $('auth-switch').addEventListener('click',()=>{
@@ -915,6 +925,25 @@ for (const key of ['province','city','district']) birthField(key).addEventListen
   if (key === 'district') saved.birth_district = birthField('district').value;
   updateAddress(saved);
 });
+// Share the full calendar/region editor. The preview never mutates the ordinary test chart.
+let daoEditor = null;
+const chartIntro = $('chart-dialog').querySelector('p.muted');
+const normalIntro = chartIntro.textContent;
+function daoBirthEditor(seed, onSave) {
+  daoEditor = {seed, onSave};
+  birthRequest++; birthRegions = null; chartForm.reset();
+  $('chart-heading').textContent = '按出生信息排盘';
+  chartIntro.textContent = '按出生地当地时间填写。本次论道独立使用，不改个人档案。';
+  $('chart-manual-mode').parentElement.hidden = true;
+  setChartMode(true); $('chart-save').textContent = '排盘并填入';
+  $('chart-dialog').showModal();
+}
+$('chart-dialog').addEventListener('close', () => {
+  birthRequest++; daoEditor = null;
+  $('chart-heading').textContent = '调整测试八字';
+  chartIntro.textContent = normalIntro;
+  $('chart-manual-mode').parentElement.hidden = false;
+});
 function setChartMode(birth) {
   showError('chart-error','');
   $('chart-manual-mode').setAttribute('aria-pressed',String(!birth));
@@ -923,7 +952,7 @@ function setChartMode(birth) {
   $('chart-birth').hidden = $('chart-birth').disabled = !birth;
   $('chart-save').textContent = birth ? '排盘并保存' : '保存八字';
   $('chart-save').disabled = false;
-  if (birth && !birthRegions) loadBirthOptions(current().birth || {});
+  if (birth && !birthRegions) loadBirthOptions(daoEditor ? (daoEditor.seed || {}) : (current()?.birth || {}));
 }
 $('chart-birth-mode').addEventListener('click',()=>setChartMode(true));
 $('chart-manual-mode').addEventListener('click',()=>setChartMode(false));
@@ -934,6 +963,18 @@ $('edit-chart').addEventListener('click',()=>{
   $('manual-gender').value = current().gender || '';
   setChartMode(current().chart_source === 'birth');
   $('chart-dialog').showModal();
+});
+chartForm.addEventListener('submit', async event => {
+  if (!daoEditor) return;
+  event.preventDefault(); event.stopImmediatePropagation();
+  if (!birthRegions || $('chart-save').disabled) return;
+  const editor = daoEditor, birth = birthPayload();
+  $('chart-save').disabled = true;
+  try {
+    const result = await api('/dao/chart', 'POST', {birth});
+    if (daoEditor === editor) { editor.onSave(birth, result); $('chart-dialog').close(); }
+  } catch (e) { if (daoEditor === editor) showError('chart-error',errorText(e)); }
+  finally { if (daoEditor === editor) $('chart-save').disabled = false; }
 });
 chartForm.addEventListener('submit',event=>saveEdit(event,'chart',async sid=>{
   let payload;
@@ -1017,6 +1058,7 @@ document.addEventListener('keydown',event=>{
   items[next].focus();
 });
 window.addEventListener('resize',()=>closeMenu());
+window.DaoDesk.setup({api, when, el, makeButton, cycle, choices, daoBirthEditor, signedOut});
 
 (async()=>{
   try { const response=await api('/me'); await startUser(response.user); }

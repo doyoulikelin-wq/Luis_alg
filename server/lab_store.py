@@ -56,6 +56,8 @@ POSITIONS = ('year', 'month', 'day', 'hour')
 
 
 def initialize(con):
+    import dao_store
+    dao_store.initialize(con)
     con.executescript(SCHEMA)
     if 'edited_at' not in {r[1] for r in con.execute('PRAGMA table_info(lab_comments)')}:
         con.execute('ALTER TABLE lab_comments ADD COLUMN edited_at TEXT')
@@ -285,6 +287,8 @@ def clear_expired(con, sid):
 
 def recover_attempts(con):
     """The single service process calls this after successfully binding its listener."""
+    import dao_store
+    dao_store.recover_attempts(con)
     con.execute("UPDATE lab_turns SET status='failed',error_code='interrupted',attempt=NULL,lease_until=NULL "
                 "WHERE status='running'")
 

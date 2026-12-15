@@ -1,6 +1,26 @@
 # 从模型测试回查资料
 
-[模型测试台](https://8.160.185.134/guiguillm/) · [资料评注](https://8.160.185.134/guiguillm/#page=materials) · [作品与卷页索引](materials/INDEX.md) · [App](https://github.com/doyoulikelin-wq/Luis_ios/tree/main/Guigui) · [服务接口和部署](server/README.md)
+[模型测试台](https://8.160.185.134/guiguillm/) · [论道](https://8.160.185.134/guiguillm/#page=dao) · [资料评注](https://8.160.185.134/guiguillm/#page=materials) · [作品与卷页索引](materials/INDEX.md) · [App](https://github.com/doyoulikelin-wq/Luis_ios/tree/main/Guigui) · [服务接口和部署](server/README.md)
+
+## 论道与普通问答
+
+[基础论道](https://8.160.185.134/guiguillm/#page=dao&mode=basic) · [多人匹配论道](https://8.160.185.134/guiguillm/#page=dao&mode=pair)
+
+1. 沿用测试台账号。选一张盘，或依次填甲乙两张盘。可用示例、粘贴干支、下拉选柱或用出生信息排盘。缺时留空。切换到其他命盘用「换盘新聊」，原论道保留。
+2. 直接问或纠正，例如「日支本气为喜，为什么帮忙与争执还能同时出现？」。语音转写后可以改字，点发送才会入档。展开「查看本轮依据」对照时点、字位、取用与书章。研究者原话优先于机器摘记。
+3. 在论道记录中继续或导出本人的会话。管理员可选「全部」按类型查看，支持单条与全部导出。导出含个人盘面及发言，仅供授权人员复核，不能提交到 Git。对话是研究素材，待复核摘记不会自动改动规则。
+4. 检查普通测试和 App 时，单盘使用各自选定的资料。明确合盘时分两行给两组年、月、日、时柱。也可写「用我的八字和对方合盘」并附对方三或四柱。每个方向按接收方日主看对方日干。同一十神在两个方向上可能有不同的作用。
+
+| 核对内容 | 运行位置与边界 |
+| --- | --- |
+| 论道 | [问答](server/dao_dialogue.py)读取独立的[会话](server/dao_store.py)。每轮冻结命盘、观察时间、模型和算法版本、依据、书章、原话、答复与待核摘记。出生资料只在服务端用于排盘，模型只收必要的盘面与对话。 |
+| 单盘 | [GX 与 Y1212](server/dao_gx.py)对照 120 格、动作与五行组合、130 条条件、七点变权和同干撤下。[柱位](server/dao_yang.py)区分本气、其他藏干、月干和月令。合局候选与成化分读，单盘不直接判断伴侣行为。 |
+| 双人 | [双向计算](server/lundao_pair.py)接独立 GX-Relations-3.0-lab 运行包，按两个方向核对相对于独处和五行轮换的变化。缺时按早晚子时分开，给出 13 或 169 种候选范围。数值只供研究，不能当作成功率。 |
+| 普通问答 | [共同入口](server/dao_context.py)只送已核字位、条件相符的议题及稳定方向。日支局部方向还要核对整体两法、七点变权、在场与移除别处同干的方向。冲突读法、研究评分和他人论道记录均不进入普通回答。 |
+
+### 2026-12-16 发布范围
+
+部署前生产与仓库已有八个文件存在差异。对 `advisory.py` 按生产底本合入本次问答改动。保留 `server.py`、`storage.py`、`identity.py`、`island_updates.py`、`luck_periods.py`、`shape_context.py`、`shape_knowledge.py` 原版。全仓严格比对保留差异提示。核对本次发布时还需对照发布前快照和本次文件哈希。请勿用整包覆盖既有部署。独立匹配运行包和语音模型按[部署和复核](server/README.md#部署和复核)准备。
 
 ## 先看一轮测试
 

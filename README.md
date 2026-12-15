@@ -1,9 +1,10 @@
 # Luis_alg · 癸癸后端与算法
 
-[模型测试台](https://8.160.185.134/guiguillm/) · [资料评注](https://8.160.185.134/guiguillm/#page=materials) · [49 项作品和 42 条卷页索引](materials/INDEX.md) · [服务核对](SERVER.md) · [iOS 工程](https://github.com/doyoulikelin-wq/Luis_ios/tree/main/Guigui)
+[模型测试台](https://8.160.185.134/guiguillm/) · [论道](https://8.160.185.134/guiguillm/#page=dao) · [资料评注](https://8.160.185.134/guiguillm/#page=materials) · [49 项作品和 42 条卷页索引](materials/INDEX.md) · [服务核对](SERVER.md) · [iOS 工程](https://github.com/doyoulikelin-wq/Luis_ios/tree/main/Guigui)
 
 ## 更改日志
 
+- 2026-12-16 · [论道](SERVER.md#论道与普通问答)新增单人和两人双向合盘、语音转写、按轮核对与导出。普通测试和 App 共用已核对的字位、喜忌及双向判断。装入匹配运行包后 355 项 Python 测试、形状引擎和跨模块检查通过。隔离服务已复测真实模型、浏览器录音流程与管理员导出。
 - 2026-12-13 · [日支比肩与正财的离线复核](gx/Y1212_MATCH.md#日支本气的单独复核)单独计量日支本气，保留原判、试读和两点复测，区分作用方向与 Top K 名次。294 项 Python 测试及跨模块检查通过，未更改线上服务。
 - 2026-12-13 · 新增 [Y1212 全分支离线匹配](gx/Y1212_MATCH.md)，汇合日坐、十二宫和男女分支，分开核对四种读法和岁运前提，校正月柱劫刃的检查范围。新增 7 项回归测试，默认对话和排序不变。
 - 2026-12-13 · 新增 [喜用增减曲线离线试验](gx/Y1212_CURVE.md)，支持四柱和九槽的分段区间、峰位、变权下界与原动作核对。283 项 Python 测试、形状引擎及跨模块示例通过。默认算法和线上服务未改动。

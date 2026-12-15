@@ -1,0 +1,32 @@
+[Unit]
+Description=Guigui offline dictation for lab
+After=local-fs.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+User=guigui-asr
+Group=guigui
+WorkingDirectory=/opt/guigui-asr
+RuntimeDirectory=guigui-asr
+RuntimeDirectoryMode=0750
+UMask=0007
+Environment=OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2
+ExecStart=/usr/bin/python3 -I -B /opt/guigui-asr/dao_voice.py
+Restart=on-failure
+RestartSec=3
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=-/etc/guigui -/var/lib/guigui -/var/lib/guigui-materials
+LimitCORE=0
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

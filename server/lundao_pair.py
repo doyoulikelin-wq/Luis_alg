@@ -1,0 +1,185 @@
+"""论道双人模式。研究算核单独安装，避免与常规问答的同名模块互相覆盖。"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from types import SimpleNamespace
+
+MODEL = 'GX-Relations-3.0-lab'
+KERNEL = 'GX-Peer-1.0'
+_IDS = ('甲方', '乙方')
+
+
+def _request(people, scene):
+    if not isinstance(people, (list, tuple)) or len(people) != 2:
+        raise ValueError('双人论道需要两个人的命盘')
+    if scene not in ('general', 'team', 'partners'):
+        raise ValueError('请选择通用、协作或伴侣场景')
+    rows = []
+    for side, person in zip(_IDS, people):
+        if not isinstance(person, dict):
+            raise ValueError(f'{side}资料格式有误')
+        p = person.get('pillars')
+        if not isinstance(p, (tuple, list)) or len(p) not in (3, 4, 9):
+            raise ValueError(f'{side}需提供三柱、四柱或九槽')
+        p = list(p)
+        if len(p) == 4 and p[3] in ('', None):
+            p.pop()
+        if len(p) == 9 and p[4] == '':
+            p[4] = None
+        if any(not (isinstance(z, str) and len(z) == 2)
+               for n, z in enumerate(p) if not (n == 4 and z is None)):
+            raise ValueError(f'{side}干支格式有误，九槽仅大运可空')
+        gender = person.get('gender', 'unknown')
+        if gender not in ('male', 'female', 'unknown'):
+            raise ValueError(f'{side}性别标记有误')
+        rows.append(dict(id=side, gender=gender, pillars=p))
+    if (len(rows[0]['pillars']) == 9) != (len(rows[1]['pillars']) == 9):
+        raise ValueError('两人须同时提供流盘或同时只看本命')
+    return dict(scene=scene, people=rows, zi_mode='split-zi')
+
+
+def pair_evidence(people, scene='general'):
+    """按输入次序绑定甲方与乙方。只将干支与性别送入子进程，不传账号、姓名和对话。"""
+    request = _request(people, scene)
+    root = Path(os.getenv('GUIGUI_RELATIONS_ROOT', '/opt/guigui/relations')).resolve()
+    if not (root / 'matching/study.py').is_file():
+        raise RuntimeError('双人匹配算核尚未安装')
+    try:
+        result = subprocess.run(
+            [sys.executable, '-I', '-B', '-X', 'utf8', str(Path(__file__).resolve()), str(root)],
+            input=json.dumps(request).encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env={}, timeout=15)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError('双人匹配计算超时') from exc
+    if result.returncode:
+        raise RuntimeError('双人匹配算核运行失败，请检查版本与依赖')
+    answer = json.loads(result.stdout)
+    if 'error' in answer:
+        raise ValueError(answer['error'])
+    for row, original in zip(answer['people'], people):
+        row['name'] = original.get('name') or row['id']
+    return answer
+
+
+def _known_relations(rows):
+    """缺时只列原局已知干支之间的关系。零质量占位只用于查表，不参加数值计算。"""
+    from matching.charts import Atom
+    from matching.interactions import pair_edges
+
+    def chart(row):
+        def atoms(layer, index):
+            return [Atom(row['id'], i, layer, p[index], (), 0.)
+                    for i, p in enumerate(row['pillars'][:4])]
+        return SimpleNamespace(stems=atoms('S', 0), branches=atoms('B', 1))
+
+    return [edge.record() for edge in pair_edges(*(chart(r) for r in rows))]
+
+
+def _edges(edges):
+    def display(edge):
+        positions = '、'.join(''.join(s) for s in edge['at'])
+        candidate = '（候选' + edge['candidate'] + '）' if edge['candidate'] else ''
+        return positions + edge['name'] + candidate
+    # 先看两人日柱，再看其他宫位，避免重复四柱使提示过长。
+    ordered = sorted(edges, key=lambda e: -sum(pos.startswith('日') for _, pos, _ in e['at']))
+    return [display(e) for e in ordered[:12]]
+
+
+def _direction(d):
+    envelope = d['envelope']['fit']
+    roles = d['ten_roles']
+    strongest = sorted(roles['channels'], key=lambda r: -abs(r['contribution']))[:2]
+    seat = d['seat_trace']
+    supply = d['supply']
+    plans = [{'need': ''.join(plan['elements']), 'one_route': next(iter(plan['routes']), None)}
+             for plan in supply['plans']]
+    result = dict(source=d['source'], receiver=d['receiver'], day_role=d['day_role'],
+                  delta=d['delta'], rotation=d['comparisons']['rotation']['value'], fit=d['fit'],
+                  label=d['label'], sensitivity=[envelope[k] for k in ('low', 'high')],
+                  relay_flip=d['origins']['relay_flip'],
+                  mechanisms=d['mechanisms']['parts'], by_pillar=d['by_pillar'],
+                  supply=dict(status=supply['status'], plans=plans),
+                  seat={k: seat[k] for k in ('day_ref', 'seat', 'other_day_same')},
+                  channels=[{k: c[k] for k in ('stem', 'role', 'contribution', 'natal', 'turns')}
+                            for c in strongest if c['mass']],
+                  prompt=roles['prompt'])
+    if d['specificity']:
+        result['specificity'] = [s['interaction'] for s in d['specificity']]
+    if 'reading' in d:
+        reading = d['reading']
+        result['reading'] = dict(candidate=reading['direction'],
+                                 **{k: v['direction'] for k, v in reading['controls'].items()})
+    return result
+
+
+def _tradition(pair):
+    m = pair['marriage']
+    if 'narrow' not in m:
+        return dict(status=m['status'], reason=m['reason'])
+    texts = pair['texts']
+    return dict(source=m['source'], status=m['status'], hypotheses=m['hypotheses'],
+                note='男比劫重和女食伤重的两种假设界线只作原局文本对读。命取年支或日支有分歧时并列。',
+                narrow=m['narrow'],
+                sanming=[{k: t[k] for k in ('ref', 'receiver', 'disagreement')}
+                         for t in texts['sanming']],
+                yuan=[{k: t[k] for k in ('ref', 'receiver', 'status', 'need', 'strong_supply_proxy')}
+                      for t in texts['yuan'] if t['status'] != 'outside'])
+
+
+def _compute(req, root):
+    sys.path.insert(0, str(root))
+    from matching.charts import god
+    from matching.study import study, load_reading
+
+    weights = root / 'reading.json'
+    reading = load_reading(weights) if weights.is_file() else None
+    try:
+        data = study(req, reading=reading)
+    except ValueError as exc:
+        return dict(error=str(exc))
+    if (data['model'], data['kernel']) != (MODEL, KERNEL):
+        raise RuntimeError('算核版本有误')
+    out = {k: data[k] for k in ('model', 'kernel', 'scene', 'status', 'budget', 'zi_mode', 'missing_hours')}
+    rows = out['people'] = req['people']
+    pair = data['pairs'][0]
+    limits = ['双人等量接触的研究假设。source作用于receiver，day_role按接收方看对方日干。'
+              'fit取相对独处delta和相对等量五行轮换rotation的较小差值，无量纲，不是概率。'
+              '合只记候选，不据此断成化、婚姻结局或现实行为。']
+    if data['missing_hours']:
+        out['samples'] = len(pair['samples'])
+        out['directions'] = [dict(source=a['id'], receiver=b['id'],
+                                  day_role=god(a['pillars'][2][0], b['pillars'][2][0]),
+                                  fit_range=pair['ranges'][b['id']])
+                             for a, b in (rows, rows[::-1])]
+        edges = _known_relations(rows)
+        limits.append('只列已知柱。缺时按早晚子时分列，区间为各时柱组合的范围，不取平均，不赋概率。')
+    else:
+        out['directions'] = [_direction(d) for d in pair['directions']]
+        edges = pair['relations']
+        limits.append('sensitivity为接触预算和权重变动下的界，channels为贡献绝对值前两项，natal为接收方原局喜忌两法。by_pillar分解来源四柱贡献，supply另看接收方各候选组合能否由来源方有根明干同类或相生补足，每项只列一条可行路径。')
+        if len(rows[0]['pillars']) == 9:
+            limits.append('双人流盘快照，空大运未补算。跨盘冲合按本命，不用本命样本校正流盘。')
+        else:
+            limits.append('specificity为扣除双方各自平均效应后的两组模拟参照差。')
+        if 'reading' in out['directions'][0]:
+            limits.append('reading为文字对照模型及两项基线的方向，比较delta正负，非真人结果。')
+    if req['scene'] == 'partners':
+        out['tradition'] = _tradition(pair)
+    out.update(relations=_edges(edges), relation_count=len(edges), limits=limits)
+    return out
+
+
+def _compact(obj):
+    if isinstance(obj, dict):
+        return {k: _compact(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_compact(v) for v in obj]
+    if isinstance(obj, float):
+        return float(format(obj, '.7g'))
+    return obj
+
+
+if __name__ == '__main__':
+    print(json.dumps(_compact(_compute(json.load(sys.stdin), Path(sys.argv[1]))), allow_nan=False))
