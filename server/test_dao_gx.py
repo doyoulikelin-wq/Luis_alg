@@ -3,9 +3,10 @@ import json
 import os
 import sys
 import unittest
+from fractions import Fraction
 from unittest.mock import patch
 
-from dao_gx import gx_evidence
+from dao_gx import _intervals, gx_evidence
 
 
 class DaoGX(unittest.TestCase):
@@ -52,6 +53,56 @@ class DaoGX(unittest.TestCase):
         self.assertEqual(check['变权七点'], '负疑疑疑正正正')
         self.assertEqual(check['局部保留方向'], '疑')
         self.assertNotIn('日坐补充候选', check)
+
+        self.assertEqual((check['首次变判档'], check['最敏感档']), (2, 4))
+        self.assertEqual(check['最敏感减量'], '8/16')
+        self.assertGreater(check['七档[差,界,比]'][-1][2], 1)
+        stable = a['natal']['日支复核']
+        self.assertIsNone(stable['首次变判档'])
+        self.assertNotIn('变权方向', stable)
+
+    def test_interval_peak_before_rounding_and_zero_step(self):
+        tiny = Fraction(1, 10**12)
+        rows, peak = _intervals([0, 1, 2], [0, 1, -tiny])
+        self.assertEqual(rows, [(1, 1), (1, -1-tiny)])
+        self.assertEqual(peak, [2, 3])
+        self.assertEqual(_intervals([0, 0], [0, 0]), ([(0, None)], None))
+
+    def test_seven_bounds_and_removal_baselines(self):
+        p = '戊寅 丙辰 丙戌 壬辰'.split()
+        out = gx_evidence(p, 'male', [None, '丙午', '庚子', '甲子', '乙丑'])
+        natal, flow = out['natal'], out['flow']
+        seat = natal['日支复核']
+        self.assertAlmostEqual(seat['本气保留量'], 7/30)
+        self.assertEqual((seat['在场判'], seat['撤下判']), ('疑', '正'))
+        self.assertEqual(seat['在场[差,界]'], [-0.000374735, 0.000651939])
+        self.assertEqual(seat['撤下[差,界]'], [0.071338035, 0.003459741])
+        self.assertEqual(seat['原七点'], '负'*7)
+        self.assertEqual(seat['变权七点'], '负负负负疑疑疑')
+        self.assertEqual((seat['变权首判'], seat['最大比档']), ('负', 1))
+        self.assertEqual((seat['首次变判档'], seat['最敏感档']), (5, 7))
+        self.assertEqual(seat['最靠近判别界档'], 5)
+        self.assertEqual(seat['最敏感减量'], '15/16')
+        self.assertEqual(seat['变权方向'], '结构→寒暖')
+        self.assertEqual(seat['绝对斜率最大区间'], [1, 2])
+        steps, slopes = zip(*seat['相邻六段[档距,斜率]'])
+        self.assertEqual(steps, tuple(round(7*n/480, 9) for n in (1, 2, 4, 4, 2, 1)))
+        self.assertEqual(slopes, (-0.004824611, -0.004137725, -0.002701934,
+                                  -0.000663358, 0.000963935, 0.001813772))
+        rows = seat['七档[差,界,比]']
+        self.assertEqual([r[0] for r in rows], [
+            -0.000076871, -0.000147230, -0.000267913, -0.000425526,
+            -0.000464222, -0.000436107, -0.000409656])
+        for (delta, bound, ratio), sign in zip(rows, seat['变权七点']):
+            self.assertAlmostEqual(abs(delta), bound * ratio, delta=2e-9)
+            self.assertEqual(sign, '疑' if abs(delta) <= bound else '负')
+        current = flow['日支复核']
+        self.assertEqual(current['变权首判'], '疑')
+        self.assertEqual(current['相邻六段[档距,斜率]'][0], [0.012760417, -0.001155519])
+        self.assertEqual((seat['加半判'], current['加半判']), ('负', '疑'))
+        self.assertIsNone(current['首次变判档'])
+        self.assertAlmostEqual(flow['相对本命效用差'], 0.086634113)
+        self.assertAlmostEqual(flow['总效用J'] - natal['总效用J'], flow['相对本命效用差'])
 
     def test_flow_separate_from_natal(self):
         p = '癸丑 乙丑 癸亥 癸亥'.split()

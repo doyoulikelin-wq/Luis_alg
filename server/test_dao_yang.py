@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from dao_yang import yang_evidence
+from dao_yang import period_links, yang_evidence
 
 
 STEMS, BRANCHES = '甲乙丙丁戊己庚辛壬癸', '子丑寅卯辰巳午未申酉戌亥'
@@ -93,6 +93,10 @@ class YangTest(unittest.TestCase):
         self.assertEqual(f['逐干十二宫']['月支子']['丙'], '胎')
         self.assertEqual(f['逐干十二宫']['月支子']['己'], '绝')
         self.assertEqual(f['外来流层']['流年']['各干查此支']['丙'], '病')
+        year = f['外来流层']['流年']
+        self.assertEqual(year['明干'], '戊劫财')
+        self.assertEqual((year['地支'],year['本气']),('申','庚'))
+        self.assertEqual(year['藏干'],['庚伤官','壬正财','戊劫财'])
         self.assertIn('年辰、月子 半合候水', f['原局关系'])
         self.assertEqual(f['外来流层']['流年']['财干查此支'], {'正财壬':'长生', '偏财癸':'死'})
         self.assertNotIn('庚', f['同干明藏'])  # 流年申不能冒充月支藏庚
@@ -103,6 +107,43 @@ class YangTest(unittest.TestCase):
         self.assertNotIn('女命伤劫位置核对', unknown['facts'])
         self.assertNotIn('D01', unknown['teaching'])
         self.assertNotIn('年柱查元辰', unknown['facts']['神煞仅列已知字位'])
+
+    def test_clash_and_punishment_are_separate(self):
+        for chart, incoming, trio in [('甲寅 乙酉 丙申', '乙巳', '寅巳申'),
+                                      ('乙未 庚申 辛丑', '庚戌', '丑戌未')]:
+            natal = chart.split()
+            f = yang_evidence(natal, flows=[None, incoming, None, None, None])['facts']
+            self.assertEqual(f['原局关系'], yang_evidence(natal)['facts']['原局关系'])
+            self.assertIn('六冲', str(f['原局关系']))
+            self.assertNotIn('刑', str(f['原局关系']))
+            flow = f['外来流层']['与流层有关']
+            self.assertIn(trio + '三刑三支齐备', str(flow))
+            self.assertTrue(all('流年' in line for line in flow))
+        links = yang_evidence(['丙申', '乙巳', '甲寅'])['facts']['原局关系']
+        for label in ('巳申刑', '寅巳刑', '六害', '六合候水', '六冲', '寅巳申三刑三支齐备'):
+            self.assertIn(label, str(links))
+
+    def test_pair_and_self_punishment(self):
+        natal = {'年':'甲子', '月':'戊辰', '日':'甲子'}
+        lines = period_links(natal, {'流年':'丁卯', '流月':'丙辰'})
+        self.assertIn('年子、日子、流年卯 子卯刑', lines)
+        self.assertIn('月辰、流月辰 自刑', lines)
+        self.assertNotIn('自刑', str(yang_evidence(list(natal.values()))['facts']['原局关系']))
+        self.assertNotIn('三刑', str(lines))
+
+    def test_layers_do_not_backfill_half_or_full_groups(self):
+        natal = {'年':'甲寅', '月':'戊辰', '日':'甲寅'}
+        flows = {'流日':'戊申', '流年':'丙子', '流月':'丁卯'}
+        lines = period_links(natal, flows)
+        self.assertIn('月辰、流年子 半合候水', lines)
+        self.assertIn('年/日寅、月辰、流月卯 三会木方三支齐备', lines)
+        self.assertIn('月辰、流年子、流日申 三合水局三支齐备', lines)
+        self.assertEqual([s for s in lines if '流日' not in s], period_links(natal, {**flows, '流日':None}))
+        repeated = period_links(natal, {**flows, '流时':'甲辰'})
+        self.assertEqual(sum('前已齐支' in s for s in repeated), 2)
+        self.assertNotIn('前已齐支', str(lines))
+        self.assertNotIn('半合', str(period_links(natal, {'流日':'戊申'})))
+        self.assertNotIn('三合', str(period_links(natal, {'流日':'戊辰', '流年':'丙子'})))
 
     def test_bad_input(self):
         p = ['庚子','甲申','庚子']

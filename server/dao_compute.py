@@ -4,6 +4,7 @@ import json
 from threading import BoundedSemaphore
 
 import dao_gx
+import dao_yang
 import lundao_pair
 import reading_context
 
@@ -35,20 +36,62 @@ def day_comparison(result):
     return line
 
 
+def _cross_half(charts):
+    """Only distinct branches across known natal positions, outside the matching score."""
+    sides = {}
+    for who, pillars in charts.items():
+        slots = {}
+        for pos, pillar in zip('年月日时', pillars):
+            slots.setdefault(pillar[1], []).append(pos)
+        sides[who] = {b: who + '/'.join(ps) + '支' + b for b, ps in slots.items()}
+    left, right = sides['甲方'], sides['乙方']
+    notes = []
+    for trio, element in zip(dao_yang._HARMONIES, '木火金水'):
+        found = ''.join(b for b in trio if b in left or b in right)
+        if len(found) != 2 or trio[1] not in found:
+            continue
+        links = [left[a] + '、' + right[b] for a, b in (found, found[::-1])
+                 if a in left and b in right]
+        if links:
+            notes.append('及'.join(links) + f'，{found}半合候{element}（中神{trio[1]}，未判成化）')
+    return notes
+
+
 def pair(people, scene='general'):
     with _CAPACITY:
         result = lundao_pair.pair_evidence(people, scene)
     # Keep pillars indivisible and distinguish cross-chart roles from natal ones.
     charts = {person['id']: person['pillars'] for person in result['people']}
+    result['cross_half'] = _cross_half(charts)
+    gender = {'male': '男', 'female': '女', 'unknown': ''}
+    labels = {p['id']: p['id'] + gender[p['gender']] + '日主' + p['pillars'][2][0]
+              for p in result['people']}
+    scope = '时点' if len(charts['甲方']) == 9 else '本命'
+    result['limits'].append('source_pillars仅列来源方本命。明干、藏干按受方日主读，本方明干按来源方日主读。')
     for row in result['directions']:
+        source = charts[row['source']]
         master = charts[row['receiver']][2][0]
+        row['perspective'] = f"{scope} {labels[row['source']]}→{labels[row['receiver']]}"
         pillars = {}
-        for pos, pillar in zip('年月日时', charts[row['source']]):
+        locations = {}
+        for pos, pillar in zip('年月日时', source):
             atom = reading_context._pillar(pillar, master)
+            locations.setdefault(pillar[0], []).append(pos + '干')
+            for hidden in atom['hidden_stems']:
+                locations.setdefault(hidden['stem'], []).append(pos + '支藏')
+            own_role = '日主' if pos == '日' else reading_context._stem(pillar[0], source[2][0])['ten_god']
             pillars[pos + '柱' + pillar] = {
                 '明干': pillar[0] + atom['stem']['ten_god'],
+                '本方明干': pillar[0] + own_role,
                 '藏干': [h['stem'] + h['ten_god'] for h in atom['hidden_stems']]}
             if pos == '日' and atom['stem']['ten_god'] != row['day_role']:
                 raise RuntimeError('日干双向核对未通过')
         row['source_pillars'] = pillars
+        if 'channels' in row:
+            signals = row['receiver_signals'] = row.pop('channels')
+            for signal in signals:
+                signal['来源本命同字'] = locations.get(signal['stem'], '明藏均无')
+    if not result['missing_hours']:
+        result['limits'].append('receiver_signals为受方收到的信号，可能经转向或回传。stem只标分解维度，'
+                                '即使来源本命有同字，也不能把贡献归给该字。流层另查各盘外来流层。')
     return result

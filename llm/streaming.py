@@ -63,6 +63,10 @@ def open_upstream(request, timeout):
     return urllib.request.build_opener(*handlers).open(request, timeout=timeout)
 
 
+def model_quota():
+    return Fault(503, 'model_quota', '对话额度暂时用完，请联系管理员。')
+
+
 def incomplete():
     return Fault(502, 'model_stream_incomplete', '模型回复中断，请重试。')
 
@@ -128,6 +132,8 @@ def model_text(system, payload, purpose, on_delta=None):
         response = open_upstream(request, timeout=100)
     except urllib.error.HTTPError as error:
         error.close()
+        if error.code == 402:
+            raise model_quota() from None
         if error.code == 429:
             raise Fault(429, 'model_busy', '服务正在处理其他请求，请稍后再试。') from None
         raise Fault(502, 'model_unavailable', '上游服务暂时无法完成请求，请稍后重试。') from None

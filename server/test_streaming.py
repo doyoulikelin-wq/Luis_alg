@@ -1,6 +1,7 @@
 """Local HTTP regression tests. Both endpoints use loopback and a temporary database."""
 import contextlib
 import http.client
+import io
 import json
 import socket
 import struct
@@ -8,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -49,6 +51,30 @@ def event(response):
         frame = wire_event(response)
         if frame[0] != 'progress':
             return frame
+
+
+class ModelHTTPErrorTests(unittest.TestCase):
+    @patch.object(advisory, 'private_file', return_value='fixture-token')
+    def test_model_http_errors(self, _key):
+        for module, request, retry in ((streaming, streaming.model_text, '再试'),
+                                       (advisory, advisory.model_json, '重试')):
+            for http_code, status, code, message in (
+                (402, 503, 'model_quota', '对话额度暂时用完，请联系管理员。'),
+                (429, 429, 'model_busy', f'服务正在处理其他请求，请稍后{retry}。'),
+                (500, 502, 'model_unavailable', '上游服务暂时无法完成请求，请稍后重试。'),
+            ):
+                with self.subTest(request=request.__name__, http_code=http_code):
+                    body = io.BytesIO(b'private provider details')
+                    error = urllib.error.HTTPError('https://example.invalid', http_code, 'private', {}, body)
+                    with (patch.object(module, 'open_upstream', side_effect=error) as upstream,
+                          self.assertRaises(storage.Fault) as caught):
+                        request('回答', {'route': 'chat'}, 'answer')
+                    upstream.assert_called_once()
+                    fault = caught.exception
+                    self.assertEqual((fault.status, fault.code, fault.message), (status, code, message))
+                    if http_code == 402:
+                        self.assertTrue(body.closed)
+                    error.close()
 
 
 class JSONModelTests(unittest.TestCase):

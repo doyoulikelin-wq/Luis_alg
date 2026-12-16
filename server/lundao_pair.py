@@ -78,13 +78,23 @@ def _known_relations(rows):
 
 
 def _edges(edges):
-    def display(edge):
-        positions = '、'.join(''.join(s) for s in edge['at'])
+    # 查表关系只取决于干支。合并同一方重复的字，保留全部落点和并存关系。
+    grouped = {}
+    for edge in edges:
         candidate = '（候选' + edge['candidate'] + '）' if edge['candidate'] else ''
-        return positions + edge['name'] + candidate
-    # 先看两人日柱，再看其他宫位，避免重复四柱使提示过长。
-    ordered = sorted(edges, key=lambda e: -sum(pos.startswith('日') for _, pos, _ in e['at']))
-    return [display(e) for e in ordered[:12]]
+        key = (edge['name'] + candidate, tuple(sorted((who, pos[1], char)
+                                                      for who, pos, char in edge['at'])))
+        slots = grouped.setdefault(key, {})
+        for who, pos, char in edge['at']:
+            slots.setdefault((who, pos[1], char), set()).add(pos[0])
+    lines = []
+    for (relation, atoms), slots in grouped.items():
+        positions = []
+        for who, layer, char in atoms:
+            seen = slots[who, layer, char]
+            positions.append(who + '/'.join(p for p in '年月日时' if p in seen) + layer + char)
+        lines.append('、'.join(positions) + relation)
+    return lines
 
 
 def _direction(d):
@@ -144,9 +154,9 @@ def _compute(req, root):
     out = {k: data[k] for k in ('model', 'kernel', 'scene', 'status', 'budget', 'zi_mode', 'missing_hours')}
     rows = out['people'] = req['people']
     pair = data['pairs'][0]
-    limits = ['双人等量接触的研究假设。source作用于receiver，day_role按接收方看对方日干。'
-              'fit取相对独处delta和相对等量五行轮换rotation的较小差值，无量纲，不是概率。'
-              '合只记候选，不据此断成化、婚姻结局或现实行为。']
+    limits = ['双人等量接触假设。source作用于receiver，day_role按受方看来源方日干。'
+              'relations只列跨盘本命关系，/并列同字柱位，relation_count为合并前条数。'
+              '合冲可并存，次序、条数不定强弱或持续性。跨盘合只记候选，不借对方透干判本局成化。']
     if data['missing_hours']:
         out['samples'] = len(pair['samples'])
         out['directions'] = [dict(source=a['id'], receiver=b['id'],
@@ -158,7 +168,10 @@ def _compute(req, root):
     else:
         out['directions'] = [_direction(d) for d in pair['directions']]
         edges = pair['relations']
-        limits.append('sensitivity为接触预算和权重变动下的界，channels为贡献绝对值前两项，natal为接收方原局喜忌两法。by_pillar分解来源四柱贡献，supply另看接收方各候选组合能否由来源方有根明干同类或相生补足，每项只列一条可行路径。')
+        limits.append('delta为接触减受方独处，rotation为接触减等量五行轮换均值，fit取两差较小值。'
+                      '均为无量纲模型差，正值不推实际获益或成功概率。sensitivity为接触预算和权重变动下的界。'
+                      'by_pillar分解来源四柱贡献；十神信号按受方分解，仅列贡献绝对值前两项，'
+                      'natal为受方原局喜忌两法。supply看来源方有根明干同类或相生补足受方所需，每项只列一条路径。')
         if len(rows[0]['pillars']) == 9:
             limits.append('双人流盘快照，空大运未补算。跨盘冲合按本命，不用本命样本校正流盘。')
         else:

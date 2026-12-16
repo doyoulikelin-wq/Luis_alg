@@ -15,13 +15,15 @@ import luck_periods
 import shape_knowledge
 from storage import Fault
 import usage_meter
-from streaming import ANSWER_DEADLINE, MODEL_ENDPOINT, chat_request, open_upstream
+from streaming import ANSWER_DEADLINE, MODEL_ENDPOINT, chat_request, open_upstream, model_quota
 
 # The standalone llm example shares the production adapters in the same repository.
 if Path(__file__).parent.name == 'llm':
     import sys
     sys.path.append(str(Path(__file__).resolve().parents[1] / 'server'))
 import dao_context
+import chart_questions
+import position_verifier
 
 CLASSICS=json.loads(Path(__file__).with_name('classics.json').read_text())['entries']
 BOOKS={entry['id']:entry for entry in CLASSICS}
@@ -48,6 +50,9 @@ def remote(url, token, payload, timeout, upstream):
         with open_upstream(req,timeout) as res:
             return json.loads(res.read(16*1024*1024+1))
     except urllib.error.HTTPError as ex:
+        if upstream == 'model' and ex.code == 402:
+            ex.close()
+            raise model_quota() from None
         if upstream=='analysis' and ex.code in (400,422):raise Fault(422,'invalid_chart','现有算核无法接收这组四柱与流盘，请核对资料。') from None
         if ex.code==429: raise Fault(429,upstream+'_busy','服务正在处理其他请求，请稍后重试。') from None
         raise Fault(502,upstream+'_unavailable','上游服务暂时无法完成请求，请稍后重试。') from None
@@ -287,6 +292,12 @@ PERSONA = '''你叫癸癸，性子像雨露溪流。你善于听出一句话里�
 
 PERSONA += '''
 saved_profile 是当前生辰设置的快照。用户问已填内容时以这份记录为准，即使旧答复说没填。gender 的 male 和 female 分别是排运时采用的男和女；本题需要这种取法时直接用已填值。排运性别属于当前命盘的当事人，测试者手选的命盘可能属于别人。用户没有说明现实伴侣的性别时，相处建议一律称“对方”或“伴侣”；即使用到夫星、妻星等传统术语，也不要转写成现实中的“他”“她”或假定婚姻现状。只在问题确实需要时用相关字段。闲聊照着话题聊，读盘直接说与本题有关的判断，追问接着上句往下说；不用先报性别、生日、出生地或整组四柱，也不用反复说“根据你的资料”。查某一项就只答那一项。出生地和出生时区不代表现居地；缺少某项时，只在它影响本题时说明。'''
+
+PERSONA += '''
+提到用户亲历时只复述实际提供的内容，禁止把推测或自己说过的话当成对方的自述。
+给实用步骤时逐项核对用户现有条件和步骤中实际要用的物件，避免无依据的精确数量承诺。
+本轮“今天、现在、今年”只按 calendar_now 的本地公历日期和时区理解。memory 中的时间戳只记历史消息，UTC 日期和出生地不决定今天。beijing_fallback 时涉及日期或交节请说明按北京时间。仅在问题相关时讲历法，不改写翻译或台词。
+calendar_now 的节气资料由历表核定，无须古籍佐证。问年月要给完整干支。节气年从立春至次年立春，月在交节瞬间切换，until_exclusive 是下一段开始的时刻。civil_window 只截取公历年或月内的部分，元旦、月初和农历春节都不用于切换节气年月。问节日按所问那天的区间回答，若当天交节须分前后。'''
 
 PROFESSIONAL = '''
 凡涉及个人判断，先核对本轮所选命盘的排运性别，再用通用条和对应的男命或女命条。未填只用通用条，确实影响结论时再问，不从姓名、称呼、伴侣或旧盘猜。通用规则不硬分男女。不要由传统六亲取象断定现实关系或身份。
@@ -641,6 +652,11 @@ _TERMS = {
     '时柱':'时柱是四柱中表示出生时辰的那组干支。',
 }
 
+# Use the same element cycle and polarity order as the chart, even without a book hit.
+for _relation, (_same, _opposite) in zip(('与日主同五行', '日主所生', '日主所克', '克日主', '生日主'), reading_context._TEN_GODS):
+    for _name, _polarity in ((_same, '相同'), (_opposite, '相反')):
+        _TERMS[_name] = f'{_name}按天干相对日主的生克和阴阳来定，属{_relation}，与日主阴阳{_polarity}。'
+
 _ASKS_FOR_DATA = re.compile(r'(?:请先|请|麻烦|需要你|要你|希望你|能否|方便|愿意|不妨|可以先|可以去|可以把|请把|把你|先去|先把|告诉我|给我|提供|填写|填上|补全|补上|补充).{0,18}(?:生日|出生|生辰|生时|时辰|四柱|资料|信息|档案)|(?:生日|出生.{0,6}|生辰|出生时辰|时辰|资料|信息|档案).{0,14}(?:告诉我|发给我|给我|填一下|补一下|是什么[吗呢？?]|在哪里[？?])')
 _INVITES_CHART = re.compile(r'(?:愿意|要不|不妨|可以|要是|如果想).{0,20}(?:把盘|发盘|排一盘|给我.{0,4}(?:盘|生辰)|把.{0,5}(?:盘|生辰|八字).{0,8}(?:发|给|拿来))|(?:盘|生辰|八字).{0,3}(?:发过来|发给我|给我看)|不想给也')
 _RESULT_CLAIM = re.compile(r'(?:你(?:的命盘|的命局|本命|的个人喜用|的喜用神?)?|命局)(?:应(?:该)?|宜|要|需要|更|偏|是|为|属)?(?:喜|忌|补|以|属)[金木水火土]|(?:你的|本命的|此刻的)(?:喜用神?|用神)(?:就是|是|为|应取)[金木水火土]')
@@ -750,7 +766,9 @@ class CitedProse:
     questioning = re.compile(r'没有|未能|未见|未找到|查不到|找不到|不见|核实不了|不能确认|不足以|无法证实|是不是|是否|你[提引说问]|你给|所问')
     missing = '这处说法目前没有找到可以核对的原句。'
 
-    def __init__(self, sources, selected, options, on_delta, question):
+    def __init__(self, sources, selected, options, on_delta, question, *, checks=None):
+        self.checks = checks
+        self.sources = sources
         self.excerpts = {i:sources[i]['quote'] for i in selected if sources[i].get('quote')}
         self.options = {key:item for key,item in options.items() if item['id'] in selected}
         self.question = question
@@ -762,7 +780,23 @@ class CitedProse:
         self.verified_ids = set()
         self.omitted = False
 
+    def _attribution_matches(self, prefix, key):
+        # A sentence can compare two books. Use the title attached to this quotation.
+        named = re.search(r'《([^《》]+)》[^《》“”〖〗。！？]{0,18}$',prefix)
+        if not named:
+            return True
+        source = self.sources[key]
+        title = classics_search.norm(named[1]).strip()
+        book = classics_search.norm(source.get('book') or '').strip('《》 ')
+        chapter = classics_search.norm(source.get('chapter') or '').strip('《》 ')
+        if title in (book,chapter) or (book and chapter and title == classics_search.norm(book+'·'+chapter)):
+            return True
+        names, matches = classics_search.title_filter(named[0])
+        return bool(names and matches(book,chapter))
+
     def _render(self, sentence):
+        if self.checks and self.checks.get('calendar_only'):
+            return position_verifier.check_sentence(sentence,self.checks) or sentence
         rendered = []
         confirmed = set()
         cursor = 0
@@ -776,12 +810,13 @@ class CitedProse:
             literal = sentence[offset + 1:end]
             if opener == '〖':
                 option = self.options.get(sentence[offset:end + 1])
-                if not option:
+                if not option or not self._attribution_matches(sentence[:offset], option['id']):
                     return None
                 rendered.append('“' + option['text'] + '”')
                 confirmed.add(option['id'])
             else:
-                match_id = next((i for i,quote in self.excerpts.items() if literal and literal in quote), None)
+                match_id = next((i for i,quote in self.excerpts.items() if literal and literal in quote
+                                 and self._attribution_matches(sentence[:offset],i)), None)
                 if match_id:
                     rendered.append('“' + literal + '”')
                     confirmed.add(match_id)
@@ -795,8 +830,15 @@ class CitedProse:
                     rendered.append(literal)
             cursor = end + 1
         rendered.append(sentence[cursor:])
+        text = ''.join(rendered)
+        if self.checks and not confirmed and not self.start.search(sentence):
+            # Verify before the first byte of this sentence goes to the App.
+            correction = position_verifier.check_sentence(text, self.checks)
+            if correction:
+                self.omitted = True
+                return ('\n' if sentence.startswith('\n') else '') + correction
         self.verified_ids.update(confirmed)
-        return ''.join(rendered)
+        return text
 
     def _publish(self, sentence):
         rendered = self._render(sentence)
@@ -821,7 +863,7 @@ class CitedProse:
                     self.closing = None
             elif char in self.openings:
                 self.closing = self.openings[char]
-            elif char in '。！？!?；;\n':
+            elif char in '。！？!?\n':
                 self._publish(self.sentence)
                 self.sentence = ''
 
@@ -849,10 +891,50 @@ def compose(data, sources, on_delta, on_progress=None):
     language = data.get('delivery_language')
     professional = data['route'] in ('theory','personal') and 'chart_limit' not in data
     system = PERSONA + (PROFESSIONAL if professional else '')
+    if data['route'] == 'chat' and not language:
+        system += ('\n日常问题直接给可执行的简短回答，先检查用户的限制和必要条件。'
+                   '数量、用具和步骤要前后一致。避免引入未说明的特殊材质，盛过食物的用具仍要洗，别让生熟食混用。')
+    if professional and not language:
+        system += ('\n先区分是谁的说法，不猜转述者看过什么、算过什么。'
+                   '盘面基础核对优先用已知字位和排盘规则，别为了佐证一般定义强行引书。'
+                   '引用或转述须逐项核对本次对应原文，不把自己的延伸理解归于书中。换月以交节瞬间为准。')
+        if re.search('性格|心理|习惯|动不动|忍不住|纠结|老是|我总|慢热|怕别人|敏感',data['question']):
+            system += ('\n先说明哪部分来自用户实际感受，再把传统象意当作一种类比。'
+                       '不能用柱位给心理反应排先后，也不能说命盘证实了自述。只挑一个合适的例子，'
+                       '给一个现实中能区分不同解释的小问题，避免连续铺陈盘面。')
+    checks = None
+    if (not language and data.get('calendar_now') and data['route'] == 'chat'
+            and not data.get('text_task') and not shape_knowledge.text_task(data['question'])
+            and re.search(r'日历|公历|几月|几号|哪天|日期|哪一天|几日|节气|春节|除夕',data['question'])):
+        checks = {'calendar':data['calendar_now'], 'calendar_only':True}
+    if professional and not language:
+        positions = data.get('position_checks',{}).get('字位',{})
+        checks = {'pillars':list(positions.get('已知柱',{}).values()),
+                  'calendar':data.get('calendar_now',{}), 'pair':data.get('pair_reading')}
+        if positions:
+            times = positions.get('外来流层',{})
+            checks['flow'] = {k:times[name]['柱'] for k,name in zip(
+                ('year','month','day','hour'),('流年','流月','流日','流时')) if name in times}
+            system += ('\n以本轮字位和历表逐句核对前文；先纠正不符的旧答再答本题。只回答所问，通常一到三小段。'
+                       '不把传统取象当作技能、体力、性格或已发生事件的证据。只给一人时不能比较两人。'
+                       '不要由本人叙述倒推命盘应验，也不要把当前的事情归因于未来的流年。'
+                       '照用户的原话区分事前想法和事后感受。没有事件日期不推月份、次数或成因。'
+                       '明藏不代表心理反应的快慢先后。举比喻要标明是类比，别据此断一个人的做法。'
+                       '转述的干支和十神先与已知柱、日主和十干查表核对。表列全十干供换算，不代表全在盘里。'
+                       '明面五行同时看天干和地支本属，再分藏干。无时柱不猜昼夜。地支本气不能说成透干。月份交节换月，立春才换年。'
+                       '交大运用实际起运时点，不能仅凭运序接受某步就是当前大运或排除某个交运日期。'
+                       '讲流年只报核实的起止和对应当前问题的关系，避免臆估相距月数、旁及无关时段的合冲。'
+                       '问现实分工或选择，提一个可试的办法和比较标准。只举一处盘中关系解释为什么值得一试。'
+                       '没给出实际表现的具体能力只能写成试做时的观察项，不能用十神推出一个人已经具备的技能或能力排名。'
+                       '问接下来一年，区别公历年与两次立春之间的年柱；具体秒数只照历表抄。'
+                       '用自然的短句，不用标题、Markdown 或套话。')
+
     if 'pair_reading' in data:
         system += ('\n系统已经输出了这段开头。\n' + data['pair_reading']['day_comparison'] +
                    '\n只续写下文，从具体柱位或相处方式切入。不要重复日干互看的十神。'
                    '双方的年、月、日、时柱逐个取自 source_pillars。不跨位置拼接成柱。')
+    if progress := data.get('calendar_now',{}).get('month_progress'):
+        system += '\n若讨论当月进度请按实际起止时间核对。' + progress
     if data.get('chart_reading', {}).get('reading_notes'):
         system += '\n若有 reading_notes，它是当代整理的本命条目索引。check 是要核对的问题，specific 是本盘性别适用的参考角度，均不能当成事实、古籍引文或喜用结果。只用与问题相关且条件可核实的部分，不输出内部编号。喜忌须核实制约关系，未进排名不算忌，见食神或印不等于制杀或化杀已成。日上口诀不能推翻带条件的细论。十二宫只按对应柱位读，不凭宫名或口诀断疾病、寿命、灾祸、财产、犯罪或伴侣行为。'
     if 'daily_fortune' in data:
@@ -898,16 +980,16 @@ def compose(data, sources, on_delta, on_progress=None):
             raise Fault(502,'model_response','模型返回的依据无法核对，请重试。')
         if require_source and not ids:
             return missing_basis,[]
-        if professional:
-            prose = CitedProse(sources, [i for i in ids if isinstance(i,str) and i in sources], options, None, data['question'])
+        if professional or checks:
+            prose = CitedProse(sources, [i for i in ids if isinstance(i,str) and i in sources], options, None, data['question'], checks=checks)
             prose.feed(message)
             message = prose.finish()
             ids = prose.citations(ids)
     else:
         from streaming import model_text
         if not sources:
-            if professional:
-                prose = CitedProse({}, [], {}, on_delta, data['question'])
+            if professional or checks:
+                prose = CitedProse({}, [], {}, on_delta, data['question'], checks=checks)
                 model_text(system + TEXT_REPLY + language_rule, data, 'answer', prose.feed)
                 message = prose.finish()
             else:
@@ -937,7 +1019,7 @@ def compose(data, sources, on_delta, on_progress=None):
                     if not isinstance(parsed,list) or not all(isinstance(i,str) and i in sources for i in parsed):
                         raise InvalidSourceHeader()
                     ids = parsed
-                    prose = CitedProse(sources, ids, options, on_delta, data['question'])
+                    prose = CitedProse(sources, ids, options, on_delta, data['question'], checks=checks)
                 if part and (ids or not require_source):
                     prose.feed(part)
             format_rule = '\n第一行仅写 JSON 数组，列出本次实际使用的 evidence 键（见本轮数据）；没有用到就写 []。换行后写展示给用户的中文正文。正文不加来源编号、JSON 或代码块。'
@@ -1068,6 +1150,9 @@ ROUTING += '''checks_flow_day 表示本轮是否在核对对话里某天的实�
 或“那你如何才能排出日干支呢”，语境若在追问今天能不能排，取 true，reading_focus 加 day。
 单纯学习通用的干支计算方法、谈出生日柱、翻译、讨论他人命盘均取 false。'''
 
+ROUTING += ('\n用户在核实别人对自己命盘的说法，或纠正自己对具体柱位的理解，仍属 personal、self。'
+            '“朋友说”指消息来源，不据此改为朋友的盘。仅讨论通用概念时用 theory。')
+
 
 def personal_focus(question, routes, recent):
     """Keep the intent of a chart conversation separate from the time of a GX lookup."""
@@ -1168,6 +1253,110 @@ def calendar_targets(question, recent, focuses, now):
     return {k:list(dict.fromkeys(v))[:12] for k,v in targets.items()}
 
 
+def local_memory(memory, zone):
+    """Display message times in the observation zone without changing stored history."""
+    def local_row(row):
+        if not row.get('at'):
+            return row
+        try:
+            return dict(row,at=instant(row['at']).astimezone(zone).isoformat())
+        except ValueError:
+            # Older messages can have placeholder timestamps. Retain the content.
+            return {k:v for k,v in row.items() if k != 'at'}
+
+    result = memory.copy()
+    for key in ('archive','current_thread','past_excerpts'):
+        if key in memory:
+            result[key] = [local_row(row) for row in memory[key]]
+    return result
+
+
+def term_window(at, kind):
+    period = reading_context.calendar_periods(at).get(kind)
+    if not period:
+        return {'status':'unavailable'}
+    pillar, start, end = period
+    return {'ganzhi':pillar, **reading_context._boundaries(start, end, at.tzinfo)}
+
+
+def month_progress(at, window):
+    """Compare elapsed seconds to the full interval in the observation zone."""
+    start = at.replace(day=1,hour=0,minute=0,second=0,microsecond=0)
+    end = (start+timedelta(days=32)).replace(day=1)
+    def describe(begin, finish):
+        elapsed = at.timestamp()-begin.timestamp()
+        total = finish.timestamp()-begin.timestamp()
+        state = '未过半' if elapsed*2 < total else '恰好过半' if elapsed*2 == total else '已过半'
+        return f'经过约{elapsed/86400:.1f}天，全长约{total/86400:.1f}天，{state}。'
+    civil = f'公历{at.month}月' + describe(start,end)
+    if 'starts_at' not in window:
+        return civil
+    return civil + f"节气月{window['ganzhi']}" + describe(
+        datetime.fromisoformat(window['starts_at']),datetime.fromisoformat(window['until_exclusive']))
+
+
+def _festival_years(text, recent, now):
+    """Resolve an undated holiday in the user's local calendar."""
+    upcoming = re.search(r'(?:下一?个|下一?次|即将到来|将至|快到|接下来)的?(春节|除夕)',text)
+    if upcoming and str(now.year) in luck_periods.lunar_months():
+        day = luck_periods.birth_date(dict(calendar='lunar',year=now.year,month=1,day=1))
+        if upcoming[1] == '除夕':
+            day -= timedelta(days=1)
+        return [now.year + 1 if now.date() >= day else now.year]
+    if recent and (_FOLLOW.search(text) or re.match(r'^(?:春节|除夕)(?:呢|那天)',text)):
+        prior = next((row for row in reversed(recent) if row['role']=='user'),None)
+        if prior and re.search(r'春节|除夕',prior['content']):
+            previous = period_text(prior['content'])
+            at = instant(prior['at']).astimezone(now.tzinfo) if prior.get('at') else now
+            targets = calendar_targets(previous,[],['year'],at)
+            return [y for y,_ in targets.get('year',[])] or _festival_years(previous,[],at)
+    return [now.year]
+
+
+def calendar_context(question, recent, now):
+    """Public calendar facts, independent of the selected chart and any GX observation."""
+    text = period_text(question)
+    if not (_YEAR_WORD.search(text) or _MONTH_WORD.search(text) or any(name in text for name in reading_context.TERM_NAMES)
+            or re.search(r'节气|交节|春节|除夕|干支|流[年月]|[子丑寅卯辰巳午未申酉戌亥]月|年柱|月柱|什么年|什么月',text)):
+        return {}
+    facts = {kind:term_window(now,kind) for kind in ('year','month')}
+    if re.search('过半|一半|大半|半个?月|月中|进度|过了几天|剩[下余多几]',text):
+        facts['month_progress'] = month_progress(now,facts['month'])
+    targets = calendar_targets(text,recent,['year','month'],now)
+    # March lies unambiguously after Lichun. Keep the full term interval, even
+    # when the chart's civil_window clips it to December 31.
+    years = [y for y,_ in targets.get('year',[])]
+    holidays = re.search(r'春节|除夕',text)
+    if holidays and not years:
+        years = _festival_years(text,recent,now)
+    if years:
+        facts['solar_years'] = {str(y):term_window(now.replace(year=y,month=3,day=1),'year') for y in years}
+    for year,month in targets.get('month',[]):
+        if (year,month) != (now.year,now.month):
+            first = now.replace(year=year,month=month,day=1)
+            facts.setdefault('civil_months',{})[f'{year:04}-{month:02}'] = [
+                term_window(first,'month'), term_window(first.replace(day=20),'month')]
+    if holidays:
+        for year in years:
+            if str(year) not in luck_periods.lunar_months():
+                facts.setdefault('festivals',{})[str(year)] = {'status':'unavailable'}
+                continue
+            festival = luck_periods.birth_date(dict(calendar='lunar',year=year,month=1,day=1))
+            for name,day in [('除夕',festival-timedelta(days=1)),('春节',festival)]:
+                start = datetime.combine(day,datetime.min.time(),now.tzinfo)
+                end = start + timedelta(days=1)
+                rows = []
+                while start < end:
+                    periods = reading_context.calendar_periods(start)
+                    if not periods:
+                        break
+                    change = datetime.fromtimestamp(reading_context.TERM_TIMES[periods['month'][2]],now.tzinfo)
+                    rows.append({'from':start.isoformat(), 'year':periods['year'][0], 'month':periods['month'][0]})
+                    start = change
+                facts.setdefault('festivals',{})[str(year)+name] = {'date':day.isoformat(),'segments':rows}
+    return facts
+
+
 def civil_period(profile, layer, target, now):
     year, month = target
     name = f'{year}年' if layer == 'year' else f'{year}年{month}月'
@@ -1181,7 +1370,8 @@ def civil_period(profile, layer, target, now):
     result = {'status':'ready','requested_period':name,'civil_window':{'segments':segments}}
     if layer == 'year':
         # A civil year starts in the previous ganzhi year. Use the segment AFTER Lichun.
-        result.update(pillar=segments[-1]['pillar'], interactions=segments[-1]['interactions'])
+        result.update(pillar=segments[-1]['pillar'], interactions=segments[-1]['interactions'],
+                      **term_window(anchor.replace(month=3),'year'))
     return result
 
 
@@ -1195,10 +1385,9 @@ def other_observation_day(question, now):
     return False
 
 
-def narrative_facts(profile, native, observation, focuses, routes, question, recent, report=None):
+def narrative_facts(profile, native, observation, focuses, routes, question, recent, now, report=None):
     device_zone = observation_zone(observation)
-    zone = device_zone or ZoneInfo('Asia/Shanghai')
-    now = datetime.now(zone)
+    zone = now.tzinfo
     periods = [key for key in focuses if key in _NARRATIVE_PERIODS]
     question = period_text(question)
     targets = calendar_targets(question,recent,periods,now)
@@ -1244,7 +1433,6 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
                                            flow_hour=sample['pillars']['hour'])
             if not problem and (not short or device_zone):
                 flow, observed_at = sample['pillars'], sample['at']
-            now = observation_time
     facts = reading_context.build(profile, usable, flow=flow, observed_at=observed_at, now=now)
     if any(k in unavailable for k in ('day','hour')):
         # A simultaneous current year/month lookup can have a valid sample, but
@@ -1268,6 +1456,14 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
     if 'luck' in unavailable and neighboring_luck and facts.get('periods',{}).get('luck',{}).get('timeline'):
         facts['requested_other_luck'] = True
         unavailable.remove('luck')
+    if 'luck' in periods and re.search(r'起运|几岁.{0,12}(?:大运|交运)|第一步.{0,4}运|交运年龄',question):
+        timeline = facts.get('periods',{}).get('luck',{}).get('timeline')
+        if timeline and timeline.get('first_starts_at'):
+            facts['first_luck'] = {k:timeline[k] for k in ('direction','first_starts_at','timezone') if k in timeline}
+        elif not profile or not all(profile.get(k) for k in ('year','month','day')):
+            facts['first_luck'] = ('本次只给了干支，没有可换算的出生年月日。'
+                                   '算起运岁月或区间还需公历或农历出生日期、出生时间范围、当地时区及排运性别，'
+                                   '再按顺逆量到相应的节。不要从四柱倒推出唯一日期，不凭天色选时辰。')
     if 'luck' in unavailable:
         facts.get('periods',{}).pop('luck',None)
         facts.pop('observation',None)
@@ -1277,8 +1473,8 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
 
 
 def chart_answer(question, memory, profile, native, observation, focus, routes, terms,
-                 on_delta, *, recent, on_progress=None, report=None, favorable_limit=None, period_question=None, daily_fortune=None):
-    facts = narrative_facts(profile,native,observation,focus,routes,period_question or question,recent,report)
+                 on_delta, *, recent, clock, calendar_now, on_progress=None, report=None, favorable_limit=None, period_question=None, daily_fortune=None):
+    facts = narrative_facts(profile,native,observation,focus,routes,period_question or question,recent,clock,report)
     sources = {}
     instructions = _NARRATIVE_READING
     if routes.get('selected_chart'):
@@ -1310,18 +1506,16 @@ def chart_answer(question, memory, profile, native, observation, focus, routes, 
         sources = (classics_search.exact_matches(candidate,question,birth_pillars=pillars) if candidate
                    else classics_search.retrieve(question,terms=terms,limit=3 if explicit_source else 2,birth_pillars=pillars))
     data = {'question':question,'memory':memory,'route':'personal','reading_focus':focus,
-            'chart_reading':facts,'profile_saved':bool(profile),'saved_profile':model_profile(profile),
+            'chart_reading':facts,'calendar_now':calendar_now,'profile_saved':bool(profile),'saved_profile':model_profile(profile),
             'evidence':sources,'instruction':instructions}
     if daily_fortune:
         data['daily_fortune'] = daily_fortune
     dao_context.attach(data)
     if 'day' in focus and 'day' not in facts.get('unavailable_periods',[]) and not facts.get('observation'):
         # The public calendar needs a clock and zone, not a user's birthday.
-        zone = observation_zone(observation) or ZoneInfo('Asia/Shanghai')
-        clock = datetime.now(zone)
         if not other_observation_day(period_question or question,clock):
             from shape_context import civil_pillars
-            data['calendar_now'] = {'at':clock.isoformat(), 'timezone':zone.key, 'day':civil_pillars(clock)['day']}
+            data['calendar_now']['day'] = civil_pillars(clock)['day']
             data['instruction'] += (' calendar_now 是该时区当下按历法核定的日柱，可直接回答今天的干支，'
                                     '与本人原局或已校验的五层观测分开。没有设备时区时明说按北京时间。')
     return compose(data,sources,on_delta,on_progress)
@@ -1355,9 +1549,14 @@ def result_followup(question, routes, recent):
 
 def answer(question, memory, profile, native, lookup=None, observation_context=None, on_delta=None, on_progress=None,
            *, username=None, daily_fortune=None, missing_birth=(), test_chart=None):
+    device_zone = observation_zone(observation_context) or observation_zone(daily_fortune)
+    clock = datetime.now(device_zone or ZoneInfo('Asia/Shanghai'))
+    memory = local_memory(memory,clock.tzinfo)
     recent = memory.get('current_thread',[])
     if 'archive' in memory:
         recent = [r for r in memory['archive'] if r['is_current']]
+    calendar_now = {'at':clock.isoformat(), 'timezone':clock.tzinfo.key, 'date':clock.date().isoformat(),
+                    'timezone_basis':'device_observation' if device_zone else 'beijing_fallback'}
     original_question = question
     nearby = recent[-12:]
     card_time = instant(daily_fortune['observed_at']) if daily_fortune else None
@@ -1400,7 +1599,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                     moment = instant(message['at']).astimezone(zone)
                     row['same_card_day'] = ((moment + timedelta(hours=1)).date() ==
                                             (card_time + timedelta(hours=1)).date())
-        routes = model_json(routing,{'question':question,'recent':recent_turns,
+        routes = model_json(routing,{'question':question,'recent':recent_turns,'calendar_now':calendar_now,
                     'profile_saved':bool(profile),'available_pillar_positions':available,
                     'catalog':[{'id':r['id'],'chapter':r['chapter'],'scope':r['scope']} for r in CLASSICS]},'routing')
     route=routes.get('route')
@@ -1408,6 +1607,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     text_task = (subject == 'text_task' or shape_knowledge.text_task(question)
                  or (route == 'chat' and bool(routes.get('delivery_language'))))
     if not text_task:
+        calendar_now = {**calendar_now, **calendar_context(question,nearby,clock)}
         pair = dao_context.comparison(question, nearby, profile)
         if isinstance(pair, str):
             if on_delta:
@@ -1418,7 +1618,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
             if on_delta:
                 on_delta(opening)
             body, refs = compose({'question': question, 'route': 'personal', 'memory': {}, 'evidence': {},
-                                  'pair_reading': pair, 'instruction': dao_context.PAIR_GUIDE}, {},
+                                  'pair_reading': pair, 'calendar_now':calendar_now, 'instruction': dao_context.PAIR_GUIDE}, {},
                                  on_delta, on_progress)
             return opening + body, refs
     if test_chart and not text_task and route != 'theory':
@@ -1449,7 +1649,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         card = dict(daily_fortune, scope='personal' if profile else 'general')
         if not (routes.get('checks_flow_day') is True or
                 re.search(r'干支|流[年月日时盘]|本命|原局|命盘|八字|四柱|大运|日[柱主干支]|十神|五行|喜用', question)):
-            return compose({'question': question, 'route': 'chat', 'daily_fortune': card,
+            return compose({'question': question, 'route': 'chat', 'daily_fortune': card, 'calendar_now':calendar_now,
                             'memory': {'current_thread': nearby}}, {}, on_delta, on_progress)
         route, subject = 'personal', 'self'
         observation_context = observation_context or {'timezone': card['timezone']}
@@ -1493,7 +1693,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         # The phrase is defined by the application's joint trial, not by any
         # text written about a particular day master or by a new chart fetch.
         data = {'question':question,'memory':memory,'route':'theory','evidence':{},
-                'native':{'joint_reading':_JOINT_GLOSS},
+                'calendar_now':calendar_now,'native':{'joint_reading':_JOINT_GLOSS},
                 'instruction':'对用户引用的上句作白话释义，直接解释一组五行合看的含义。不要重报命盘或套古籍类比。若用户问这句话的出处，说明这是应用联合比较的表达。'
                               '“共同”表示作为一组参与比较，单独也可能有作用。不要说缺一不可、比例相等、'
                               '必须在现实里补什么；没有明示主次就保留。不必提资料或检索状况。'}
@@ -1509,12 +1709,26 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
             route='chat'
     if route not in ('chat','theory','personal','profile'):
         route = 'theory' if _CHART.search(question) and _TERM.search(question) else 'chat'
+    if (not text_task and subject != 'other' and test_chart != 'different'
+            and not routes.get('delivery_language') and not missing_birth):
+        direct = (chart_questions.direct_answer(question,profile)
+                  or chart_questions.annual_group_answer(question,profile,clock)
+                  or chart_questions.relative_day_answer(question,profile,clock)
+                  or chart_questions.current_month_answer(question,profile,clock))
+        if direct:
+            if on_delta:
+                on_delta(direct)
+            return direct,[]
+        if profile and ((route == 'profile' and chart_questions.is_derived(question))
+                        or (route in ('theory','chat') and chart_questions.personal_claim(question))):
+            route = 'personal'
+            routes = dict(routes,route=route,chart_request='self')
     if missing_birth:
         if (day_target and _DAY_LOOKUP.search(question) and subject != 'self'
                 and not re.search(r'我的|本人|本命|命盘|八字|运势|运气|财运|事业运|感情运',question)):
             # A public calendar lookup requires only an observation zone.
             return chart_answer(question,memory,None,None,observation_context,['day'],routes,[],on_delta,
-                                recent=nearby,on_progress=on_progress,period_question=previous if recheck else None)
+                                recent=nearby,clock=clock,calendar_now=calendar_now,on_progress=on_progress,period_question=previous if recheck else None)
         fields = routes.get('fields') if isinstance(routes.get('fields'),list) else []
         asks_chart = route=='profile' and ('pillars' in fields or 'day_master' in fields or re.search(r'日主|日元|日干',question))
         if route=='personal' or asks_chart:
@@ -1528,7 +1742,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     terms=routes.get('memory_terms')
     if lookup and 'archive' not in memory and isinstance(terms,list):
         expanded=[term for term in terms[:6] if isinstance(term,str) and 1<len(term)<=16]
-        if expanded:memory=lookup(question+' '+' '.join(expanded))
+        if expanded:memory=local_memory(lookup(question+' '+' '.join(expanded)),clock.tzinfo)
     sources={}; public={}; instructions=''; confirmed=''
     proposed_terms = routes.get('knowledge_terms')
     knowledge_terms = [t.strip() for t in proposed_terms[:6] if isinstance(t,str) and 1 < len(t.strip()) <= 32] if isinstance(proposed_terms,list) else []
@@ -1563,22 +1777,25 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                     if not titles or any(t in book for t in titles):
                         sources.setdefault(key, BOOKS[key])
         if not gx_method:
+            definitions = [meaning for term,meaning in _TERMS.items() if term in question or term in knowledge_terms]
+            if definitions:
+                public['definitions'] = definitions
             if not sources:
-                definitions = [meaning for term,meaning in _TERMS.items() if term in question or term in knowledge_terms]
                 if definitions:
-                    public['definitions'] = definitions
-                    instructions = '根据 definitions 解释这些基本词义及其联系。关于更具体的断语和古文，现有资料不足以核对。'
+                    instructions = '根据 native.definitions 先给出实际区分依据，再解释生活类比及其局限。关于更具体的断语和古文，现有资料不足以核对。'
+                elif 'month' in calendar_now:
+                    instructions = '历法部分直接按 calendar_now 答，不必要求生辰或引文。其他说法缺少可核对的篇章，不编造原文或个人断语。'
                 else:
                     instructions = '本轮没有找到直接支持所问说法的篇章。结合问题说明还不能据此核实哪一层；不能给出未经核对的特定命理规则、个人断语、书章或原话。'
             else:
-                instructions = '从 evidence 选最贴题的段落；围绕当前疑问展开传统取法、关键条件及例外。原句与解释相互对应。追问承接近邻对话，但以本轮 evidence 核对依据。'
+                instructions = '问术语区别先按 native.definitions 核对定义。围绕问题从 evidence 选择相符的篇章、条件及例外。原句与解释相互对应。追问承接近邻对话，但以本轮 evidence 核对依据。'
     if route=='personal':
         if on_progress and profile and profile.get('pillars'):
             on_progress('chart')
         focus = ['favorable'] if followup=='basis' else personal_focus(question,routes,nearby)
         if 'favorable' not in focus:
             return chart_answer(question,memory,profile,native,observation_context,focus,
-                                routes,knowledge_terms,on_delta,recent=nearby,on_progress=on_progress,
+                                routes,knowledge_terms,on_delta,recent=nearby,clock=clock,calendar_now=calendar_now,on_progress=on_progress,
                                 period_question=previous if recheck else None, daily_fortune=card)
         now = datetime.now(timezone.utc)
         scope = reading_scope(question,routes.get('reading_scope'),observation_context,now)
@@ -1591,12 +1808,12 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
             limit = scoped_reading(period,None,observation_context,now)
             if len(focus)>1:
                 return chart_answer(question,memory,profile,native,observation_context,focus,
-                                    routes,knowledge_terms,on_delta,recent=nearby,on_progress=on_progress,favorable_limit=limit[0],daily_fortune=card)
+                                    routes,knowledge_terms,on_delta,recent=nearby,clock=clock,calendar_now=calendar_now,on_progress=on_progress,favorable_limit=limit[0],daily_fortune=card)
             return limit
         report=analyze(profile,native,include_excerpts=True)
         if report['status']!='ready' and (len(focus)>1 or card):
             return chart_answer(question,memory,profile,native,observation_context,focus,
-                                routes,knowledge_terms,on_delta,recent=nearby,on_progress=on_progress,report=report,favorable_limit=report['message'],daily_fortune=card)
+                                routes,knowledge_terms,on_delta,recent=nearby,clock=clock,calendar_now=calendar_now,on_progress=on_progress,report=report,favorable_limit=report['message'],daily_fortune=card)
         if report['status']!='ready':
             # A personal question may also have a useful everyday or limited answer.
             prior_reading = any(r['role']=='user' and _PERSONAL_RESULT.search(r['content']) and not _EXPLANATORY.search(r['content']) for r in nearby)
@@ -1605,7 +1822,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
             limit_state = 'missing_profile' if not profile else ('hour_unknown' if report['status']=='hour_unknown' else 'saved_no_chart')
             data={'question':original_question,'memory':memory,'route':'personal','evidence':{},
                   'profile_saved':bool(profile),'saved_profile':model_profile(profile),
-                  'chart_limit':limit_state,'reading_scope':scope,'same_limit_discussed':discussed,
+                  'calendar_now':calendar_now,'chart_limit':limit_state,'reading_scope':scope,'same_limit_discussed':discussed,
                   'allow_setup_help':show_help}
             if limit_state=='missing_profile':
                 fact='当前账号没有保存任何出生档案，也没有任何已核实的命盘内容。只能据此说眼下定不了他的个人喜用。不要声称已经知道任何出生事实。'
@@ -1710,12 +1927,14 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                     sources[key] = dict(source, use='仅作本轮通则释义，不支持个人结论')
         if confirmed:
             instructions += ' 下方 verified_result 给出这次查得的范围。保留其中的有效时点、组合、并列与限制，用符合当前对话的自己的话完整作答。不要照抄字段文本、重复前次开场或列无关榜单。'
-    data={'question':question,'memory':memory,'evidence':sources,'native':public,'instruction':instructions,'route':route,'profile_saved':bool(profile)}
+    data={'question':question,'memory':memory,'calendar_now':calendar_now,'evidence':sources,'native':public,'instruction':instructions,'route':route,'profile_saved':bool(profile)}
     if card:
         data['daily_fortune'] = card
     if route in ('chat','personal') and not text_task and subject != 'other':
         data['saved_profile'] = model_profile(profile)
     if route=='chat':
+        if text_task:
+            data['text_task'] = True
         if missing_birth and not text_task and subject != 'other':
             data['instruction'] = ('当前生辰未确认的项目为' + '、'.join(missing_birth) +
                                    '。不要从旧聊天补齐排盘。只有在询问个人命盘或运势时说明相关缺项，其他话题正常回答。')
@@ -1731,7 +1950,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         if profile and profile.get('pillars'):data['birth_pillars']=profile['pillars']
         data['reading_focus'] = focus
         if len(focus)>1:
-            data['chart_reading'] = narrative_facts(profile,native,observation_context,focus,routes,question,nearby,report)
+            data['chart_reading'] = narrative_facts(profile,native,observation_context,focus,routes,question,nearby,clock,report)
             data['instruction'] += _NARRATIVE_READING
             dao_context.attach(data)
     if not confirmed:

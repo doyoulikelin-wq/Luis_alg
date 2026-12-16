@@ -477,7 +477,8 @@ def send_turn(con, account, sid, body, *, check_access=None):
     started = time.monotonic()
     try:
         with usage_meter.capture_usage() as meter:
-            text, citations = advisory.answer(content, memory, profile, native,
+            # Use the App's checked text generation. The lab still returns one saved turn.
+            text, citations = advisory.answer(content, memory, profile, native, on_delta=lambda _: None,
                 observation_context=observation or {'timezone':zone.key}, username=session['username'],
                 test_chart=chart_reference(content,memory,profile,session['chart_source']))
             if isinstance(text, shape_knowledge.MechanismRequest):

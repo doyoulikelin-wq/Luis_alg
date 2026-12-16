@@ -12,7 +12,8 @@ PAIR = '请合婚，男命壬子 癸卯 甲寅 丙寅，女命辛酉 丁酉 乙�
 
 
 def trial(people, scene):
-    return {'people': people, 'missing_hours': [], 'relations': ['日支'], 'tradition': {'hypotheses': 'exclude'},
+    return {'people': people, 'missing_hours': [], 'relations': ['日支'], 'cross_half':['半合候选'],
+            'tradition': {'hypotheses': 'exclude'},
             'directions': [{'source': a, 'receiver': b, 'day_role': '劫财', 'fit': 0.2,
                             'reading': 'exclude', 'sensitivity': 'exclude'} for a, b in [('甲方','乙方'), ('乙方','甲方')]]}
 
@@ -48,6 +49,21 @@ class Dialogue(unittest.TestCase):
         if not lab:
             self.assertEqual(''.join(chunks), body)
         return body
+
+    def test_own_claim_needs_chart_even_when_routed_as_theory(self):
+        self.routes = dict(route='theory')
+        self.profile = dict(gender='female',hour_known=False,
+                            pillars=dict(year='辛未',month='癸巳',day='丁酉'))
+        for lab in (True, False):
+            for q in ('师傅说我日主为癸，按哪柱看？','我原来把月干的癸看作正官，对吗？'):
+                self.ask(q,lab=lab)
+                self.assertEqual(self.writer['route'],'personal')
+                facts = self.writer['position_checks']['字位']
+                self.assertEqual(facts['明面五行']['日'],'丁火酉金')
+                self.assertEqual(facts['十干对本日主的十神查表']['癸'],'七杀')
+        for q in ('朋友的日主为癸，怎么看？','假设我日主是癸，日主这个词怎么解释？'):
+            self.ask(q)
+            self.assertNotIn('position_checks',self.writer)
 
     def test_gender_position_agreement_and_app_lab_parity(self):
         for gender in ('male','female','unknown'):
@@ -126,6 +142,7 @@ class Dialogue(unittest.TestCase):
             for lab in (True,False):
                 body = self.ask(PAIR, lab=lab, ref='different')
                 self.assertIn('以乙方日主乙看甲方日干甲，是劫财', body)
+                self.assertEqual(self.writer['pair_reading']['cross_half'],['半合候选'])
                 self.assertIn('以甲方日主甲看乙方日干乙，是劫财', body)
                 output = json.dumps(self.writer, ensure_ascii=False)
                 for word in ('勿传双人','saved_profile','exclude','"fit"', 'sensitivity'):
@@ -137,7 +154,12 @@ class Dialogue(unittest.TestCase):
     def test_pair_requires_explicit_profile_use(self):
         with patch('dao_compute.pair', side_effect=trial) as pair:
             self.assertIn('分别给出', self.ask('朋友要合盘，壬子 癸卯 甲寅'))
+            for q in ('不用我的八字，只拿甲子 癸酉 戊辰 戊午和朋友合盘',
+                      '不要用我的命盘合盘，对方是甲子 癸酉 戊辰 戊午'):
+                self.assertIn('分别给出', self.ask(q))
             pair.assert_not_called()
+            self.ask('不用我的八字，' + PAIR)
+            self.assertEqual(pair.call_args.args[0][0]['pillars'], '壬子 癸卯 甲寅 丙寅'.split())
             self.ask('用我的八字和对方合盘，壬子 癸卯 甲寅')
             people = pair.call_args.args[0]
             self.assertEqual(people[0]['pillars'], list(PROFILE['pillars'].values()))
@@ -180,3 +202,12 @@ class Dialogue(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PeriodLinks(unittest.TestCase):
+    def test_clashes_do_not_carry_across_lichun(self):
+        natal = dict(年='癸丑', 月='壬戌', 日='癸亥')
+        segments = [{'pillar':dict(ganzhi=v)} for v in ('丙午','丁未')]
+        dao_context._period_links({'year':{'civil_window':{'segments':segments}}},natal)
+        self.assertNotIn('三刑',str(segments[0]['position_links']))
+        self.assertIn('三刑',str(segments[1]['position_links']))

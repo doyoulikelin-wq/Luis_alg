@@ -212,7 +212,7 @@ def build(profile, focuses, *, flow=None, observed_at=None, now=None):
     if profile.get('gender') in ('male', 'female'):
         result['natal']['gender'] = profile['gender']
     if not known:
-        result['limits'].append('时柱未知；三柱按出生日期白天排定。晚子时或交节附近可能改动日柱或年月柱。')
+        result['limits'].append('时柱未知，按已有三柱核对，不能由此推定出生在白天或夜间。晚子时或交节附近可能改动日柱或年月柱。')
 
     requested = [kind for kind in _PERIOD_LABELS if kind in focuses]
     if not requested and not flow:

@@ -78,6 +78,7 @@ class LabBirthTest(unittest.TestCase):
             changed = self.save(gender='male')
             self.assertEqual(changed['revision'],session['revision']+1)
             self.request(self.path+'/turns','POST',dict(content='看新盘',client_id='second'))
+            self.assertTrue(callable(answer.call_args.kwargs['on_delta']))
             self.assertEqual(answer.call_args.args[1]['archive'],[])
             self.assertEqual(answer.call_args.args[2]['gender'],'male')
             manual = self.request(self.path+'/chart','PUT',{'pillars':session['pillars']})['session']

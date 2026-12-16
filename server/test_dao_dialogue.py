@@ -20,6 +20,56 @@ ROOT=Path(os.environ.get('GUIGUI_RELATIONS_ROOT','/opt/guigui/relations'))
 
 
 class Dialogue(TestCase):
+    def test_explicit_no_chart_turn_omits_prior_chart_and_notes(self):
+        old = dict(user='先看我的盘', assistant='已有月令', insights={'kind':'经验'})
+        result = self.reply('同阴阳为食神。',question='先不看我的八字，按甲木举例。',history=[old])
+        self.assertEqual(set(self.writer),{'route','question'})
+        self.assertEqual(result['citations'],[])
+        self.assertIn('charts',result['evidence'])
+        self.reply('有空时请把照片发一下。',question='把“快发照片”改得客气些。',history=[old])
+        self.assertNotIn('evidence',self.writer)
+
+    def test_audit_uses_actual_exchange_and_cannot_replace_opening(self):
+        old = dict(user='这一档是多少',assistant='这里有已核实的分值。',insights={'point':'仅用户的推测'})
+        for edited,expected in [('保留。','先验。'), ('已给分值。','已给分值。'),
+                                ('〖引999〗。','先验。'), (Fault(502,'edit','failed'),'先验。')]:
+            inputs=[]
+            def emit(system,data,purpose,callback):
+                inputs.append(data)
+                if len(inputs)==2 and isinstance(edited,Exception):
+                    raise edited
+                callback('先验。' if len(inputs)==1 else edited)
+            with patch.object(dao,'model_text',side_effect=emit), \
+                 patch.object(dao,'_sources',return_value=({},{})), \
+                 patch.object(dao.advisory,'model_json',return_value={}):
+                result=dao.answer([P],'basic','general','这个减量的敏感度呢？',[old],NOW,ZONE)
+            self.assertEqual(inputs[1]['recent'],[{'user':old['user'],'answer':old['assistant']}])
+            self.assertEqual(result['assistant'],inputs[0]['opening']+'\n\n'+expected)
+
+    def test_no_chart_followup_keeps_only_independent_turns(self):
+        old = dict(user='先看我的盘',assistant='旧盘细节',insights={})
+        for q in ('脱离命盘，解释食神。','只谈理论，不看盘。','先不看我的八字，翻译“2026年2月30日”。'):
+            self.reply('只说原理。',question=q,history=[old])
+            self.assertEqual(set(self.writer),{'route','question'})
+        theory = dict(user='不要看我的八字，只解释原理',assistant='上轮原理',insights={'point':'私有备注'})
+        self.reply('再举例。',question='按照刚才的理论再展开一点',history=[old,theory])
+        self.assertEqual(self.writer['recent'],[{'user':theory['user'],'answer':theory['assistant']}])
+        self.assertNotIn('evidence',self.writer)
+        self.reply('已回到盘。',question='回到原局继续看我的命盘',history=[old,theory])
+        self.assertIn('charts',self.writer['evidence'])
+
+    def test_recheck_inherits_trial_and_date_followup_keeps_civil_day(self):
+        old = dict(user='第一档减量是多少？',assistant='第一档',insights={})
+        self.reply('复核。',question='请复核这一档',history=[old])
+        self.assertIn('draft',self.writer)
+        self.assertIn('日支复核',self.writer['evidence']['charts'][0]['gx']['natal'])
+        old['user'] = '看2028年3月1日'
+        q = '那天晚上八点的流时呢？'
+        self.reply('流时。',question=q,history=[old])
+        self.assertEqual(self.writer['evidence']['clock']['at'],'2028-03-01T20:00:00+08:00')
+        self.assertIn('限制',dao._calendar(q,[],NOW)[1])
+        self.assertEqual(dao._calendar('今天晚上八点', [old], NOW)[1]['时点'],'2026-12-11T20:00:00+08:00')
+
     def reply(self, answer, *, note=None, people=None, question=Q, history=None, texts=S):
         def speak(system, body, purpose, publish):
             self.writer=body
@@ -57,7 +107,8 @@ class Dialogue(TestCase):
         self.assertEqual(result['citations'],[])
         self.assertEqual(result['insights']['kind'],'未分类')
         result=self.reply('先谈位置。',note={'quote':'与原文不符','point':'别人的观点'})
-        self.assertNotIn('quote',result['insights'])
+        self.assertIn(result['insights']['quote'],Q)
+        self.assertNotEqual(result['insights']['quote'],'与原文不符')
         self.assertNotIn('point',result['insights'])
 
     def test_year_and_month_follow_up_are_user_grounded(self):
@@ -113,3 +164,87 @@ class Dialogue(TestCase):
         reply=self.reply('分清方向。',people=pair,question='两边都一样吗？')
         self.assertIn('以乙方日主戊看甲方日干甲，是七杀',reply['assistant'])
         self.assertIn('以甲方日主甲看乙方日干戊，是偏财',reply['assistant'])
+
+
+class EvidenceSelection(TestCase):
+    def test_measurement_scope_agrees_with_writer_on_followups(self):
+        old = [{'user':'只看时点的减量数据'}]
+        e = dao.evidence([P],'basic','general','',[],NOW,ZONE)
+        for q, history, label in [('那第二档减量呢？',old,'时点'),('叠加后第二档减量是多少？',[],'时点'),
+                                  ('当前只看本命第二档减量。',old,'本命'),('那第二档减量呢？',old+[{'user':'只看原局'}],'本命')]:
+            self.assertTrue(dao._measure_opening(e,q,history).startswith(label+'第2档'))
+            gx = dao._writer_evidence(e,q,history)['charts'][0]['gx']
+            self.assertEqual(bool(gx['flow']),label=='时点')
+
+    def test_sensitivity_does_not_mix_window_and_slope(self):
+        person = dict(P,pillars='戊寅 丙辰 丙戌 壬辰'.split())
+        e = dao.evidence([person],'basic','general','怎么理解敏感度？',[],NOW,ZONE)
+        line = dao._measure_opening(e,'把首次变判和敏感度一起总结一下。')
+        for word in ('第5档首次变判','第7档的|差|/界最小','接近1的档，是第5档','第1到2档的绝对斜率最大'):
+            self.assertIn(word, line)
+        line = dao._measure_opening(e,'总结敏感度', [{'user':'加入流月'}])
+        self.assertIn('本命第',line)
+        self.assertIn('时点第',line)
+
+    def test_verdict_change_is_not_a_sign_reversal(self):
+        person = dict(P,pillars='戊寅 丙辰 丙戌 壬辰'.split())
+        e = dao.evidence([person],'basic','general','',[],NOW,ZONE)
+        q = '撤去别处同干前后的判词是什么？'
+        self.assertIn('只变判，未发生正负翻向', dao._measure_opening(e,q))
+        seat = e['charts'][0]['gx']['natal']['日支复核']
+        seat.update(在场判='负',撤下判='正',同干撤下翻向=True)
+        self.assertTrue(dao._measure_opening(e,q).endswith('。正负翻向。'))
+        seat.update(在场判='疑',撤下判='疑',同干撤下翻向=False)
+        self.assertIn('判词相同',dao._measure_opening(e,q))
+
+    def test_measurement_keeps_full_archive(self):
+        e = dao.evidence([P],'basic','general','只看本命自坐',[],NOW,ZONE)
+        narrow = dao._writer_evidence(e,'只看本命自坐',[])
+        self.assertNotIn('日支复核',narrow['charts'][0]['gx']['natal'])
+        self.assertIsNone(narrow['charts'][0]['gx']['flow'])
+        full = dao._writer_evidence(e,'看第二档减量',[])
+        self.assertIn('日支复核',full['charts'][0]['gx']['natal'])
+        self.assertIn('2/16',dao._measure_opening(e,'看第二档减量'))
+        self.assertIn('别处同干',dao._measure_opening(e,'撤去前后有什么判词？'))
+        self.assertIsNotNone(e['charts'][0]['gx']['flow'])
+        self.assertEqual(dao._measure_opening(e,'撤掉冲可以解释净效用？'),'')
+        self.assertEqual(dao._measure_opening(e,'你觉得我敏感吗？这盘怎么看？'),'')
+
+    def test_calendar_windows_keep_observation_date_without_importing_current_flow(self):
+        q = '公历十二月已经换到丑月了吗？'
+        e = dao.evidence([P],'basic','general',q,[],NOW,ZONE)
+        writer = dao._writer_evidence(e,q,[])
+        self.assertNotIn('clock',writer)
+        self.assertEqual(writer['observed_at'],e['clock']['at'])
+
+    def test_explicit_moment_and_requested_utility(self):
+        for question in ('明天上午10点如何？','2026年12月14日18:30怎么看？'):
+            e=dao.evidence([P],'basic','general',question,[],NOW,ZONE)
+            writer=dao._writer_evidence(e,question,[])
+            self.assertTrue(writer['clock']['specified'])
+            self.assertEqual(writer['charts'][0]['layers'],e['charts'][0]['layers'])
+            self.assertTrue(writer['charts'][0]['gx']['flow'])
+        q='本命总效用J是多少？'
+        e=dao.evidence([P],'basic','general',q,[],NOW,ZONE)
+        self.assertIn('总效用J',dao._writer_evidence(e,q,[])['charts'][0]['gx']['natal'])
+
+    @skipUnless((ROOT/'matching/study.py').exists(),'需安装双人独立算核')
+    def test_natal_and_timed_pair_values_are_not_exchanged(self):
+        q='只看时点，两边对照差分别多少？'
+        partner=dict(P,pillars='甲子 癸酉 戊辰 戊午'.split(),gender='female')
+        e=dao.evidence([P,partner],'pair','team',q,[],NOW,ZONE)
+        both=dao._pair_opening(e,'列两边各自的基准和差值',False)
+        stems=dao._pair_opening(e,'另一个人的透干也算吗？',False)
+        self.assertIn('甲方已知本命明干丙庚己癸',stems)
+        self.assertIn('乙方已知本命明干甲癸戊戊',stems)
+        self.assertIn('日支亥藏壬甲',stems)
+        for question,layer in [(q,'pair_at'),(q.replace('时点','本命'),'pair')]:
+            line=dao._pair_opening(e,question,False)
+            for row in e[layer]['directions']:
+                self.assertIn(f"{row['delta']:+.5g}",line)
+                self.assertIn(f"{row['rotation']:+.5g}",both)
+            self.assertNotIn('本命' if layer=='pair_at' else '该时点',line)
+        for question in ('请给双方的敏感度区间','此刻双方哪一方更受益'):
+            w=dao._writer_evidence(e,question,[])
+            self.assertIn('sensitivity',w['pair_at']['directions'][0])
+            self.assertIn('sensitivity',w['pair']['directions'][1])

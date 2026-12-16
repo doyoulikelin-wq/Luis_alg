@@ -26,8 +26,16 @@ class PersonalChartTopicTest(unittest.TestCase):
         self.plan = {'route':'chat'}
         self.reply = GREETING
         self.enterContext(patch.object(advisory, 'model_json', side_effect=self.model))
+        self.enterContext(patch('streaming.model_text',side_effect=self.stream))
         self.enterContext(patch.object(advisory.classics_search, 'retrieve', return_value={}))
         self.enterContext(patch.object(advisory, 'analyze', side_effect=AssertionError('本命话题不需要喜用排序')))
+
+    def stream(self, system, data, purpose, on_delta=None):
+        self.assertEqual(purpose,'answer')
+        self.payloads.append(data)
+        if on_delta:
+            on_delta(self.reply)
+        return self.reply
 
     def model(self, system, data, purpose):
         if purpose == 'routing':
