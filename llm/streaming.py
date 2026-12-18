@@ -101,9 +101,18 @@ def _events(response, deadline):
 
 
 def chat_request(system, payload, purpose):
+    # Only the trusted photo adapter sets this top-level field. Keep pixels out of text.
+    image = payload.get('image_jpeg') if purpose == 'answer' else None
+    if image:
+        payload = payload.copy()
+        del payload['image_jpeg']
+    content = json.dumps(payload, ensure_ascii=False)
+    if image:
+        content = [{'type': 'text', 'text': content},
+                   {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + image, 'detail': 'high'}}]
     data = {'model': MODEL_NAME, 'messages': [
         {'role': 'system', 'content': system},
-        {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}]}
+        {'role': 'user', 'content': content}]}
     if purpose == 'routing':
         # This short classification never becomes an answer; avoid two reasoning passes.
         return dict(data, thinking={'type': 'disabled'}, temperature=0.25, max_tokens=512)

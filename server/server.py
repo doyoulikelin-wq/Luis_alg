@@ -25,6 +25,7 @@ import lab_store
 import materials
 import user_insights
 import admin_chat
+import chat_images
 import admin_view
 import usage_meter
 import shape_context
@@ -139,7 +140,13 @@ def current_daily_fortune(value, observation, received):
 def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
     started = time.monotonic()
     started_at = db.stamp()
-    question=required(body,'content',6000).strip(); client=required(body,'client_id',80)
+    image = chat_images.read(body)
+    image_digest = hashlib.sha256(image).hexdigest() if image else None
+    if image and isinstance(body.get('content', ''), str) and not body.get('content', '').strip():
+        question = chat_images.DEFAULT_QUESTION
+    else:
+        question = required(body, 'content', 6000).strip()
+    client=required(body,'client_id',80)
     if not re.fullmatch(r'[a-zA-Z0-9._:-]{1,80}',client):raise Fault(400,'invalid_client_id','发送标识无效。')
     lock=LOCKS[int(hashlib.sha256(thread.encode()).hexdigest(),16)%len(LOCKS)]
     if not lock.acquire(timeout=2):raise Fault(409,'conversation_busy','癸癸正在回复这段对话，请稍后重试。')
@@ -155,7 +162,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 if isinstance(requested_shape,dict):
                     if set(requested_shape)-shape_context.FIELDS: shape_context.invalid()
                     requested_shape={k:v for k,v in requested_shape.items() if v is not None}
-                if prior and (prior[0]['content']!=question or db.as_message(prior[0]).get('shape_context')!=requested_shape):
+                if prior and (prior[0]['content'] != question or prior[0]['image_digest'] != image_digest
+                              or db.as_message(prior[0]).get('shape_context') != requested_shape):
                     raise Fault(409,'id_conflict','请为新内容使用新的发送标识。')
                 if len(prior)==2:return {'user_message':db.as_message(prior[0]),'message':db.as_message(prior[1])}
                 if 'profile_revision' in body and body['profile_revision'] != profile_revision(account['profile']):
@@ -179,10 +187,16 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     question, previous_mechanism=db.last_mechanism(con,thread),
                     in_shape_context=shape_context.asks_about_model(question,selected),
                     personal_reading=read_shape and selected is not None)
+                if image:
+                    # A photograph takes precedence over shortcuts for the app's own charts.
+                    topic, read_shape = None, False
                 now=db.stamp();uid=prior[0]['id'] if prior else str(uuid.uuid4())
                 if not prior:
                     con.execute("INSERT INTO messages VALUES (?,?,?,'user',?,'[]',?)",(uid,thread,client,question,now))
                     con.execute("UPDATE conversations SET updated_at=?, title=CASE WHEN title='新对话' THEN ? ELSE title END WHERE id=? AND account=?",(now,question[:25],thread,acct))
+                    if image:
+                        con.execute('INSERT INTO chat_images(user_message,digest,jpeg) VALUES(?,?,?)',
+                                    (uid, image_digest, image))
                 if not prior and 'shape_context' in body:
                     con.execute('INSERT INTO shape_turns(user_message,shape_json) VALUES(?,?)',
                                 (uid,json.dumps(shape,ensure_ascii=False)))
@@ -212,7 +226,12 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 options['on_delta']=publish
                 options['on_progress']=progress
                 progress('understanding')
-            if not topic and not read_shape:
+            if image:
+                context=db.memory(con,acct,thread,question,uid)
+                with streaming.request_scope(stream):
+                    text = chat_images.answer(question, body['image_jpeg'], context, profile, shape, options.get('on_delta'))
+                citations = []
+            elif not topic and not read_shape:
                 context=db.memory(con,acct,thread,question,uid)
                 with streaming.request_scope(stream):
                     text,citations=advisory.answer(question,context,profile,None if missing else body.get('analysis_input'),**options)
@@ -489,13 +508,19 @@ class Handler(BaseHTTPRequestHandler):
             return ReportPage(render(page, filters, browser_session=True))
         return render(page,filters) if render else page
 
-    def body(self):
+    def body(self, limit=65536):
         try:length=int(self.headers.get('Content-Length','0'))
         except ValueError:raise Fault(400,'invalid_body','无效请求。')
-        if length<0 or length>65536:raise Fault(413,'request_too_large','请求内容过长。')
+        if length<0 or length>limit:raise Fault(413,'request_too_large','请求内容过长。')
         if not length:return {}
         if self.headers.get_content_type()!='application/json':raise Fault(415,'invalid_content_type','需要 JSON。')
-        try:b=json.loads(self.rfile.read(length));assert isinstance(b,dict);return b
+        try:
+            b = json.loads(self.rfile.read(length))
+            if not isinstance(b,dict):
+                raise ValueError
+            if length > 65536 and 'image_jpeg' not in b:
+                raise Fault(413,'request_too_large','请求内容过长。')
+            return b
         except (ValueError,AssertionError):raise Fault(400,'invalid_body','无效 JSON。')
 
     def dispatch(self,con):
@@ -506,7 +531,8 @@ class Handler(BaseHTTPRequestHandler):
         path=path[len(PREFIX):]
         if path.startswith('/admin/'):
             return self.admin_read(con,path,parts.query)
-        body=self.body() if verb in ('POST','PUT') else {}
+        is_message = verb == 'POST' and re.fullmatch(r'/conversations/' + ID + '/messages', path)
+        body=self.body(chat_images.MAX_REQUEST if is_message else 65536) if verb in ('POST','PUT') else {}
         if (verb,path)==('GET','/health'):return {'status':'ready','version':'1','session_hours':db.TTL // 3600}
         if path in ('/admin-activation','/account/recover'):
             raise Fault(410,'feature_retired','此版本已更新，请通过新版本的登录或忘记密码入口继续。')
@@ -521,6 +547,9 @@ class Handler(BaseHTTPRequestHandler):
             with auth_capacity():
                 return auth_routes[path](con,body,ip)
         token=session_token(self.headers); user=db.authenticate_app(con,token);acct=user['id']
+        photo = re.fullmatch(r'/images/(' + ID + ')', path)
+        if verb == 'GET' and photo:
+            return lab_api.Response(chat_images.owned(con, acct, photo[1]), 'image/jpeg')
         if (verb,path)==('GET','/me'):return {**identity.public(user),'expires_at':db.stamp(user['expires'])}
         if (verb,path)==('GET','/manage/recovery-requests'):
             return identity.recovery_inbox(con,token,parts.query)

@@ -106,7 +106,7 @@ class PrivateServiceTests(unittest.TestCase):
             h.command=method
             h.path='/guigui/api/v1/profile'
             h.headers={'Authorization':'Bearer '+token}
-            h.body=lambda:body
+            h.body=lambda limit:body
             return h.dispatch(c)
         missing=profile_call('GET')['profile_revision']
         p=PROFILE
@@ -163,7 +163,7 @@ class PrivateServiceTests(unittest.TestCase):
             h.command=method
             h.path='/guigui/api/v1/profile'
             h.headers={'Authorization':'Bearer '+token}
-            h.body=lambda:{'profile':dict(p,**updates)}
+            h.body=lambda limit:{'profile':dict(p,**updates)}
             return h.dispatch(self.conn)
         self.assertNotIn('birth_longitude',profile('PUT')['profile'])
         for value in (0,116.397,180,-180):

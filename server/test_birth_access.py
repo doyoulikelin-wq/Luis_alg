@@ -40,7 +40,7 @@ class BirthAccessTests(unittest.TestCase):
         h.path=server.PREFIX+path
         h.command=method
         h.headers={'Authorization':'Bearer '+token}
-        h.body=lambda:body or {}
+        h.body=lambda limit:body or {}
         return h.dispatch(self.con)
 
     def save(self, profile):

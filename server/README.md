@@ -17,6 +17,8 @@ Python 3.11 标准库。生产入口 `https://8.160.185.134/guigui/api/v1`，sys
 - 允许保存未填完的档案。缺日期、时分、性别、地区、时区或经度时，服务拒绝个人分析、附图和新增灵动岛订阅，并忽略随消息带来的旧四柱、流盘和日运。个人解读请求列明缺项，日常聊天和一般知识问答继续可用。编辑档案会清除原有订阅。
 - `GET /conversations` 包含本人全部会话。`POST /conversations` 新建。`GET /conversations/{id}/messages` 返回整段对话。`POST /conversations/{id}/messages` 接收 `client_id`、`content` 及可选的 `analysis_input`、`profile_revision`、`observation_context`。后者携带观测地 IANA 时区 `timezone` 和排盘有效截止时间 `valid_until`。档案版本冲突时，客户端取最新档案重新排盘，以同一 `client_id` 重试。同会话同 `client_id` 的已完成回复会复用存档。消息的 `citations` 只含非空 `book` 和 `chapter`。
 - App 可在同一消息中携带本人首页已显示的 `daily_fortune` 和对应的 `profile_revision`。简报字段为 `day`（流日干支）、`timezone`（观察地 IANA 时区）、`score`（0–100 的整数）、`suitable` 与 `avoid`（各两个四字中文短语）。服务按收件时刻和当地 23:00 换日核对干支，同时核对消息中提供的观察时区。简报过期、无对应档案版本或格式无效时忽略该字段。资料齐全时才使用简报。只问首页分数、宜忌及其含义时，回答引用当轮页面内容；同时询问本命或流日关系时结合已有排盘查证。其他问答沿用原流程。
+- App 的消息接口可带一张图片。字段 `image_jpeg` 为 JPEG 的标准 Base64，解码后最多 2 MiB，含图请求体最多 3 MiB，纯文本仍限 64 KiB。只发图片时自动补上“请帮我看看这张图片。”。同一发送标识重试时须保留原图和问题。
+- 图片随本人会话保存，登录后由 `GET /guigui/api/v1/images/{用户消息 ID}` 读取，删除会话时一同清除。发图当轮将图片与问题交给视觉模型，后续沿用文本记录。截图识别不修改账号命盘。语音在 iOS 上通过 Apple 听写转成可编辑的草稿，本服务只收用户确认发送的文字。
 - 新版 App 发送消息时使用 `Accept: text/event-stream`。先收到带 `client_id` 的 `start`，随后每个 `delta` 带一段正文 `text`。只有事务提交后才发出 `done`，其中包含完整的 `user_message`、`message` 及引用。完成过的请求重试时可直接收到 `start` 和原答的 `done`。流开启前失败返回普通 HTTP 错误，开启后失败发出带 `status` 与 `error` 的 `error` 事件。断流前尚未完成的助手回复不会写入长期记忆。旧版客户端继续使用原 JSON 接口。
 - `GET /memory/search?q=文本` 在账号完整原文中查询。服务保存全部问答。模型输入包含当前会话最近轮次、从整份个人档案按问题检索的片段及最近其他会话的片段。归属验证在服务器执行。
 - `POST /analysis` 接收 `hour_known` 和 Blessed 的 `analysis_input`。`natal`、`current` 分别保留各自的状态、解释和完整五行方案。每个方案记录共同元素、主次，不同方案可替代。档案不完整时返回 HTTP 422 与 `incomplete_profile`，不调用算核。

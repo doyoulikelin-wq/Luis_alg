@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, account TEXT NOT 
 CREATE INDEX IF NOT EXISTS threads_account ON conversations(account,updated_at);
 CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, client_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, citations TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(conversation,client_id,role));
 CREATE INDEX IF NOT EXISTS archive_conversation ON messages(conversation);
+CREATE TABLE IF NOT EXISTS chat_images (
+ user_message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ digest TEXT NOT NULL, jpeg BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS shape_turns (
  user_message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
  shape_json TEXT, mechanism_topic TEXT);
@@ -141,13 +144,17 @@ def archive_version(con, account):
 
 def as_message(row):
     result = {k:row[k] for k in ('id','role','content','created_at')} | {'citations':json.loads(row['citations'])}
+    if 'image_digest' in row.keys() and row['image_digest']:
+        result['image_id'] = row['id']
     if 'shape_json' in row.keys() and row['shape_json']:
         result['shape_context'] = json.loads(row['shape_json'])
     return result
 
 
 def turn_messages(con, thread, client=None):
-    query = ('SELECT m.*, s.shape_json FROM messages m LEFT JOIN shape_turns s ON s.user_message=m.id '
+    query = ('SELECT m.*, s.shape_json, i.digest AS image_digest FROM messages m '
+             'LEFT JOIN shape_turns s ON s.user_message=m.id '
+             'LEFT JOIN chat_images i ON i.user_message=m.id '
              'WHERE m.conversation=?')
     args = (thread,)
     if client is not None:
