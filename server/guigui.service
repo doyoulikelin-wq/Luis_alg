@@ -5,9 +5,9 @@ After=network-online.target blessed-gateway.service
 Type=simple
 User=guigui
 Group=guigui
-WorkingDirectory=/opt/guigui
-Environment=GUIGUI_MATERIAL_ROOT=/var/lib/guigui-materials/current
-ExecStart=/usr/bin/python3 -B /opt/guigui/server.py
+WorkingDirectory=/opt/example-app
+Environment=GUIGUI_MATERIAL_ROOT=/var/lib/example-app-materials/current
+ExecStart=/usr/bin/python3 -B /opt/example-app/server.py
 Restart=on-failure
 RestartSec=3
 UMask=0077

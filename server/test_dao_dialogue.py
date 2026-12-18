@@ -16,7 +16,7 @@ P={'name':'private alias', 'gender':'male', 'pillars':'丙戌 庚子 己亥 癸�
    'profile':{'birthplace':'hidden place'}}
 Q='我认为不能凭半合就说已经化水。你按哪条原文？'
 S={'ref1':dict(book='示例篇',chapter='示例章',quote='甲乙同看。')}
-ROOT=Path(os.environ.get('GUIGUI_RELATIONS_ROOT','/opt/guigui/relations'))
+ROOT=Path(os.environ.get('GUIGUI_RELATIONS_ROOT','/opt/example-app/relations'))
 
 
 class Dialogue(TestCase):

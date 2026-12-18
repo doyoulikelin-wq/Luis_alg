@@ -1,9 +1,10 @@
 # Luis_alg · 癸癸后端与算法
 
-[模型测试台](https://8.160.185.134/guiguillm/) · [论道](https://8.160.185.134/guiguillm/#page=dao) · [资料评注](https://8.160.185.134/guiguillm/#page=materials) · [49 项作品和 42 条卷页索引](materials/INDEX.md) · [服务核对](SERVER.md) · [iOS 工程](https://github.com/doyoulikelin-wq/Luis_ios/tree/main/Guigui)
+[测试台与普通问答](SERVER.md) · [论道](SERVER.md#论道与普通问答) · [49 项作品和 42 条卷页索引](materials/INDEX.md) · [服务核对](SERVER.md) · [iOS 工程](https://github.com/doyoulikelin-wq/Luis_ios/tree/main/Guigui)
 
 ## 更改日志
 
+- 2026-12-19 · 主分支发布脚本等待日志和完整测试，公开配置改用示例并增加提交检查。拆分提示词、档案和引文校验，从服务端生成 27 份离线文件。加载双人运行包后 462 项 Python 测试、形状引擎和跨模块示例通过。
 - 2026-12-19 · [App 对话](server/README.md)支持单图和图文提问，接通 DeepSeek 视觉识别、私有图片回看及失败重试。对话删除时清除附件。462 项测试和跨模块校验通过，隔离服务用一张排盘截图实测，四柱、日主、主星和藏干均一致。
 - 2026-12-19 · App 登录改为每次身份验证通过后续期 90 天，未过期旧会话可直接续期。测试台固定 8 小时，管理网页固定 1 小时。全套校验通过，含 457 项测试及过期、撤销和跨端隔离回归。
 - 2026-12-17 · [论道与普通问答核对](SERVER.md#2026-12-17-问答核对)统一了追问时点、藏干与双向十神的检查。论道分开报告日支减量、效用变化和判词，普通问答补充缺时可查的历法、五行及三合三会。模型额度用完时给出明确提示。装入双人运行包后，454 项 Python 测试、形状引擎及跨模块检查通过。
@@ -86,7 +87,13 @@ python3 -B examples/chart_to_reply.py
 
 输出中的 `deterministic_reply_facts` 是服务端可以直接交给回复层的文字。公开示例未加载私有正文库，故 `citations` 为空。要观察模型路径，可运行 [LLM 的离线回归](llm/test_pipeline.py)，它用可控的模型返回值核对两端收到的事实和协议。
 
-运行全部离线核验：
+## 维护和验证
+
+服务端与离线示例共享的实现统一在 `server/` 维护。更改后先核对离线目录内的本地改动，再用 `python3 -B tools/check_modules.py --write` 生成清单内的文件。普通检查只读，副本缺失或内容不一致时会停止。凭据读取与上游连接在离线版本中独立处理。
+
+公开配置使用示例域名和示例目录。私有部署地址、管理入口、凭据及运维资料留在仓库外。提交钩子和远端测试都会检查暂存内容中的部署地址及目录。更新主分支须由 GitHub Actions 对同一提交通过 `README changelog` 和 `verify`，详见[发布约定](AGENTS.md)。
+
+运行全部离线核验
 
 ```sh
 python3 -B verify.py

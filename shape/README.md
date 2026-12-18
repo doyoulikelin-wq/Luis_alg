@@ -72,7 +72,9 @@ dz/dt = τ + α·z − z³/3 − u·(1+ε·z) − 2κ·x·y
 
 ## 复现与版本
 
-在仓库根目录运行。使用 Python 3.10+、Node.js 18+；测试仅使用本地文件。
+形状上下文和知识库在 `server/` 维护，运行 `python3 -B tools/check_modules.py --write` [生成离线副本](../llm/README.md#离线验证与发布范围)。绘图引擎和测试独立维护。
+
+在仓库根目录运行以下命令。使用 Python 3.10+、Node.js 18+，测试仅使用本地文件。
 
 ```sh
 node shape/test_shape.cjs

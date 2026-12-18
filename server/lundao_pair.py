@@ -43,7 +43,7 @@ def _request(people, scene):
 def pair_evidence(people, scene='general'):
     """按输入次序绑定甲方与乙方。只将干支与性别送入子进程，不传账号、姓名和对话。"""
     request = _request(people, scene)
-    root = Path(os.getenv('GUIGUI_RELATIONS_ROOT', '/opt/guigui/relations')).resolve()
+    root = Path(os.getenv('GUIGUI_RELATIONS_ROOT', '/opt/example-app/relations')).resolve()
     if not (root / 'matching/study.py').is_file():
         raise RuntimeError('双人匹配算核尚未安装')
     try:

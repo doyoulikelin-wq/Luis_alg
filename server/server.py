@@ -690,7 +690,7 @@ def gated():
 
 if __name__=='__main__':
     os.umask(0o077);db.initialize()
-    with ThreadingHTTPServer(('127.0.0.1',int(os.environ.get('GUIGUI_PORT',8776))),Handler) as server:
+    with ThreadingHTTPServer(('127.0.0.1',int(os.environ.get('GUIGUI_PORT',8080))),Handler) as server:
         with contextlib.closing(db.conn()) as con:
             with con:
                 admin_chat.recover_attempts(con)

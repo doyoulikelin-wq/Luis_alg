@@ -1,6 +1,6 @@
 # 癸癸私有服务
 
-Python 3.11 标准库。生产入口 `https://8.160.185.134/guigui/api/v1`，systemd 单元 `guigui.service`，进程以 `guigui` 用户监听 `127.0.0.1:8776`。程序在 `/opt/guigui`，SQLite 数据在 `/var/lib/guigui/archive.sqlite3`。HTTPS 只转发本应用独立前缀。
+Python 3.11 标准库。公开版使用 `example.invalid`、`example-app` 示例路径和本机回环地址。部署前按私有配置替换服务、网关和存储路径。管理入口与账号配置只保存在私有运维文档。
 
 ## 接口
 
@@ -25,7 +25,7 @@ Python 3.11 标准库。生产入口 `https://8.160.185.134/guigui/api/v1`，sys
 
 ## 模型调试后台
 
-在 [模型调试台](https://8.160.185.134/guiguillm/) 用现有癸癸账号登录，首次使用也可以在页面注册。每个测试会话从当前账号复制八字。左栏换盘后，模型从新盘开始积累对话上下文，旧轮次、当时的八字和评注仍可回看。手填四柱和按出生信息排盘都能看指定年的流年与节气月。出生资料足以核对时间、地点和排运方向时，可进一步计算个人大运。会话、模型上下文、文字标注和评注单独保存在服务器上。测试登录使用专用网页 Cookie，有效期为八小时。
+在 模型调试台 用现有癸癸账号登录，首次使用也可以在页面注册。每个测试会话从当前账号复制八字。左栏换盘后，模型从新盘开始积累对话上下文，旧轮次、当时的八字和评注仍可回看。手填四柱和按出生信息排盘都能看指定年的流年与节气月。出生资料足以核对时间、地点和排运方向时，可进一步计算个人大运。会话、模型上下文、文字标注和评注单独保存在服务器上。测试登录使用专用网页 Cookie，有效期为八小时。
 
 「调整」支持两种方式。直接填八字时，可从六十甲子中选各柱或一次粘贴三柱、四柱，并独立选择本次排运性别。留空只采用通用解读，手填盘不沿用账号性别。即使四柱相同，更换性别也从新的命盘修订号开始。按出生信息排盘时，下拉选择阳历或阴历、年月日、时分、性别及出生地区。闰月单列，时辰未知仅保存三柱。地区表与 App 使用同一份数据，来源见 [出生地数据授权](Birthplace-LICENSE.txt)。
 
@@ -41,7 +41,7 @@ Python 3.11 标准库。生产入口 `https://8.160.185.134/guigui/api/v1`，sys
 
 ### 论道
 
-[基础论道](https://8.160.185.134/guiguillm/#page=dao&mode=basic) · [多人匹配论道](https://8.160.185.134/guiguillm/#page=dao&mode=pair)
+基础论道和多人匹配论道均从模型调试台进入。
 
 在 `/guiguillm/api` 下使用原登录态。论道与普通测试、正式对话各有独立的历史和上下文。输入只用代号，取得另一位当事人同意后再填盘。
 
@@ -53,7 +53,7 @@ Python 3.11 标准库。生产入口 `https://8.160.185.134/guigui/api/v1`，sys
 
 ### 资料评注
 
-使用原账号打开[资料评注](https://8.160.185.134/guiguillm/#page=materials)，可按作品、版本或章节搜索，点开作品查看每个版本收录的卷、章或文章原件。每个原件可在线查看、选 1–5 星及展开所有人的评注。每人对同一资料保留一个星级，修改后更新全体均分。评注逐条保留署名和服务器提交时间。作品、版本和原件优先显示有评注的项目，按最近一条评注倒序。蓝色显示有评注及条数，灰色表示未评注。
+使用原账号打开资料评注，可按作品、版本或章节搜索，点开作品查看每个版本收录的卷、章或文章原件。每个原件可在线查看、选 1–5 星及展开所有人的评注。每人对同一资料保留一个星级，修改后更新全体均分。评注逐条保留署名和服务器提交时间。作品、版本和原件优先显示有评注的项目，按最近一条评注倒序。蓝色显示有评注及条数，灰色表示未评注。
 
 首批资料来自同事交付清单中可核对的原始文献和文章。相同字节的副本合并。已有资料的来源显示 `/`，日期沿用原件的文件时间。测试者上传的文件对其他测试者可见，日期使用服务器接收时间，来源显示账号和日期。单文件最大 3 GiB。
 
@@ -65,7 +65,7 @@ Python 3.11 标准库。生产入口 `https://8.160.185.134/guigui/api/v1`，sys
 
 ## 管理员查看对话
 
-iOS 中进入「设置 → 用户管理」查看账号和档案。在浏览器打开 [对话后台](https://8.160.185.134/guigui/api/v1/admin/chat) 或 [登录记录](https://8.160.185.134/guigui/api/v1/admin/chat/logins)，使用癸癸 App 当前管理员的手机号、用户名和密码登录。报表网页会话有效一小时，退出网页或更改账号密码后失效。每次读取均核验管理员权限并记入审计。程序调用 JSON 报表时继续使用管理员 Bearer 会话。历史独立 HTTP Basic 凭据已停用。
+管理员可以在 iOS 设置中查看用户管理，或从私有入口进入对话报表及登录记录。报表网页会话有效一小时，退出网页或更改账号密码后失效。每次读取均核验管理员权限并记入审计。程序调用 JSON 报表时继续使用管理员 Bearer 会话。历史独立 HTTP Basic 凭据已停用。
 
 管理页通过 `GET /manage/users` 搜索，可逐页展开某个账号的会话、消息和登录记录。`GET /analytics/consent` 读取可选互动统计开关，`PUT /analytics/consent` 保存设置。15 版新账号默认开启；旧账号首次从 15 版读取时应用新默认，此前明确保存的开关始终优先。14 版未升级、从未选择的账号继续沿用原默认值。启用后，`POST /analytics/events` 按 `batch_id` 去重接收预定义动作的计数，按北京时间汇总。关闭统计会同步清除该账号此前的可选互动数据。管理读取记录在 `identity_audit`。
 
@@ -90,9 +90,9 @@ iOS 中进入「设置 → 用户管理」查看账号和档案。在浏览器�
 
 个人分析经 Blessed 网关调用 GX-120-TOPK-V2.1。App 提交已排好的四柱和本次观察点，起运前的观察点保留四层流盘。每个有效时点返回 `algorithm_version`、尊佐取法 `baseline`、单动作榜 `actions` 和五行方向榜 `directions`。网关保留上游的名次、并列和十进制分数字符串。原有 `alternatives` 继续给出首位合格的联合五行方案，供旧客户端和灵动岛使用。[GX v2.1 接口与样例](https://github.com/doyoulikelin-wq/GX_algorithm/blob/fce4be7d7f6fea4032d4c28002a0164c5166ceea/docs/UNIVERSAL.md)
 
-古籍出处说明该格的取法。具体动作、方向与分数来自逐盘试算。个人分析从算核随盘返回的 `classical_citations` 提取方法出处。一般典籍问答会按本轮问题和追问的主题查询只读库 `/etc/guigui/classics.sqlite3`，将相关段落交给模型。正文可引所选段落中的短句，客户端的引用栏只显示实际采用的书名和篇章。
+古籍出处说明该格的取法。具体动作、方向与分数来自逐盘试算。个人分析从算核随盘返回的 `classical_citations` 提取方法出处。一般典籍问答会按本轮问题和追问的主题查询由 `GUIGUI_CLASSICS_DB` 指定的只读库，将相关段落交给模型。正文可引所选段落中的短句，客户端的引用栏只显示实际采用的书名和篇章。
 
-部署时用 `classics_search.py` 从 GX 的 `evidence_seed.json`、`universal_sources.json` 构建检索库。三书私有工作录文置于 `/var/lib/bazi-knowledge/guigui-classics`，也可通过 `GUIGUI_CLASSICS_CORPUS` 指定。在该目录下保持原来的 `02_AI可读原文` 和 `04_既有研究成果/sources/texts` 结构。构建时会对照来源清单核验散列并筛选可定位的正文。录文、清单与 SQLite 文件均保存在仓库外，服务账号只需读取生成的 SQLite 文件。
+部署时用 `classics_search.py` 从 GX 的 `evidence_seed.json`、`universal_sources.json` 构建检索库。三书私有工作录文目录通过 `GUIGUI_CLASSICS_CORPUS` 指定。在该目录下保持原来的 `02_AI可读原文` 和 `04_既有研究成果/sources/texts` 结构。构建时会对照来源清单核验散列并筛选可定位的正文。录文、清单与 SQLite 文件均保存在仓库外，服务账号只需读取生成的 SQLite 文件。
 
 模型只在服务端请求 `https://api.deepseek.com/chat/completions`，使用官方模型名 `deepseek-flash`。意图路由关闭思考，仅返回分类 JSON。生成答复时，流式和旧版 JSON 接口都显式启用 `thinking.type=enabled` 与 `reasoning_effort=high`。专业答复的推理与正文共用 12,288 token 上限，日常聊天和资料缺失说明共用 6,144 token 上限。App 和聊天记录只接收最终正文及核对过的章节。模型收到当前问题和该账号的相关消息。在本人聊天和读盘中，回复模型可读取该轮生辰设置，包括排运性别、历法与生日、时分、出生地、时区、经度和已知柱位。已填字段优先于旧答复里的猜测，仅在本题需要时提及。直接查档只返回所问项目，用户名可按需单独查询。用户档案、会话和消息长期保存于私有数据库。原生分析继续由 Blessed 按既有策略记录衍生四柱和审计结果。[DeepSeek 思考模式说明](https://api-docs.deepseek.com/guides/thinking_mode/)
 
@@ -113,11 +113,11 @@ python3 -B tools/prepare_dao.py "$STAGE" --relations "$RELATIONS_ROOT" --aggrega
 GUIGUI_RELATIONS_ROOT="$STAGE/relations" python3 -B verify.py
 ```
 
-将暂存的 `alg/`、`relations/` 与 `dao.sha256` 一起交给 `install.sh`。运行时分别从 `/opt/guigui/alg` 和 `/opt/guigui/relations` 加载。语音使用独立封存的 `voice-deps.tar`，与 `install-asr.sh`、`dao_voice.py`、`guigui-asr.service` 同目录。初装时随安装脚本一起运行，也可单独运行 `bash install-asr.sh`。安装会检查依赖和模型校验值，保留许可证。服务 `guigui-asr` 仅监听本机 Unix 套接字。模型、独立运行包、数据库、账号和导出件均不纳入版本库。更新现有服务时先核对生产差异，再选择文件发布。
+将暂存的 `alg/`、`relations/` 与 `dao.sha256` 一起交给 `install.sh`。语音使用独立封存的 `voice-deps.tar`，与 `install-asr.sh`、`dao_voice.py`、`guigui-asr.service` 同目录。初装时随安装脚本一起运行，也可单独运行 `bash install-asr.sh`。安装会检查依赖和模型校验值，保留许可证。服务 `guigui-asr` 仅监听本机 Unix 套接字。模型、独立运行包、数据库、账号和导出件均不纳入版本库。更新现有服务时先核对生产差异，再选择文件发布。
 
-在服务器独立的 `0700` 临时目录准备程序、模板和 `0600` 的模型凭据 `model.secret`。首次部署前备份 SQLite；若为已有生产数据库，切换期间先停止接收请求。服务启动会在同一写事务中把旧账号标为停用，移除旧会话及其灵动岛订阅，保留档案和聊天记录。
+安装包中的脚本和 systemd 单元是部署模板。私有服务使用独立暂存目录，部署前备份数据库，按私有清单核对授权资料和凭据权限。
 
-在 `0700` 临时目录准备 `0600` 的 `owner-account.json`，字段为 `username`、`phone`、`password`。通过标准输入交给 `runuser -u guigui -- /usr/bin/python3 -B /opt/guigui/identity.py set-owner < owner-account.json`，或在部署目录由 `bash install.sh` 完成。程序按原管理员的 UUID 更新身份，保留该管理员档案，撤销旧会话。用户名、手机号如已由普通用户占用会报错。同一组配置重复执行保持已有登录。此前的激活凭据和密码恢复码均已停用。用服务身份运行 `identity.py facts` 可复核停用账号、残余会话和外键错误计数。检查服务与公共 `/health` 后移除临时凭据。
+管理员初始化和访问授权由服务维护者在私有环境操作。完成后复核账号、会话与外键一致性，移除临时凭据。
 
 2026-12-02 使用两名一次性账号通过公网 HTTPS 验证了登录、72 小时失效、密码修改与全部旧会话撤销、登出、档案和会话授权隔离、消息重试去重、跨会话回忆、完整历史查询、真实模型典籍解释与未知时辰提示。用公开构造盘调用原算核，取得本命与当前的确定结果、两项去重出处，并完成真实个人命盘对话。测试后清除了两个账号及其私有应用记录。
 
@@ -127,6 +127,6 @@ GUIGUI_RELATIONS_ROOT="$STAGE/relations" python3 -B verify.py
 
 认证接口 `POST /island` 登记当前 Live Activity 的未来时段，最多 8 小时，登录过期时一并失效。`guigui-island.timer` 每约 30 秒检查到期时段，以原生算核本次当前结果计算可展示的喜用；生成时间不会冒充 OS 实际送达时间。推送使用 Apple 的固定生产/沙箱 HTTP/2 地址，包含原生 `stale-date`，由锁屏组件判断是否还能展示该时段结果。
 
-启用实际远程更新需为 App ID `com.guoxue.guigui` 开启推送能力，服务器 `/etc/guigui/apns.json` 配置其 `team_id`、`key_id`、`bundle_id` 以及对应的 `/etc/guigui/apns.p8`。凭据由 root 拥有，服务组只读。缺少配置时，登记返回 `push_configured:false`，不保存设备令牌。当前服务器未配置 Apple 推送凭据。真实 APNs 送达需要可签名的 iPhone App 与该环境的设备令牌。
+启用远程更新需要为 App 开启推送能力，并在私有环境配置应用标识和 APNs 签名凭据。凭据由 root 拥有，服务组只读。缺少配置时，登记返回 `push_configured:false`，不保存设备令牌。
 
 `python3 -B -m unittest -v test_private_service` 在临时数据库中核验完整/长档案检索、账号隔离、硬会话约束、撤销和并发写入、窗口失效、签名编码、模拟传输；测试不连接 Apple。

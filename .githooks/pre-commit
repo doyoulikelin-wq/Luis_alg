@@ -1,2 +1,4 @@
 #!/bin/sh
+set -e
+python3 -B tools/check_public.py
 exec python3 .githooks/check.py staged

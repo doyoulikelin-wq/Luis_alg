@@ -6,13 +6,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OUTPUT = HERE / "INDEX.md"
-LAB = "https://8.160.185.134/guiguillm/"
 KINDS = {"book": "书籍", "article": "文章", "other": "其他资料"}
 BASIS = {"content_sha256": "PDF", "book_pdf_sha256": "页图"}
 
 
 def render():
-    works = json.loads((HERE / "material_works.json").read_text(encoding="utf-8"))["works"]
+    metadata = (HERE / "material_works.json").read_text(encoding="utf-8")
+    works = json.loads(metadata)["works"]
     links = json.loads((HERE / "classic_links.json").read_text(encoding="utf-8"))
     files = links["materials"]
     passages = defaultdict(list)
@@ -26,9 +26,9 @@ def render():
     lines = [
         "# 资料评注目录与 LLM 出处",
         "",
-        f"[打开测试台]({LAB}) · [按章节回查](#按章节回查) · [索引维护说明](README.md) · [当代资料 Y1212](README.md#y1212)",
+        "[作品书目](material_works.json) · [按章节回查](#按章节回查) · [索引维护说明](README.md) · [当代资料 Y1212](README.md#y1212)",
         "",
-        f"共 {len(works)} 项作品、{sum(totals.values())} 件资料。点击题名，登录后查看版本、原件和评注。"
+        f"共 {len(works)} 项作品、{sum(totals.values())} 件资料。点击题名查看作品编号与版本。原件和评注仅在授权环境中查看。"
         "收录范围按作品统计，版本数包含不同载体，件数按可独立评注的文件统计。新上传待归并的文件另见线上目录。",
         "",
         "路由条数统计[方法依据](../llm/classics.json)中关联到该作品的段落。点击非零数字，查看对应分册和页码。",
@@ -43,7 +43,9 @@ def render():
             if work["kind"] != kind:
                 continue
             wid, title = work["id"], work["title"]
-            link = f"[{title}]({LAB}#page=materials&work={wid})"
+            position = metadata.index('"id": ' + json.dumps(wid, ensure_ascii=False))
+            line = metadata.count("\n", 0, position) + 1
+            link = f"[{title}](material_works.json#L{line})"
             count = f"[{counts[wid]}](#{title})" if counts[wid] else "0"
             lines.append(f'| {label} | {link} | {coverage[work["coverage"]]} | '
                          f'{len(work["editions"])} | {totals[wid]} | {count} |')

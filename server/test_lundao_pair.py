@@ -74,7 +74,7 @@ class Boundary(unittest.TestCase):
             pair_evidence(people())
 
 
-ROOT = Path(os.environ.get('GUIGUI_RELATIONS_ROOT', '/opt/guigui/relations'))
+ROOT = Path(os.environ.get('GUIGUI_RELATIONS_ROOT', '/opt/example-app/relations'))
 
 
 @unittest.skipUnless((ROOT / 'matching/study.py').exists(), '必须单独安装双人算核')

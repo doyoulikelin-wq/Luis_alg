@@ -1,10 +1,10 @@
 # 从模型测试回查资料
 
-[模型测试台](https://8.160.185.134/guiguillm/) · [论道](https://8.160.185.134/guiguillm/#page=dao) · [资料评注](https://8.160.185.134/guiguillm/#page=materials) · [作品与卷页索引](materials/INDEX.md) · [App](https://github.com/doyoulikelin-wq/Luis_ios/tree/main/Guigui) · [服务接口和部署](server/README.md)
+[离线测试说明](#如何复核和更新) · [作品与卷页索引](materials/INDEX.md) · [App](https://github.com/doyoulikelin-wq/Luis_ios/tree/main/Guigui) · [服务接口和部署](server/README.md)
 
 ## 论道与普通问答
 
-[基础论道](https://8.160.185.134/guiguillm/#page=dao&mode=basic) · [多人匹配论道](https://8.160.185.134/guiguillm/#page=dao&mode=pair)
+请在获授权的测试环境中选择基础论道或多人匹配论道。实际入口与运行配置由环境维护者单独管理。
 
 1. 沿用测试台账号。选一张盘，或依次填甲乙两张盘。可用示例、粘贴干支、下拉选柱或用出生信息排盘。缺时留空。切换到其他命盘用「换盘新聊」，原论道保留。
 2. 直接问或纠正，例如「日支本气为喜，为什么帮忙与争执还能同时出现？」。语音转写后可以改字，点发送才会入档。展开「查看本轮依据」对照时点、字位、取用与书章。纠正、补充条件、反例和经验有原话摘录时，原话与模型摘记分别展示。核对十二宫时展开「明干、藏干与出处」，比较同一个月支上不同天干的状态。研究者原话优先于机器摘记。
@@ -26,17 +26,13 @@
 - **双向分别解释。** [匹配](server/lundao_pair.py)区分来源方各柱在受方日主下的十神和受方自身的变化。相对独处、相对轮换的差值按方向分列。本命与指定时点各有独立结果。[跨盘半合](server/dao_compute.py)只作关系提示，不加分。合冲可并存，合作分工还需实际记录。
 - **核对答复。** [按句核对](server/position_verifier.py)处理可直接核实的字位、干支、同柱坐支与两法一致性。逐字引文还要核对所选书名与篇章。涉及合盘或复杂推算时可能追加一次编辑，耗时和用量计入当轮。[研究摘记](server/dao_feedback.py)单独处理，保留原话，不能直接修改已用规则。模型端额度不足时普通响应返回 503 和 model_quota，已开始的流通过错误事件结束。
 
-发布先用与生产相同的算核、历表和匹配包在隔离目录验证。除根目录的服务文件，还要核对算核目录中的同版 reading_context.py。继续沿用下节记录的生产差异，部署时逐项核对变更文件与保留文件的哈希，避免引入尚未发布的功能。模拟回放只验证已给定模型输出时的服务行为。模型实测、重复题和新题分开记录，不以双方回答一致作为正确依据。私有测试记录、账户及语料留在仓库之外。
-
-### 2026-12-16 发布范围
-
-部署前生产与仓库已有八个文件存在差异。对 `advisory.py` 按生产底本合入本次问答改动。保留 `server.py`、`storage.py`、`identity.py`、`island_updates.py`、`luck_periods.py`、`shape_context.py`、`shape_knowledge.py` 原版。全仓严格比对保留差异提示。核对本次发布时还需对照发布前快照和本次文件哈希。请勿用整包覆盖既有部署。独立匹配运行包和语音模型按[部署和复核](server/README.md#部署和复核)准备。
+在隔离环境中核对算核、历表和匹配包的版本，保存变更文件与保留文件的哈希。模拟回放只验证已给定模型输出时的服务行为。模型实测、重复题和新题分开记录。私有测试记录、账户、语料和部署差异清单留在仓库之外。
 
 ## 先看一轮测试
 
 1. 登录测试台，在自己的会话选一轮。记录会话、轮次、当时的四柱和命盘修订号。换盘会改变后续记忆范围。测试者对提问或回答做的文字标注、评注都随该轮保存。
 2. 管理员在「全部测试」导出该会话，查对应轮次的 `citations`。这里保存书名和篇章。当前网页的消息正文没有列出这一字段。没有引用的轮次就按无引用记录，不能凭相似措辞补出处。
-3. 在[按章节回查](materials/INDEX.md#按章节回查)查该书、该章，打开对应作品。例子为[《子平真诠》](https://8.160.185.134/guiguillm/#page=materials&work=ziping-zhenquan)的《论印》，`H1-PRINT-OFFICIAL-P72-P73` 对应上海世界图书馆本 PDF 第 72、73 页。这个例子展示目录查法。同章多条时还要用实际引句核对原文，单凭书章无法确定段落。
+3. 在[按章节回查](materials/INDEX.md#按章节回查)查该书、该章，打开对应作品。例子为[《子平真诠》](materials/INDEX.md#子平真诠)的《论印》，`H1-PRINT-OFFICIAL-P72-P73` 对应上海世界图书馆本 PDF 第 72、73 页。这个例子展示目录查法。同章多条时还要用实际引句核对原文，单凭书章无法确定段落。
 4. 核对版本和页码后，在资料评注页对**该件资料**评分或写评注。待评问题是模型表达或推理时，回到测试会话标注回答。两种评注保留各自的对象，不会自动修改路由、提示词或引文。
 
 ## 从请求定位代码
@@ -48,7 +44,7 @@
 | 个人命盘、时点与路由 | [advisory.py](server/advisory.py) · [reading_context.py](server/reading_context.py) · [GX](gx/) | 比较同一时区、观测有效期、四柱和样本。手填四柱可看指定流年、节气月和交节前后。个人大运需另有可复算的生辰和排运信息。调试台可在「调整」中按出生信息排盘，出生地取自 [地区表](server/Birthplace-LICENSE.txt)。比较网页 JSON 与 App 流式回复时，先核对模型收到的事实。 |
 | 资料评注 | [materials.js](server/materials.js) · [material_works.py](server/material_works.py) · [materials.py](server/materials.py) | `work_id` 选作品，版本下的路径决定归档 `material_id`。评分与评论在 `lab_material_ratings`、`lab_material_comments`。上传资料单列，改路径前须处理原编号关联。 |
 | 典籍依据 | [路由书目](server/classics.json) · [来源关联](materials/classic_links.json) · [检索](server/classics_search.py) | 路由 ID → 来源卡 → PDF 哈希及页码 → 阅览件 ID。对照段落库的 `id` 与 `sha`。24 条直接对应 PDF，18 条按页图来源卡指向父本。 |
-| 运行环境 | [安装脚本](server/install.sh) · [systemd](server/guigui.service) · [反向代理](server/guigui.conf) · [灵动岛](server/guigui-island.timer) | 线上服务位于 `/opt/guigui`。凭据、原件、SQLite、上传、账号和测试导出由服务器保存。公开代码将一处历史注册保留名和对应测试替换为占位值，部署前保留环境原值。 |
+| 运行环境 | [安装脚本](server/install.sh) · [systemd](server/guigui.service) · [反向代理](server/guigui.conf) · [灵动岛](server/guigui-island.timer) | 公开配置只提供模板。凭据、原件、SQLite、上传、账号和测试导出由服务器保存。公开代码将一处历史注册保留名和对应测试替换为占位值，部署前保留环境原值。 |
 
 ## 当代供稿与命盘核对
 
@@ -68,11 +64,21 @@
 
 ## 如何复核和更新
 
-在仓库根目录执行离线测试。已获服务器读取权限的维护者，可把第二条命令输出的 Python 程序通过 SSH 送到对应主机执行。程序只读查询，输出数量和差异位置，不发送聊天内容、不写库、不调用模型。
+在仓库根目录执行 `python3 -B verify.py` 做离线检查。
+
+需要核对已部署版本时，先使用与该版本对应的源码。将实际部署用的服务文件放在仓库外的受控目录，保持与 `server/` 相同的文件名。使用下面的命令生成只读核对程序，交给获授权的维护者在目标环境用 Python 3 执行。省略 `--server-dir` 会直接比较公开模板的哈希，不能用于已经替换过配置的部署。算核清单仍取自仓库的 [prepare_dao.py](tools/prepare_dao.py)。
+
+目标环境需提供下列环境变量，值均为绝对路径。实际值及核对输出留在私有环境。
+
+| 核对对象 | 变量 |
+| --- | --- |
+| 服务、资料工具、语音服务目录 | `GUIGUI_APP_DIR`、`GUIGUI_TOOLS_DIR`、`GUIGUI_ASR_DIR` |
+| 服务单元与代理配置所在目录 | `GUIGUI_UNIT_DIR`、`GUIGUI_PROXY_DIR` |
+| GX 证据目录、原件目录、录文目录 | `GUIGUI_GX_DIR`、`GUIGUI_MATERIAL_ROOT`、`GUIGUI_CORPUS_DIR` |
+| 业务数据库与引文索引文件 | `GUIGUI_DB`、`GUIGUI_CLASSICS_DB` |
 
 ```sh
-python3 -B verify.py
-python3 -B tools/check_server.py | ssh "$GUIGUI_SSH" 'python3 -B -'
+python3 -B tools/check_server.py --server-dir "${RELEASE_SERVER:?}"
 ```
 
 - 变更资料时，先核实 [原件清单](server/prepare_material_corpus.py)、[抽取位置](server/material_excerpt_index.json) 和 [归并表](server/material_works.json)。更新 [materials](materials/) 对应文件。沿用原相对路径保留编号。新上传件在归并前按独立项核对。

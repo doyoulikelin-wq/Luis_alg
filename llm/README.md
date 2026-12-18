@@ -24,12 +24,13 @@ flowchart TD
 
 | 要看的问题 | 代码入口 |
 | --- | --- |
-| 系统提示词、路由修正、取哪项工具 | [advisory.py](advisory.py) 的 `ROUTING`（含追加段）、`PERSONA`、`PROFESSIONAL`、`answer` |
+| 生辰资料校验与按需回读 | [advisory_profile.py](advisory_profile.py) |
+| 系统提示词、路由修正、取哪项工具 | [advisory_prompts.py](advisory_prompts.py) 的 `ROUTING`、`PERSONA`、`PROFESSIONAL` 和 [advisory.py](advisory.py) 的 `answer` |
 | 模型名、消息结构、生成上限、流式协议 | [streaming.py](streaming.py) 的 `chat_request`、`model_text` |
 | 正式账号记忆、调试会话记忆 | [storage.py](storage.py) 的 `memory` 和 [lab_context.py](lab_context.py) 的 `test_memory` |
 | 生成测试台输入、本命、大运、节气与流日 | [lab_context.py](lab_context.py) 的 `chart_input`、[reading_context.py](reading_context.py) 的 `build`、[luck_periods.py](luck_periods.py) 的 `timeline` |
 | 使用 GX 的输入输出、作用域与排名 | [advisory.py](advisory.py) 的 `analyze`、`ranked_rows`、`row_info`、`scoped_reading` |
-| 查询资料、引用字句与生成来源卡 | [classics_search.py](../materials/classics_search.py) 与 [advisory.py](advisory.py) 的 `quote_options`、`CitedProse`、`compose` |
+| 查询资料、引用字句与生成来源卡 | [classics_search.py](../materials/classics_search.py) 与 [引文校验](advisory_citations.py) 的 `quote_options`、`CitedProse` 和 [回复生成](advisory.py) 的 `compose` |
 | 命的形状的机制说明、图中个人选项 | [shape_knowledge.py](../shape/shape_knowledge.py) 与 [shape_context.py](../shape/shape_context.py) |
 | 用量如何累加 | [usage_meter.py](usage_meter.py) 的 `capture_usage`、`UsageMeter.summary` |
 
@@ -87,6 +88,8 @@ PYTHONPATH=llm:materials:shape python3 -c 'import advisory as a; print(a.ROUTING
 ## 离线验证与发布范围
 
 在仓库根目录使用 Python 3.11+，需可读取 IANA 时区数据。
+
+共享代码只在服务端维护。更新 `server/` 后，先检查离线目录是否有手工修改，再运行 `python3 -B tools/check_modules.py --write`，按[清单](../tools/check_modules.py)重建 `llm/`、`materials/`、`shape/` 中的共享文件。生成器摘取记忆查询与命盘输入函数，保留离线存储适配和凭据隔离。省略 `--write` 时只检查，文件缺失或内容不一致会失败。
 
 ```sh
 python3 -B llm/test_pipeline.py

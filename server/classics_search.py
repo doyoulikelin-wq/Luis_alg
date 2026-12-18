@@ -13,7 +13,7 @@ import sqlite3
 import tempfile
 import unicodedata
 
-DEFAULT_DB = '/etc/guigui/classics.sqlite3'
+DEFAULT_DB = '/etc/example-app/classics.sqlite3'
 SOURCE_KINDS = {'classical_primary_body', 'classical_commentary'}
 VERIFIED = {'exact_pinned_pdf_excerpt_visually_verified',
             'exact_pinned_page_image_excerpt_visually_verified', 'archived_source_and_excerpt_hash_verified'}

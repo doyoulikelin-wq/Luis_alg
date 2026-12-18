@@ -1,4 +1,5 @@
-"""Publish without rewriting history. The main branch requires the GitHub README check."""
+"""Fast-forward main only after both GitHub Actions checks pass on this commit."""
+import json
 import subprocess
 import sys
 import time
@@ -12,6 +13,26 @@ def push(ref):
     subprocess.run(['git', 'push', 'origin', ref], check=True)
 
 
+REQUIRED = ('README changelog', 'verify')
+
+
+def wait_for_checks(commit):
+    print('等待 GitHub 日志检查与完整测试通过…', flush=True)
+    for _ in range(120):
+        response = subprocess.check_output([
+            'gh', 'api', f'repos/{{owner}}/{{repo}}/commits/{commit}/check-runs'
+        ], text=True)
+        checks = {run['name']: run['conclusion'] for run in json.loads(response)['check_runs']
+                  if run['app']['slug'] == 'github-actions' and run['head_sha'] == commit}
+        for name in REQUIRED:
+            if checks.get(name) not in (None, 'success'):
+                raise SystemExit(f'GitHub {name} 结果 {checks[name]}，main 尚未更新。')
+        if all(checks.get(name) == 'success' for name in REQUIRED):
+            return
+        time.sleep(5)
+    raise SystemExit('GitHub 检查尚未通过。请检查 Actions 后重新运行 python3 .githooks/publish.py。')
+
+
 def publish():
     branch = git('symbolic-ref', '--short', 'HEAD')
     commit = git('rev-parse', 'HEAD')
@@ -22,19 +43,7 @@ def publish():
     if branch == 'main':
         staging = 'refs/heads/readme-check/' + commit
         push(commit + ':' + staging)
-        print('正在等待 GitHub 检查每个提交的 README…', flush=True)
-        for _ in range(60):
-            status = subprocess.check_output([
-                'gh', 'api', 'repos/{owner}/{repo}/commits/' + commit + '/check-runs',
-                '--jq', '[.check_runs[] | select(.name=="README changelog" and .app.slug=="github-actions")][0].conclusion // ""'
-            ], text=True).strip()
-            if status == 'success':
-                break
-            if status:
-                raise SystemExit(f'GitHub README 检查结果 {status}，main 尚未更新。')
-            time.sleep(3)
-        else:
-            raise SystemExit('GitHub 检查仍未完成。请稍后重新运行 python3 .githooks/publish.py。')
+        wait_for_checks(commit)
     push(commit + ':' + target)
     if git('ls-remote', 'origin', target).split()[:1] != [commit]:
         raise SystemExit('请核对 GitHub 分支，远端提交与本地提交不一致。')

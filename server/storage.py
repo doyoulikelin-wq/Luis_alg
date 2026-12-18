@@ -18,7 +18,7 @@ from pathlib import Path
 TTL = 90 * 24 * 3600
 REPORT_TTL = 3600
 SESSION_LIFETIMES = {'app': TTL, 'report': REPORT_TTL, 'lab': 8 * 3600}
-DB = Path(os.environ.get('GUIGUI_DB', '/var/lib/guigui/archive.sqlite3'))
+DB = Path(os.environ.get('GUIGUI_DB', '/var/lib/example-app/archive.sqlite3'))
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS accounts (
  id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_digest TEXT NOT NULL, profile TEXT,

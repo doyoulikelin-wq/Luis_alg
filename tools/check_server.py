@@ -1,25 +1,38 @@
-"""Read-only production check. Pipe this program's output to python3 -B - on the host."""
+"""Generate a read-only deployment check. Host paths are configured at execution time."""
+from argparse import ArgumentParser
 import hashlib
 import inspect
 import json
 from pathlib import Path
 
 
-def check(expected, links):
+def check(expected, links, template):
     from collections import Counter
     import hashlib
     from itertools import chain
     import json
     from pathlib import Path
+    import os
     import re
     import sqlite3
     import sys
     import uuid
 
-    app = Path('/opt/guigui')
-    tools = Path('/opt/guigui-tools')
-    gx = Path('/opt/bazi-knowledge/current/app')
-    library = Path('/var/lib/guigui-materials/current').resolve(strict=True)
+    def configured(key):
+        name = 'GUIGUI_' + key
+        path = Path(os.environ.get(name, ''))
+        if not path.is_absolute():
+            raise SystemExit(f'请设置 {name} 的绝对路径')
+        return path.resolve(strict=True)
+
+    folders = {key: configured(key) for key in
+               ('APP_DIR', 'TOOLS_DIR', 'UNIT_DIR', 'PROXY_DIR', 'ASR_DIR')}
+    app, tools = folders['APP_DIR'], folders['TOOLS_DIR']
+    gx = configured('GX_DIR')
+    library = configured('MATERIAL_ROOT')
+    archive = configured('DB')
+    classics_db = configured('CLASSICS_DB')
+    corpus = configured('CORPUS_DIR')
     sys.path[:0] = [str(app), str(tools)]
 
     def require(ok, message):
@@ -29,19 +42,19 @@ def check(expected, links):
     def read(path):
         return json.loads(path.read_text(encoding='utf-8'))
 
-    for file, digest in expected.items():
-        data = Path(file).read_bytes()
-        if file.endswith('/identity.py'):
+    for (folder, name), digest in expected.items():
+        data = (folders[folder] / name).read_bytes()
+        if template and name == 'identity.py':
             data = re.sub(rb"(?m)^OWNER = '[^']+'$", b"OWNER = 'reserved-owner'", data)
-        require(hashlib.sha256(data).hexdigest() == digest, f'部署文件与仓库不符 {file}')
-    print(f'已核对 {len(expected)} 个部署文件（注册保留名按占位值比较）。')
+        require(hashlib.sha256(data).hexdigest() == digest, f'部署文件与清单不符 {folder}/{name}')
+    print(f'已核对 {len(expected)} 个部署文件。')
 
     import classics_search as search
     import material_works
     import materials
     from prepare_material_corpus import BOOKS
 
-    db = sqlite3.connect('file:/var/lib/guigui/archive.sqlite3?mode=ro', uri=True)
+    db = sqlite3.connect(archive.as_uri() + '?mode=ro', uri=True)
     db.row_factory = sqlite3.Row
     db.execute('BEGIN')
     catalogue, paths = material_works.catalogue()
@@ -106,13 +119,13 @@ def check(expected, links):
         if link['link_basis'] == 'book_pdf_sha256':
             require([src['source_pdf_page']] == link['pdf_pages'], f'父本页码已变更 {pid}')
 
-    classics = sqlite3.connect('file:/etc/guigui/classics.sqlite3?mode=ro', uri=True)
+    classics = sqlite3.connect(classics_db.as_uri() + '?mode=ro', uri=True)
     indexed = {r[0]: r[1:] for r in classics.execute(
         'SELECT id,book,chapter,quote,scope,source_kind,sha,heading,lookup FROM passages')}
     classics.close()
     counts = Counter()
     for pid, r, tags in chain(search.gx_rows(seed, gx / 'universal_sources.json'),
-                              search.corpus_rows('/var/lib/bazi-knowledge/guigui-classics')):
+                              search.corpus_rows(corpus)):
         kind = 'gx' if pid.startswith('gx-') else 'tx' if pid.startswith('tx-') else 'seed'
         scope = r['scope'] if kind == 'seed' else ''
         require(indexed.pop(pid, None) == (r['book'], r['chapter'], r['quote'], r['scope'], r['source_kind'],
@@ -123,27 +136,30 @@ def check(expected, links):
     print(f'核对 {len(route)} 条路由的原句命中及 {len(links["materials"])} 份 PDF，逐项匹配 {sum(counts.values())} 条检索记录', dict(counts))
 
 
-def program():
+def program(server_dir=None):
     root = Path(__file__).resolve().parents[1]
     from prepare_dao import expected
-    mapping = {f'/opt/guigui/{name}': digest for name, digest in expected()}
+    source = server_dir or root / 'server'
+    mapping = {('APP_DIR', str(name)): digest for name, digest in expected()}
     for path in (root / 'server').iterdir():
         name = path.name
         if name in ('material_excerpts.py', 'material_excerpt_index.json', 'prepare_material_corpus.py'):
-            folder = '/opt/guigui-tools'
+            folder = 'TOOLS_DIR'
         elif name in ('guigui.service', 'guigui-island.service', 'guigui-island.timer', 'guigui-asr.service'):
-            folder = '/etc/systemd/system'
+            folder = 'UNIT_DIR'
         elif name == 'guigui.conf':
-            folder = '/www/server/panel/vhost/nginx/extension/8.160.185.134'
+            folder = 'PROXY_DIR'
         elif path.suffix in {'.py', '.js', '.json', '.html', '.css'} and not name.startswith(('test_', 'build_')) and name != 'check_catalog.py':
-            folder = '/opt/guigui'
+            folder = 'APP_DIR'
         else:
             continue
-        mapping[f'{folder}/{name}'] = hashlib.sha256(path.read_bytes()).hexdigest()
-    mapping['/opt/guigui-asr/dao_voice.py'] = mapping['/opt/guigui/dao_voice.py']
+        mapping[folder, name] = hashlib.sha256((source / name).read_bytes()).hexdigest()
+    mapping['ASR_DIR', 'dao_voice.py'] = mapping['APP_DIR', 'dao_voice.py']
     links = json.loads((root / 'materials/classic_links.json').read_text(encoding='utf-8'))
-    return inspect.getsource(check) + f'\ncheck({mapping!r}, {links!r})\n'
+    return inspect.getsource(check) + f'\ncheck({mapping!r}, {links!r}, {server_dir is None})\n'
 
 
 if __name__ == '__main__':
-    print(program())
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('--server-dir', type=Path, help='本机已按部署配置准备的服务目录，默认比较仓库模板')
+    print(program(parser.parse_args().server_dir))

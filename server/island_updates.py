@@ -18,8 +18,8 @@ import advisory
 import storage
 from storage import Fault
 
-CONFIG = Path('/etc/guigui/apns.json')
-KEY = Path('/etc/guigui/apns.p8')
+CONFIG = Path('/etc/example-app/apns.json')
+KEY = Path('/etc/example-app/apns.p8')
 HOSTS = {'sandbox': 'api.sandbox.push.apple.com', 'production': 'api.push.apple.com'}
 SCHEMA = '''CREATE TABLE IF NOT EXISTS island_subscriptions (
     activity TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,

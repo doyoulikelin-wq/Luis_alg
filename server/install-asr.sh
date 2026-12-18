@@ -11,7 +11,7 @@ stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 tar -xf voice-deps.tar -C "$stage"
 (cd "$stage"; sha256sum -c SHA256SUMS)
-base=/opt/guigui-asr
+base=/opt/example-app-asr
 install -d -o root -g root -m 0755 "$base" "$base/model" "$base/lib"
 install -o root -g root -m 0644 "$stage"/{LICENSE-X-ASR,LICENSE-sherpa-onnx,SOURCES.txt,SHA256SUMS} dao_voice.py "$base/"
 /usr/bin/python3 -I -B - "$stage" "$base" <<'PY'
@@ -41,7 +41,7 @@ systemctl daemon-reload
 systemctl enable guigui-asr
 systemctl restart guigui-asr
 for n in {1..90}; do
-    if test -S /run/guigui-asr/voice.sock && runuser -u guigui -- test -w /run/guigui-asr/voice.sock; then
+    if test -S /run/example-app-asr/voice.sock && runuser -u guigui -- test -w /run/example-app-asr/voice.sock; then
         systemctl is-active guigui-asr
         exit 0
     fi

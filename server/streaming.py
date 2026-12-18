@@ -127,7 +127,7 @@ def chat_request(system, payload, purpose):
 def model_text(system, payload, purpose, on_delta=None):
     # Import shared credential and redirect handling when used, after advisory is loaded.
     from advisory import private_file
-    key = private_file('GUIGUI_MODEL_KEY', '/etc/guigui/deepseek.key')
+    key = private_file('GUIGUI_MODEL_KEY', '/etc/example-app/provider.key')
     if not key:
         raise Fault(503, 'model_unconfigured', '服务尚未配置，请稍后再试。')
     data = dict(chat_request(system, payload, purpose), stream=True, stream_options={'include_usage': True})

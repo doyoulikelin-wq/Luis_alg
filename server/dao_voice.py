@@ -9,7 +9,7 @@ import threading
 import wave
 from pathlib import Path
 
-SOCKET = '/run/guigui-asr/voice.sock'
+SOCKET = '/run/example-app-asr/voice.sock'
 ENGINE = 'x-asr-480ms-zh-en-int8-20260605'
 RATE = 16000
 MAX_SAMPLES = RATE * 60
