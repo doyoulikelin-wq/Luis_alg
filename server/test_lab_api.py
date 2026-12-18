@@ -66,12 +66,22 @@ class LabHTTP(unittest.TestCase):
         self.assertTrue(cookie['httponly'] and cookie['secure'])
         self.assertEqual(cookie['samesite'], 'Strict')
         self.assertEqual(cookie['path'], '/guiguillm/')
+        self.assertEqual(int(cookie['max-age']), 8 * 3600)
         return cookie.OutputString(attrs=[]), user['user']
 
     def ok(self, method, path, cookie, data=None):
         status, _, value = self.http(method, BASE + path, data=data, cookie=cookie)
         self.assertEqual(status, 200, value)
         return value
+
+    def test_lab_session_has_fixed_eight_hour_expiry(self):
+        start = 1900000000
+        with patch('time.time', return_value=start) as clock:
+            cookie, user = self.sign('login', self.owner)
+            clock.return_value = start + 8 * 3600 - 1
+            self.assertEqual(self.ok('GET', 'me', cookie)['user'], user)
+            clock.return_value = start + 8 * 3600
+            self.assertEqual(self.http('GET', BASE + 'me', cookie=cookie)[0], 401)
 
     def test_front_door_and_authentication(self):
         for path in ('/guiguillm', '/guiguillm/', '/guiguillm/lab.js', '/guiguillm/lab.css'):

@@ -507,7 +507,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('/admin/'):
             return self.admin_read(con,path,parts.query)
         body=self.body() if verb in ('POST','PUT') else {}
-        if (verb,path)==('GET','/health'):return {'status':'ready','version':'1','session_hours':72}
+        if (verb,path)==('GET','/health'):return {'status':'ready','version':'1','session_hours':db.TTL // 3600}
         if path in ('/admin-activation','/account/recover'):
             raise Fault(410,'feature_retired','此版本已更新，请通过新版本的登录或忘记密码入口继续。')
         auth_routes={'/login':identity.login,'/register':identity.register,
@@ -520,7 +520,7 @@ class Handler(BaseHTTPRequestHandler):
                 rate(('identity',ip))
             with auth_capacity():
                 return auth_routes[path](con,body,ip)
-        token=session_token(self.headers); user=db.authenticate(con,token);acct=user['id']
+        token=session_token(self.headers); user=db.authenticate_app(con,token);acct=user['id']
         if (verb,path)==('GET','/me'):return {**identity.public(user),'expires_at':db.stamp(user['expires'])}
         if (verb,path)==('GET','/manage/recovery-requests'):
             return identity.recovery_inbox(con,token,parts.query)

@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-TTL = 72 * 3600
+TTL = 90 * 24 * 3600
 REPORT_TTL = 3600
 SESSION_LIFETIMES = {'app': TTL, 'report': REPORT_TTL, 'lab': 8 * 3600}
 DB = Path(os.environ.get('GUIGUI_DB', '/var/lib/guigui/archive.sqlite3'))
@@ -111,6 +111,20 @@ def authenticate(con, token, *, scope='app'):
     if not row:
         raise Fault(401,'session_expired','请重新登录。')
     return row
+
+
+def authenticate_app(con, token):
+    """Renew once at the App request boundary, before handler transactions."""
+    user = authenticate(con, token)
+    if user['expires'] >= int(time.time()) + TTL:
+        return user
+    with con:
+        # Recheck time after acquiring the lock. A concurrent logout or expiry wins.
+        con.execute('BEGIN IMMEDIATE')
+        now = int(time.time())
+        con.execute('UPDATE sessions SET expires=? WHERE digest=? AND expires>? AND expires<?',
+                    (now + TTL, session_digest(token), now, now + TTL))
+        return authenticate(con, token)
 
 
 def own_thread(con, account, thread):

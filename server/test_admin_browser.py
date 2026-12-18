@@ -111,9 +111,43 @@ class AdminBrowserTest(unittest.TestCase):
         self.assertEqual(value['samesite'].lower(), 'strict')
         self.assertFalse(value['domain'])
         self.assertEqual(value['path'].rstrip('/'), server.PREFIX + '/admin')
-        self.assertGreater(int(value['max-age']), 0)
-        self.assertLess(int(value['max-age']), storage.TTL)
+        self.assertEqual(int(value['max-age']), 3600)
         return value
+
+    def test_app_requests_roll_ninety_days_and_me_reports_expiry(self):
+        start = 1900000000
+        day = 86400
+        with patch('time.time', return_value=start) as clock:
+            status, _, body = self.request('POST', '/login', json_body=self.member)
+            self.assertEqual(status, 200)
+            session = json.loads(body)
+            self.assertEqual(session['expires_at'], storage.stamp(start + 90 * day))
+            token = session['token']
+            clock.return_value = start + 89 * day
+            self.assertEqual(self.request('GET', '/conversations', bearer=token)[0], 200)
+            # Only a persisted renewal lets /me succeed beyond the original deadline.
+            clock.return_value = start + 91 * day
+            status, _, body = self.request('GET', '/me', bearer=token)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)['expires_at'], storage.stamp(start + 181 * day))
+            clock.return_value = start + 180 * day
+            self.assertEqual(self.request('GET', '/me', bearer=token)[0], 200)
+            self.assertEqual(self.request('POST', '/logout', bearer=token)[0], 200)
+            self.assertEqual(self.request('GET', '/me', bearer=token)[0], 401)
+
+    def test_only_live_legacy_app_sessions_can_renew(self):
+        deadline = 1900000000 + 72 * 3600
+        with contextlib.closing(storage.conn()) as con, con:
+            con.execute('UPDATE sessions SET expires=?', (deadline,))
+        with patch('time.time', return_value=deadline - 1) as clock:
+            status, _, body = self.request('GET', '/me', bearer=self.member_token)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)['expires_at'], storage.stamp(deadline - 1 + 90 * 86400))
+            clock.return_value = deadline
+            self.assertEqual(self.request('GET', '/me', bearer=self.member_token)[0], 200)
+            status, _, body = self.request('GET', '/me', bearer=self.owner_token)
+            self.assertEqual(status, 401)
+            self.assertEqual(json.loads(body)['error']['code'], 'session_expired')
 
     def test_direct_navigation_and_login_form(self):
         for path in REPORTS:
@@ -186,10 +220,12 @@ class AdminBrowserTest(unittest.TestCase):
         self.assertEqual(self.request('GET', '/me', bearer=self.owner_token)[0], 200)
 
     def test_server_expiry_and_password_change_revoke_cookie(self):
-        value = self.sign_in()
-        cookie = value.OutputString(attrs=[])
-        after_expiry = time.time() + int(value['max-age']) + 2
-        with patch('time.time', return_value=after_expiry):
+        start = int(time.time())
+        with patch('time.time', return_value=start) as clock:
+            cookie = self.sign_in().OutputString(attrs=[])
+            clock.return_value = start + 3599
+            self.assertEqual(self.request('GET', REPORTS[0], cookie=cookie)[0], 200)
+            clock.return_value = start + 3600
             self.assert_login_redirect(self.request('GET', REPORTS[0], cookie=cookie))
         cookie = self.sign_in().OutputString(attrs=[])
         self.assertEqual(self.request('POST', '/password', bearer=self.owner_token, json_body={
