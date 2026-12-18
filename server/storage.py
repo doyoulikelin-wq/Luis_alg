@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS chat_images (
 CREATE TABLE IF NOT EXISTS shape_turns (
  user_message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
  shape_json TEXT, mechanism_topic TEXT);
+CREATE TABLE IF NOT EXISTS ripple_readings (
+ answer TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ revision TEXT NOT NULL, observed_at TEXT NOT NULL, timezone TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS shape_daily_usage (
  account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  local_day TEXT NOT NULL, answered INTEGER NOT NULL CHECK(answered BETWEEN 1 AND 2),

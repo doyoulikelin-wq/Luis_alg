@@ -29,6 +29,7 @@ import chat_images
 import admin_view
 import usage_meter
 import shape_context
+import ripple_chat
 import shape_knowledge
 import storage as db
 import streaming
@@ -160,7 +161,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 prior=db.turn_messages(con,thread,client)
                 requested_shape=body.get('shape_context')
                 if isinstance(requested_shape,dict):
-                    if set(requested_shape)-shape_context.FIELDS: shape_context.invalid()
+                    allowed = ripple_chat.FIELDS if ripple_chat.is_card(requested_shape) else shape_context.FIELDS
+                    if set(requested_shape)-allowed: shape_context.invalid()
                     requested_shape={k:v for k,v in requested_shape.items() if v is not None}
                 if prior and (prior[0]['content'] != question or prior[0]['image_digest'] != image_digest
                               or db.as_message(prior[0]).get('shape_context') != requested_shape):
@@ -177,18 +179,28 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     profile.pop('pillars',None)
                     if profile.get('date_known') is False:
                         for key in ('calendar','year','month','day','leap_month'):profile.pop(key,None)
-                shape=shape_context.validate(requested_shape,profile,revision) if requested_shape is not None else None
-                selected=shape
+                captured = None
+                if ripple_chat.is_card(requested_shape):
+                    captured = ripple_chat.validate(requested_shape,profile,revision)
+                    shape = requested_shape
+                else:
+                    shape = shape_context.validate(requested_shape,profile,revision) if requested_shape is not None else None
+                reading = None if image else ripple_chat.select(
+                    con, thread, question, profile, revision, missing, body.get('observation_context'), shape, captured,
+                    removed='shape_context' in body and shape is None)
+                selected = None if captured else shape
                 if not missing and 'shape_context' not in body and shape_context.refers_to_history(question):
-                    selected=db.prior_shape(con,thread,revision)
+                    previous = db.prior_shape(con,thread,revision)
+                    if not ripple_chat.is_card(previous):
+                        selected = previous
                 read_shape=(not shape_knowledge.text_task(question) and not shape_knowledge.other_science_question(question)
                             and shape_context.asks_reading(question,selected))
                 topic=None if read_shape and shape_context.personal_detail(question,selected) else shape_knowledge.classify(
                     question, previous_mechanism=db.last_mechanism(con,thread),
                     in_shape_context=shape_context.asks_about_model(question,selected),
                     personal_reading=read_shape and selected is not None)
-                if image:
-                    # A photograph takes precedence over shortcuts for the app's own charts.
+                if image or reading:
+                    # Photos and the home reading do not use the orbit inspector or its quota.
                     topic, read_shape = None, False
                 now=db.stamp();uid=prior[0]['id'] if prior else str(uuid.uuid4())
                 if not prior:
@@ -231,6 +243,11 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 with streaming.request_scope(stream):
                     text = chat_images.answer(question, body['image_jpeg'], context, profile, shape, options.get('on_delta'))
                 citations = []
+            elif reading:
+                context = db.memory(con,acct,thread,question,uid)
+                with streaming.request_scope(stream):
+                    text,citations = ripple_chat.answer(
+                        question,context,reading,missing,options.get('on_delta'),options.get('on_progress'))
             elif not topic and not read_shape:
                 context=db.memory(con,acct,thread,question,uid)
                 with streaming.request_scope(stream):
@@ -254,6 +271,7 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     text=advisory.birth_notice(missing) if missing else shape_context.describe(question,selected,profile)
                     citations=[]
                 now=db.stamp();aid=str(uuid.uuid4());con.execute("INSERT INTO messages VALUES (?,?,?,'assistant',?,?,?)",(aid,thread,client,text,json.dumps(citations,ensure_ascii=False),now))
+                ripple_chat.remember(con,aid,revision,reading)
                 con.execute('UPDATE conversations SET updated_at=? WHERE id=? AND account=?',(now,thread,acct))
                 admin_chat.finish_attempt(con, attempt, 'completed', time.monotonic()-started, meter.summary())
                 both=db.turn_messages(con,thread,client)

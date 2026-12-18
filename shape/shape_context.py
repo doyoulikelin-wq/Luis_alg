@@ -32,8 +32,8 @@ def element_score(natal, flow):
     return (0,1,-.75,.75,-1)[(natal-flow) % 5]
 
 
-def channel_strengths(pillars, flow, channel):
-    """Absolute rawChannels8 components, in natal year/month/day/hour order."""
+def signed_channels(pillars, flow, channel):
+    """Signed rawChannels8 components in natal year/month/day/hour order."""
     i = 0 if channel == 'stem' else 1
     def strength(j):
         b, c = pillars[j][i], flow[i]
@@ -45,8 +45,12 @@ def channel_strengths(pillars, flow, channel):
             left, right = BRANCHES.index(b), BRANCHES.index(c)
             pair = 1 if (left+right)%12 == 1 else (-1 if (left-right)%12 == 6 else 0)
             value = .75*e + .25*pair
-        return sqrt((.4,.3,.2,.1)[j])*abs(value)
+        return sqrt((.4,.3,.2,.1)[j])*value
     return [strength(j) for j in range(4)]
+
+
+def channel_strengths(pillars, flow, channel):
+    return [abs(x) for x in signed_channels(pillars, flow, channel)]
 
 
 def target_slot(pillars, flow, channel):

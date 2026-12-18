@@ -21,6 +21,7 @@ def main():
         ("模型路由与对话", python + ["llm/test_pipeline.py"]),
         ("形状上下文", python + ["shape/test_context.py"]),
         ("形状数值引擎", [node, "shape/test_shape.cjs"]),
+        ("清浊跨端复算", [node, "shape/test_ripple.cjs"]),
     ]
     for label, command in suites:
         print(label, flush=True)

@@ -96,6 +96,12 @@ Python 3.11 标准库。公开版使用 `example.invalid`、`example-app` 示例
 
 模型只在服务端请求 `https://api.deepseek.com/chat/completions`，使用官方模型名 `deepseek-flash`。意图路由关闭思考，仅返回分类 JSON。生成答复时，流式和旧版 JSON 接口都显式启用 `thinking.type=enabled` 与 `reasoning_effort=high`。专业答复的推理与正文共用 12,288 token 上限，日常聊天和资料缺失说明共用 6,144 token 上限。App 和聊天记录只接收最终正文及核对过的章节。模型收到当前问题和该账号的相关消息。在本人聊天和读盘中，回复模型可读取该轮生辰设置，包括排运性别、历法与生日、时分、出生地、时区、经度和已知柱位。已填字段优先于旧答复里的猜测，仅在本题需要时提及。直接查档只返回所问项目，用户名可按需单独查询。用户档案、会话和消息长期保存于私有数据库。原生分析继续由 Blessed 按既有策略记录衍生四柱和审计结果。[DeepSeek 思考模式说明](https://api-docs.deepseek.com/guides/thinking_mode/)
 
+### 时辰与清的成数
+
+`POST /conversations/{id}/messages` 的 `shape_context` 支持 `version=2`、`layer=screen=ripple`。随请求提交 `mode`、`profile_revision`、ISO 时间 `observed_at`、IANA 时区 `timezone`、流日 `day`、流时 `pillar`、中文成数 `clarity` 和布尔值 `settle`。服务端按所属档案校验每项，忽略当日简报与旧的推算输入。资料变更返回 409，时间、干支、判断或成数不符返回 422。图片仍走读图入口。
+
+原请求存在 `shape_turns` 供历史和幂等回放。成功回答的时刻、时区和资料版本随答复写入 `ripple_readings`，删除会话时级联清除。最近一轮属于清浊时才承接简短追问，明确改问现在就重新计算。无标签可直接询问清的成数，缺生辰时只答概念，不推个人结果。详见[算法和核验](../shape/README.md#清浊与宜动宜静)。
+
 ### 命的形状
 
 聊天接口的可选字段 `shape_context` 保存用户实际查看的观测时刻、时区、流层、天干或地支通道、落点和视图。服务端按当前账号的档案修订号校验，再复算干支和作用关系。附图随用户消息保存。版本 1 的单行视图按显性干支解释，版本 2 还列出地支藏干。个人星图的来源问答与模型配色规则的每日两次限额分别处理。

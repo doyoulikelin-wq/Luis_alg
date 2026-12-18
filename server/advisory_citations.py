@@ -71,8 +71,10 @@ class CitedProse:
                 return None
             rendered.append(sentence[cursor:offset])
             literal = sentence[offset + 1:end]
-            if opener == '〖':
-                option = self.options.get(sentence[offset:end + 1])
+            # Models sometimes wrap a verified handle in quotation marks.
+            if opener == '〖' or re.fullmatch(r'〖引[0-9]+〗', literal):
+                key = sentence[offset:end + 1] if opener == '〖' else literal
+                option = self.options.get(key)
                 if not option or not self._attribution_matches(sentence[:offset], option['id']):
                     return None
                 rendered.append('“' + option['text'] + '”')

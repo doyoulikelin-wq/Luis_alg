@@ -19,7 +19,7 @@ SHARED = {
         'classics.json', 'luck_periods.py', 'lunar_months.json',
         'reading_context.py', 'reading_notes.py', 'solar_terms.json', 'streaming.py', 'usage_meter.py',
     ),
-    'shape': ('shape_context.py', 'shape_knowledge.json', 'shape_knowledge.py'),
+    'shape': ('ripple_score.py', 'shape_context.py', 'shape_knowledge.json', 'shape_knowledge.py'),
 }
 
 OFFLINE_KEY = """def private_file(env):
