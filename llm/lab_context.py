@@ -102,7 +102,8 @@ def chart_input(profile, pillars, source, zone, now, *, manual_gender=''):
 
 
 def test_memory(con, sid, revision, before):
-    rows = con.execute("SELECT user,assistant,created_at,answered_at FROM lab_turns WHERE session_id=? AND revision=? "
+    rows = con.execute("SELECT user,coalesce(assistant || char(10) || detail,assistant) AS assistant,created_at,answered_at "
+                       "FROM lab_turns WHERE session_id=? AND revision=? "
                        "AND status='completed' AND seq<? ORDER BY seq DESC LIMIT 40", (sid,revision,before))
     pairs = []
     used = 0

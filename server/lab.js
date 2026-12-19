@@ -436,6 +436,13 @@ function renderMessage(turn, role, anchors) {
   if (text) {
     const body = el('div','message-text'); body.dataset.turn = turn.id; body.dataset.role = role;
     appendMarked(body,text,anchors.filter(a=>a.role === role)); area.append(body);
+    if (role === 'assistant' && turn.detail) {
+      const sources = turn.citations.map(({book, chapter}) => [book, chapter].filter(Boolean).join(' · '));
+      if (sources.length) area.append(el('div','answer-sources','出处　' + sources.join('；')));
+      const analysis = el('details','answer-analysis');
+      analysis.append(el('summary','','详细分析'), el('div','',turn.detail));
+      area.append(analysis);
+    }
   } else if (role === 'assistant') {
     area.append(el('p','muted',turn.status === 'failed' ? '回复未完成。' : '正在生成回复…'));
     if (!readOnly() && ['running','failed'].includes(turn.status)) {

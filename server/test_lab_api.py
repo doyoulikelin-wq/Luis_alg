@@ -122,9 +122,14 @@ class LabHTTP(unittest.TestCase):
         edited = dict(year='己卯',month='丙子',day='戊午',hour='戊午')
         self.ok('PUT', path+'/chart', tester, {'pillars':edited})
         self.assertEqual(self.http('GET', server.PREFIX+'/profile', bearer=app)[2]['profile'], profile)
-        with patch('advisory.answer', return_value=('原文😀与出处。', [])):
-            self.ok('POST', path+'/turns', tester, {'client_id':'test-1','content':'请解释一下。'})
+        sources = [{'book':'阳宅指南','chapter':'第五开门引路诀'}]
+        with patch('advisory.model_json', side_effect=[
+                {'detail':'门内外的通路都要看。','source_ids':['entry']}, {'summary':'原文😀与出处。'}]):
+            self.ok('POST', path+'/turns', tester, {'client_id':'test-1','content':'从风水看，入户门怎么选？'})
         turn = self.ok('GET', path, tester)['turns'][0]
+        self.assertEqual(turn['assistant'], '原文😀与出处。')
+        self.assertEqual(turn['detail'], '门内外的通路都要看。')
+        self.assertEqual(turn['citations'], sources)
         anchor = self.ok('POST', path+'/anchors', tester, {'turn_id':turn['id'],'role':'assistant',
                          'start':2,'end':4,'quote':'😀','client_id':'ref-a'})
         self.ok('POST', path+'/comments', tester, {'turn_id':turn['id'],'content':'核对 #1 的解释',

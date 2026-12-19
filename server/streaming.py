@@ -113,6 +113,8 @@ def chat_request(system, payload, purpose):
     data = {'model': MODEL_NAME, 'messages': [
         {'role': 'system', 'content': system},
         {'role': 'user', 'content': content}]}
+    if purpose == 'summary':
+        return dict(data, thinking={'type': 'disabled'}, temperature=0.2, max_tokens=160)
     if purpose == 'routing':
         # This short classification never becomes an answer; avoid two reasoning passes.
         return dict(data, thinking={'type': 'disabled'}, temperature=0.25, max_tokens=512)

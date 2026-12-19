@@ -128,10 +128,11 @@ def read_page(con, kind, raw_query):
     if turns:
         select = """SELECT m.rowid AS n,a.username AS account,c.id AS conversation_id,
             c.title AS conversation_title,m.id AS uid,m.client_id,m.created_at AS asked,m.content AS question,
-            answer.id AS aid,answer.created_at AS answered,answer.content AS reply
+            answer.id AS aid,answer.created_at AS answered,answer.content AS reply,d.detail
             FROM messages m JOIN conversations c ON c.id=m.conversation JOIN accounts a ON a.id=c.account
             LEFT JOIN messages answer ON answer.conversation=m.conversation
-                 AND answer.client_id=m.client_id AND answer.role='assistant'"""
+                 AND answer.client_id=m.client_id AND answer.role='assistant'
+            LEFT JOIN feng_shui_details d ON d.answer=answer.id"""
     else:
         select = 'SELECT l.id AS n,a.username AS account,l.at,l.ip FROM chat_logins l JOIN accounts a ON a.id=l.account'
     # Both the page and its attempts come from one WAL snapshot, including during a retry or deletion.
@@ -161,5 +162,7 @@ def read_page(con, kind, raw_query):
         turn.update(user={'at': r['asked'], 'content': r['question']},
                     assistant={'at': r['answered'], 'content': r['reply']} if r['aid'] else None,
                     attempts=attempts[r['uid']])
+        if r['detail']:
+            turn['assistant']['detail'] = r['detail']
         result['turns'].append(turn)
     return result, query

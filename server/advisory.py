@@ -12,6 +12,7 @@ import reading_context
 import reading_notes
 import luck_periods
 import shape_knowledge
+import feng_shui
 from storage import Fault
 import usage_meter
 from advisory_prompts import (ROUTING, PERSONA, PROFESSIONAL, JSON_REPLY, TEXT_REPLY,
@@ -65,7 +66,7 @@ class EmptyModelAnswer(Fault):
 def model_json(system, payload, purpose):
     request = chat_request(system, payload, purpose)
     request['response_format'] = {'type': 'json_object'}
-    timeout = 35 if purpose == 'routing' else ANSWER_DEADLINE
+    timeout = 35 if purpose == 'routing' else 20 if purpose == 'summary' else ANSWER_DEADLINE
     key = private_file('GUIGUI_MODEL_KEY', '/etc/example-app/provider.key')
     call = usage_meter.start_call(purpose, request['model']) if key else None
     raw = remote(MODEL_ENDPOINT, key, request, timeout, 'model')
@@ -1248,6 +1249,8 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     text_task = (subject == 'text_task' or shape_knowledge.text_task(question)
                  or (route == 'chat' and bool(routes.get('delivery_language'))))
     if not text_task:
+        if route == 'feng_shui' and not feng_shui.excluded(question):
+            return feng_shui.Request(), []
         calendar_now = {**calendar_now, **calendar_context(question,nearby,clock)}
         pair = dao_context.comparison(question, nearby, profile)
         if isinstance(pair, str):

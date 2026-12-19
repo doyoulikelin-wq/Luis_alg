@@ -68,6 +68,24 @@ class LabStoreTest(unittest.TestCase):
         self.assertIn('日柱戊午',advisory.profile_answer(active,[]))
         self.assertNotIn('2000',advisory.profile_answer(active,[]))
 
+    def test_feng_shui_retry_and_follow_up(self):
+        first = dict(client_id='door',content='从风水看，入户门怎么选？')
+        reply = ('先看看内外通路。', [], '请补充门外走廊和门内通道的位置。')
+        with patch.object(lab.feng_shui, 'select', return_value=True) as select, \
+             patch.object(lab.feng_shui, 'answer', side_effect=[db.Fault(502,'busy','重试'),reply,reply]) as answer:
+            self.expect_fault(502,lab.send_turn,self.con,'a',self.sid,first)
+            turn = lab.send_turn(self.con,'a',self.sid,first)
+            self.assertEqual(lab.send_turn(self.con,'a',self.sid,first),turn)
+            self.assertEqual(answer.call_count,2)
+            select.assert_called_with(first['content'],None)
+            lab.send_turn(self.con,'a',self.sid,dict(client_id='more',content='门外是走廊呢？'))
+            select.assert_called_with('门外是走廊呢？',{'question':first['content'],'detail':reply[2]})
+            self.assertEqual(answer.call_args.args[1]['archive'][-1]['content'],reply[0]+'\n'+reply[2])
+        lab.update_chart(self.con,'a',self.sid,dict(pillars=PILLARS))
+        with patch.object(lab.feng_shui, 'select', return_value=False) as select:
+            self.assertIsNone(self.send('new','新问题')['detail'])
+            select.assert_called_once_with('新问题',None)
+
     def test_model_context_is_scoped_and_snapshot_is_immutable(self):
         with self.con:
             self.con.execute("INSERT INTO conversations VALUES('app','a','App only','t','t')")
@@ -166,11 +184,13 @@ class LabStoreTest(unittest.TestCase):
         # Recreate the schema and second-resolution timestamps of the prior release.
         with self.con:
             self.con.execute('ALTER TABLE lab_comments DROP COLUMN edited_at')
+            self.con.execute('ALTER TABLE lab_turns DROP COLUMN detail')
             self.con.execute('ALTER TABLE lab_sessions DROP COLUMN latest_activity')
             self.con.execute('UPDATE lab_sessions SET updated_at=?',(comment['created_at'],))
         lab.initialize(self.con)
         lab.initialize(self.con)
         migrated = lab.get_session(self.con,'a',self.sid)
+        self.assertEqual(migrated['turns'], [turn])
         self.assertEqual(migrated['comments'],[comment])
         self.assertEqual(migrated['session']['latest_activity']['comment_id'],comment['id'])
         with patch.object(lab,'activity_time',return_value=comment['created_at'][:-1]+'.123456Z'):

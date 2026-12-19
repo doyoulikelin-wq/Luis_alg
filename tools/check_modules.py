@@ -16,7 +16,7 @@ SHARED = {
     ),
     'llm': (
         'advisory.py', 'advisory_prompts.py', 'advisory_profile.py', 'advisory_citations.py',
-        'classics.json', 'luck_periods.py', 'lunar_months.json',
+        'classics.json', 'feng_shui.py', 'luck_periods.py', 'lunar_months.json',
         'reading_context.py', 'reading_notes.py', 'solar_terms.json', 'streaming.py', 'usage_meter.py',
     ),
     'shape': ('ripple_score.py', 'shape_context.py', 'shape_knowledge.json', 'shape_knowledge.py'),

@@ -4,6 +4,8 @@ from pathlib import Path
 from unittest.mock import patch
 import island_updates as island
 import storage as db
+import admin_chat
+import admin_view
 import server
 
 
@@ -45,6 +47,31 @@ class PrivateServiceTests(unittest.TestCase):
         c=self.conn;c.execute("INSERT INTO conversations VALUES('old','u','旧','0','0')")
         for i in range(700):c.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?)',(str(i),'old',str(i),'user','山。'*900+'古琴名称是青鹊' if i==1 else '伙伴','[]','0'))
         c.commit();context=db.memory(c,'u','new','古琴名称','x');self.assertNotIn('archive',context);self.assertIn('青鹊',str(context))
+
+    def test_feng_shui_detail_replay_memory_and_topic_boundary(self):
+        c = self.conn
+        c.execute("INSERT INTO conversations VALUES('one','u','卧室','0','0')")
+        c.execute("INSERT INTO messages VALUES('q','one','1','user','床怎么摆？','[]','0')")
+        c.execute("INSERT INTO messages VALUES('a','one','1','assistant','先看门。','[]','0')")
+        detail = '先核实房门与床的相对位置。<script>'
+        db.save_detail(c, 'a', detail)
+        history = [db.as_message(r) for r in db.turn_messages(c, 'one')]
+        self.assertNotIn('detail', history[0])
+        self.assertEqual(history[1]['content'], '先看门。')
+        self.assertEqual(history[1]['detail'], detail)
+        self.assertEqual(history, [db.as_message(r) for r in db.turn_messages(c, 'one', '1')])
+        page, _ = admin_chat.read_page(c, 'turns', '')
+        self.assertIn('相对位置。&lt;script&gt;', admin_view.turn_card(page['turns'][0]))
+        self.assertEqual(db.memory(c, 'other', 'two', '房门', 'x')['archive'], [])
+        self.assertIn(detail, db.memory(c, 'u', 'one', '房门', 'x')['archive'][1]['content'])
+        self.assertIsNone(db.last_feng_shui(c, 'two'))
+        c.execute("INSERT INTO messages VALUES('q2','one','2','user','明天呢？','[]','1')")
+        self.assertEqual(db.last_feng_shui(c, 'one'), {'question': '床怎么摆？', 'detail': detail})
+        c.execute("INSERT INTO messages VALUES('a2','one','2','assistant','明天见。','[]','1')")
+        self.assertIsNone(db.last_feng_shui(c, 'one'))
+        self.assertNotIn('detail', db.as_message(db.turn_messages(c, 'one')[-1]))
+        c.execute("DELETE FROM conversations WHERE id='one'")
+        self.assertIsNone(c.execute('SELECT * FROM feng_shui_details').fetchone())
 
     def test_apns_unconfigured_never_stores(self):
         self.saved_profile()

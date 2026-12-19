@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS shape_turns (
 CREATE TABLE IF NOT EXISTS ripple_readings (
  answer TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
  revision TEXT NOT NULL, observed_at TEXT NOT NULL, timezone TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS feng_shui_details (
+ answer TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ detail TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS shape_daily_usage (
  account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  local_day TEXT NOT NULL, answered INTEGER NOT NULL CHECK(answered BETWEEN 1 AND 2),
@@ -151,19 +154,36 @@ def as_message(row):
         result['image_id'] = row['id']
     if 'shape_json' in row.keys() and row['shape_json']:
         result['shape_context'] = json.loads(row['shape_json'])
+    if 'detail' in row.keys() and row['detail']:
+        result['detail'] = row['detail']
     return result
 
 
 def turn_messages(con, thread, client=None):
-    query = ('SELECT m.*, s.shape_json, i.digest AS image_digest FROM messages m '
+    query = ('SELECT m.*, s.shape_json, i.digest AS image_digest, d.detail FROM messages m '
              'LEFT JOIN shape_turns s ON s.user_message=m.id '
              'LEFT JOIN chat_images i ON i.user_message=m.id '
+             'LEFT JOIN feng_shui_details d ON d.answer=m.id '
              'WHERE m.conversation=?')
     args = (thread,)
     if client is not None:
         query += ' AND m.client_id=?'
         args += (client,)
     return con.execute(query+' ORDER BY m.rowid', args).fetchall()
+
+
+def save_detail(con, aid, detail):
+    if detail:
+        con.execute('INSERT INTO feng_shui_details(answer,detail) VALUES(?,?)', (aid, detail))
+
+
+def last_feng_shui(con, thread):
+    """A later ordinary answer ends the previous feng shui topic."""
+    row = con.execute("""SELECT u.content AS question, d.detail FROM messages a
+        JOIN messages u ON u.conversation=a.conversation AND u.client_id=a.client_id AND u.role='user'
+        LEFT JOIN feng_shui_details d ON d.answer=a.id
+        WHERE a.conversation=? AND a.role='assistant' ORDER BY a.rowid DESC LIMIT 1""", (thread,)).fetchone()
+    return dict(row) if row and row['detail'] else None
 
 
 def prior_shape(con, thread, revision):
@@ -200,12 +220,14 @@ def grams(s):
 def memory(con, account, thread, question, current_id):
     # All prior messages are candidates across the owner's entire archive. Recent
     # turns remain in conversation order and lexical retrieval uses Chinese n-grams.
-    fields = 'm.rowid AS seq,m.id,m.conversation,m.role,m.content,m.created_at'
-    owned = f'SELECT {fields} FROM messages m JOIN conversations c ON c.id=m.conversation WHERE c.account=? AND m.id<>?'
+    owned = """SELECT m.rowid AS seq,m.id,m.conversation,m.role,
+               coalesce(m.content || char(10) || d.detail, m.content) AS content,m.created_at
+               FROM messages m JOIN conversations c ON c.id=m.conversation
+               LEFT JOIN feng_shui_details d ON d.answer=m.id WHERE c.account=? AND m.id<>?"""
     # Preserve every original turn across every private conversation when the
     # whole account fits. The budget includes per-row JSON and metadata overhead.
-    total = con.execute('SELECT COALESCE(SUM(length(m.content)+96),0) FROM messages m JOIN conversations c '
-                        'ON c.id=m.conversation WHERE c.account=? AND m.id<>?', (account, current_id)).fetchone()[0]
+    total = con.execute(f'SELECT COALESCE(SUM(length(content)+96),0) FROM ({owned})',
+                        (account, current_id)).fetchone()[0]
     if total <= 48000:
         return {'archive': [{'role': r['role'], 'content': r['content'], 'at': r['created_at'],
                              'thread': r['conversation'], 'is_current': r['conversation']==thread}

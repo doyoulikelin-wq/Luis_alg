@@ -1,6 +1,6 @@
 # 癸癸怎样生成一轮回答
 
-两端共用 `advisory.answer(question, memory, profile, native, …)`。输入是本轮问题、已获授权的历史、出生档案及可选的时点观测。输出是回复文本和本轮实际采用的书名、篇章。喜用由 GX 计算，语言模型负责判断用户在问什么、选择有依据的信息并组织表述。
+普通对话两端共用 `advisory.answer(question, memory, profile, native, …)`。输入是本轮问题、已获授权的历史、出生档案及可选的时点观测。输出是回复文本和本轮实际采用的书名、篇章。喜用由 GX 计算，语言模型负责判断用户在问什么、选择有依据的信息并组织表述。
 
 ```mermaid
 flowchart TD
@@ -8,6 +8,9 @@ flowchart TD
     W[网页测试会话] --> B[本次四柱、测试会话与命盘修订号]
     A --> R[本轮路由与对象判断]
     B --> R
+    R -->|feng_shui| F[匹配规则并开启思考生成详细分析]
+    F --> H[关闭思考生成 50 字以内短答]
+    H --> O
     R -->|profile| P[按所问字段读档案]
     R -->|personal| X[本命与流层事实 / GX 已核结果]
     R -->|theory| K[典籍检索、引句核对]
@@ -26,6 +29,7 @@ flowchart TD
 | --- | --- |
 | 生辰资料校验与按需回读 | [advisory_profile.py](advisory_profile.py) |
 | 系统提示词、路由修正、取哪项工具 | [advisory_prompts.py](advisory_prompts.py) 的 `ROUTING`、`PERSONA`、`PROFESSIONAL` 和 [advisory.py](advisory.py) 的 `answer` |
+| 风水短答、出处和详细分析 | [feng_shui.py](feng_shui.py) 的 `select`、`RULES`、`answer` 和 `summarize`，以及[出处范围](../SERVER.md#风水问答) |
 | 模型名、消息结构、生成上限、流式协议 | [streaming.py](streaming.py) 的 `chat_request`、`model_text` |
 | 正式账号记忆、调试会话记忆 | [storage.py](storage.py) 的 `memory` 和 [lab_context.py](lab_context.py) 的 `test_memory` |
 | 生成测试台输入、本命、大运、节气与流日 | [lab_context.py](lab_context.py) 的 `chart_input`、[reading_context.py](reading_context.py) 的 `build`、[luck_periods.py](luck_periods.py) 的 `timeline` |
@@ -54,10 +58,12 @@ flowchart TD
 
 ## 路由、系统提示词与模型调用
 
-1. `answer` 先处理紧邻上轮的简短确认以及部分可确定的本人喜用请求。其余情况由路由模型阅读本轮问题、当前线程最近 12 条消息（每条保留末 650 字符）、已填的柱位和书目索引，输出结构化意图。主路由有闲聊、理论、本人解读、本人档案四类，还会辨别翻译或代写、他人盘、需要的时间层和是否追问依据。
+1. `answer` 先处理紧邻上轮的简短确认以及部分可确定的本人喜用请求。其余情况由路由模型阅读本轮问题、当前线程最近 12 条消息（每条保留末 650 字符）、已填的柱位和书目索引，输出结构化意图。主路由有闲聊、理论、本人解读、本人档案和风水五类，还会辨别翻译或代写、他人盘、需要的时间层和是否追问依据。
 2. 服务端复查模型分类。例如「我今日运势怎么样」即使被分入闲聊或只分配流年，仍进入本人流日解读。问别人的盘、翻译一段文字或写台词时会保留该任务的对象。只查询已有生日或字段由 `profile_answer` 直接取值。
 3. 路由用独立的 `ROUTING`。写答案时 `compose` 从 `PERSONA` 起步，专业问题追加 `PROFESSIONAL`，指定译写语言时追加语言约束，最后根据输出模式追加 JSON、正文或来源首行要求。盘面事实、检索结果、本轮操作要求打包为 user 消息中的 JSON。iOS 与网页的提示词差异主要位于输出格式和各自提供的事实。
 4. 代码指定的模型别名为 `deepseek-flash`。路由关闭思考、温度 0.25、生成上限 512 tokens。写答启用高推理强度，专业解读上限 12288，普通答复或盘面受限的答复为 6144。用量计量依赖模型回包，未报告的字段保留未知。
+
+明确的风水问题直接用 `DETAIL` 生成分析和出处编号，隐含问法由共享路由返回 `feng_shui.Request`，交给同一生成流程。摘要提示词 `SUMMARY` 只接收详细分析，关闭思考，生成上限 160 tokens。服务端另按字符计数，含标点至多 50 字。短答缺失或超长时优先使用分析首句，无法提取完整短句时保留展开提示和原分析。使用量按 `answer` 和 `summary` 分开统计。
 
 查看按源码实际拼接后的路由提示词与写作基础提示词，可在仓库根目录执行以下命令。
 

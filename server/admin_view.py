@@ -184,8 +184,10 @@ def message(role, record):
     speaker = '用户' if role == 'user' else '癸癸'
     if not isinstance(record, dict):
         return '<p class="sub">尚无已保存的' + speaker + '消息。</p>'
+    detail = ('<details><summary>详细分析</summary><p>' + html(record['detail']) + '</p></details>'
+              if record.get('detail') else '')
     return (f'<div class="message {role}"><div class="meta"><strong>{speaker}</strong>' +
-            timestamp(record.get('at')) + '</div><p>' + html(record.get('content'), '') + '</p></div>')
+            timestamp(record.get('at')) + '</div><p>' + html(record.get('content'), '') + '</p>' + detail + '</div>')
 
 
 def turn_card(turn):

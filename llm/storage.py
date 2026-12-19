@@ -24,12 +24,14 @@ def grams(s):
 def memory(con, account, thread, question, current_id):
     # All prior messages are candidates across the owner's entire archive. Recent
     # turns remain in conversation order and lexical retrieval uses Chinese n-grams.
-    fields = 'm.rowid AS seq,m.id,m.conversation,m.role,m.content,m.created_at'
-    owned = f'SELECT {fields} FROM messages m JOIN conversations c ON c.id=m.conversation WHERE c.account=? AND m.id<>?'
+    owned = """SELECT m.rowid AS seq,m.id,m.conversation,m.role,
+               coalesce(m.content || char(10) || d.detail, m.content) AS content,m.created_at
+               FROM messages m JOIN conversations c ON c.id=m.conversation
+               LEFT JOIN feng_shui_details d ON d.answer=m.id WHERE c.account=? AND m.id<>?"""
     # Preserve every original turn across every private conversation when the
     # whole account fits. The budget includes per-row JSON and metadata overhead.
-    total = con.execute('SELECT COALESCE(SUM(length(m.content)+96),0) FROM messages m JOIN conversations c '
-                        'ON c.id=m.conversation WHERE c.account=? AND m.id<>?', (account, current_id)).fetchone()[0]
+    total = con.execute(f'SELECT COALESCE(SUM(length(content)+96),0) FROM ({owned})',
+                        (account, current_id)).fetchone()[0]
     if total <= 48000:
         return {'archive': [{'role': r['role'], 'content': r['content'], 'at': r['created_at'],
                              'thread': r['conversation'], 'is_current': r['conversation']==thread}

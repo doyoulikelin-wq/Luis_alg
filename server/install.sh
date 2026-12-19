@@ -36,7 +36,7 @@ fi
 install -o root -g guigui -m 0640 classics.sqlite3 /etc/example-app/.classics.next
 mv -f /etc/example-app/.classics.next /etc/example-app/classics.sqlite3
 for source in server.py chat_images.py advisory.py advisory_prompts.py advisory_profile.py advisory_citations.py storage.py identity.py user_insights.py streaming.py usage_meter.py admin_chat.py admin_view.py classics_search.py classics.json \
-    chart_questions.py position_verifier.py reading_context.py reading_notes.py luck_periods.py solar_terms.json lunar_months.json shape_context.py ripple_chat.py ripple_score.py shape_knowledge.py shape_knowledge.json \
+    chart_questions.py position_verifier.py reading_context.py reading_notes.py luck_periods.py solar_terms.json lunar_months.json shape_context.py ripple_chat.py ripple_score.py feng_shui.py shape_knowledge.py shape_knowledge.json \
     lab_birth.py birth-regions.json birth-world.json Birthplace-LICENSE.txt \
     dao_compute.py dao_context.py dao_dialogue.py dao_feedback.py dao_gx.py dao_store.py dao_voice.py dao_yang.py lundao_pair.py dao.css dao.js dao_voice.js \
     lab_api.py lab_store.py lab.html lab.css lab.js materials.py material_preview.py material_works.py material_works.json materials.css materials.js; do

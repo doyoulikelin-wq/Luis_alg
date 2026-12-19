@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import advisory
+import feng_shui
 import lab_birth
 import luck_periods
 import reading_context
@@ -29,7 +30,7 @@ CREATE TABLE IF NOT EXISTS lab_turns (
  user TEXT NOT NULL, assistant TEXT, status TEXT NOT NULL, attempt TEXT, lease_until INTEGER,
  revision INTEGER NOT NULL, chart_source TEXT NOT NULL, pillars TEXT NOT NULL,
  native_input TEXT, observation TEXT, created_at TEXT NOT NULL, answered_at TEXT,
- citations TEXT, usage TEXT, response_ms INTEGER, error_code TEXT,
+ citations TEXT, usage TEXT, response_ms INTEGER, error_code TEXT, detail TEXT,
  UNIQUE(session_id,client_id), UNIQUE(session_id,id));
 CREATE INDEX IF NOT EXISTS lab_turns_revision ON lab_turns(session_id,revision,seq);
 CREATE TABLE IF NOT EXISTS lab_anchors (
@@ -59,6 +60,8 @@ def initialize(con):
     import dao_store
     dao_store.initialize(con)
     con.executescript(SCHEMA)
+    if 'detail' not in {r[1] for r in con.execute('PRAGMA table_info(lab_turns)')}:
+        con.execute('ALTER TABLE lab_turns ADD COLUMN detail TEXT')
     if 'edited_at' not in {r[1] for r in con.execute('PRAGMA table_info(lab_comments)')}:
         con.execute('ALTER TABLE lab_comments ADD COLUMN edited_at TEXT')
     session_columns = {r[1] for r in con.execute('PRAGMA table_info(lab_sessions)')}
@@ -199,7 +202,7 @@ def public_session(row):
 
 
 def public_turn(row):
-    result = {k: row[k] for k in ('id','session_id','client_id','user','assistant','status','revision',
+    result = {k: row[k] for k in ('id','session_id','client_id','user','assistant','detail','status','revision',
                                   'chart_source','created_at','answered_at','response_ms','error_code')}
     for key, default in (('pillars', {}), ('citations', []), ('usage', None), ('native_input', None), ('observation', None)):
         result[key] = json.loads(row[key]) if row[key] is not None else default
@@ -373,7 +376,8 @@ def chart_input(profile, pillars, source, zone, now, *, manual_gender=''):
 
 
 def test_memory(con, sid, revision, before):
-    rows = con.execute("SELECT user,assistant,created_at,answered_at FROM lab_turns WHERE session_id=? AND revision=? "
+    rows = con.execute("SELECT user,coalesce(assistant || char(10) || detail,assistant) AS assistant,created_at,answered_at "
+                       "FROM lab_turns WHERE session_id=? AND revision=? "
                        "AND status='completed' AND seq<? ORDER BY seq DESC LIMIT 40", (sid,revision,before))
     pairs = []
     used = 0
@@ -474,14 +478,23 @@ def send_turn(con, account, sid, body, *, check_access=None):
         touch_session(con,sid,'turn',turn_id=tid)
         seq = con.execute('SELECT seq FROM lab_turns WHERE id=?',(tid,)).fetchone()[0]
         memory = test_memory(con,sid,session['revision'],seq)
+        previous = con.execute("SELECT user AS question,detail FROM lab_turns WHERE session_id=? AND revision=? "
+                               "AND status='completed' AND seq<? ORDER BY seq DESC LIMIT 1",
+                               (sid,session['revision'],seq)).fetchone()
     started = time.monotonic()
     try:
         with usage_meter.capture_usage() as meter:
-            # Use the App's checked text generation. The lab still returns one saved turn.
-            text, citations = advisory.answer(content, memory, profile, native, on_delta=lambda _: None,
-                observation_context=observation or {'timezone':zone.key}, username=session['username'],
-                test_chart=chart_reference(content,memory,profile,session['chart_source']))
-            if isinstance(text, shape_knowledge.MechanismRequest):
+            detail = None
+            last_layout = dict(previous) if previous and previous['detail'] else None
+            if feng_shui.select(content, last_layout) and not feng_shui.text_agreement(memory):
+                text = feng_shui.Request()
+            else:
+                text, citations = advisory.answer(content, memory, profile, native, on_delta=lambda _: None,
+                    observation_context=observation or {'timezone':zone.key}, username=session['username'],
+                    test_chart=chart_reference(content,memory,profile,session['chart_source']))
+            if isinstance(text, feng_shui.Request):
+                text, citations, detail = feng_shui.answer(content, memory)
+            elif isinstance(text, shape_knowledge.MechanismRequest):
                 text, citations = shape_knowledge.explain(text.topic, content), []
             if not isinstance(text, str) or not text.strip():
                 raise Fault(502, 'empty_answer', '模型没有返回正文，请重试。')
@@ -491,9 +504,9 @@ def send_turn(con, account, sid, body, *, check_access=None):
                 check_access(con)
             session_row(con, account, sid)
             at = db.stamp()
-            written = con.execute("UPDATE lab_turns SET assistant=?,citations=?,usage=?,answered_at=?,response_ms=?,"
+            written = con.execute("UPDATE lab_turns SET assistant=?,detail=?,citations=?,usage=?,answered_at=?,response_ms=?,"
                                   "status='completed',attempt=NULL,lease_until=NULL WHERE id=? AND attempt=?",
-                                  (text,encoded(citations),encoded(meter.summary()),at,round((time.monotonic()-started)*1000),tid,attempt))
+                                  (text,detail,encoded(citations),encoded(meter.summary()),at,round((time.monotonic()-started)*1000),tid,attempt))
             if written.rowcount != 1:
                 raise Fault(409, 'turn_replaced', '此轮已被重试，请刷新。')
             touch_session(con,sid,'turn',turn_id=tid)

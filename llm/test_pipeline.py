@@ -174,18 +174,21 @@ class ChatPipelineTest(unittest.TestCase):
         con.executescript("""
             CREATE TABLE conversations(id TEXT, account TEXT);
             CREATE TABLE messages(id TEXT,conversation TEXT,role TEXT,content TEXT,created_at TEXT);
+            CREATE TABLE feng_shui_details(answer TEXT PRIMARY KEY,detail TEXT);
+            INSERT INTO feng_shui_details VALUES ('2','展开内容');
             INSERT INTO conversations VALUES ('a1','a'),('a2','a'),('b1','b');
             INSERT INTO messages VALUES ('1','a1','user','甲','1'),('2','a2','assistant','乙','2'),
                                         ('3','b1','user','丙','3'),('new','a1','user','丁','4');
             CREATE TABLE lab_turns(session_id TEXT,revision INTEGER,seq INTEGER,status TEXT,
-                                   user TEXT,assistant TEXT,created_at TEXT,answered_at TEXT);
-            INSERT INTO lab_turns VALUES ('s',1,1,'completed','旧盘','旧答','1','1'),
+                                   user TEXT,assistant TEXT,created_at TEXT,answered_at TEXT,detail TEXT);
+            INSERT INTO lab_turns(session_id,revision,seq,status,user,assistant,created_at,answered_at)
+                                  VALUES ('s',1,1,'completed','旧盘','旧答','1','1'),
                                          ('s',2,2,'completed','新盘','新答','2','2'),
                                          ('t',2,3,'completed','其他会话','其他答','3','3'),
                                          ('s',2,4,'failed','未完成','无','4','4');
         """)
         rows = storage.memory(con, 'a', 'a1', '甲', 'new')['archive']
-        self.assertEqual([(row['content'], row['is_current']) for row in rows], [('甲', True), ('乙', False)])
+        self.assertEqual([(row['content'], row['is_current']) for row in rows], [('甲', True), ('乙\n展开内容', False)])
         rows = lab_context.test_memory(con, 's', 2, 5)['archive']
         self.assertEqual([row['content'] for row in rows], ['新盘', '新答'])
 

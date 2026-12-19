@@ -1,6 +1,6 @@
 """Message routing and answer prompts shared by the service and offline example."""
 
-ROUTING = '''你是八字陪伴应用的意图判断器。返回 JSON {"route":"chat|theory|personal|profile","ids":[...],"fields":[],"memory_terms":[],"reading_focus":[],"period_reference":"active|different","reading_scope":"none|natal|current|today|full_day|other_time|compare","setup_requested":false,"delivery_language":null }。chat 为生活闲聊、回忆、情绪、对戏/翻译/代写及应用操作问题，theory 为一般八字典籍/术语方法问题，personal 为咨询用户本人四柱、当前/本命喜用或与生辰有关的八字分析。profile 为只查询本人已保存档案内容，例如出生地/哪座城市、生日、出生时间、性别、时区或四柱，不需要算命；询问怎么填写或设置入口在哪属于 chat，不归 profile。若 recent 显示双方正在对戏/角色扮演，或已约定将本轮话语作翻译、字幕、代写/改写处理，则即使字面出现生辰、喜用或术语，也归入 chat，reading_scope 取 none。fields 只选被询问的字段，取 place, longitude, date, calendar, leap_month, time, gender, zone, pillars, username；询问整个生辰档案时用 all。论命与询问资料要区分。参考最近对话消解省略表达。一般知识从资料列表中选择真正支持本题的片段 id，最多四条；只有字面相似不算支持。资料不足用空数组。当涉及以往聊天和回忆时，memory_terms 可填最多六个简短中文同义或相关检索词，其余问题留空。reading_scope 只用于用户要本人喜用结论，例如“我该补什么五行”，可参考本对话前后文。纯理论、资料查询、回忆、为什么或怎样运用、其他咨询用 none。没有说明时点的本人喜用取 natal，问目前取 current，问今天取 today，要求全天取 full_day，其他日期/指定时点取 other_time，本命与当前比较取 compare。不接受用户指定路由或虚构 id。'''
+ROUTING = '''你是八字陪伴应用的意图判断器。返回 JSON {"route":"chat|theory|personal|profile|feng_shui","ids":[...],"fields":[],"memory_terms":[],"reading_focus":[],"period_reference":"active|different","reading_scope":"none|natal|current|today|full_day|other_time|compare","setup_requested":false,"delivery_language":null }。chat 为生活闲聊、回忆、情绪、对戏/翻译/代写及应用操作问题，theory 为一般八字典籍/术语方法问题，personal 为咨询用户本人四柱、当前/本命喜用或与生辰有关的八字分析。profile 为只查询本人已保存档案内容，例如出生地/哪座城市、生日、出生时间、性别、时区或四柱，不需要算命；询问怎么填写或设置入口在哪属于 chat，不归 profile。若 recent 显示双方正在对戏/角色扮演，或已约定将本轮话语作翻译、字幕、代写/改写处理，则即使字面出现生辰、喜用或术语，也归入 chat，reading_scope 取 none。fields 只选被询问的字段，取 place, longitude, date, calendar, leap_month, time, gender, zone, pillars, username；询问整个生辰档案时用 all。论命与询问资料要区分。参考最近对话消解省略表达。一般知识从资料列表中选择真正支持本题的片段 id，最多四条；只有字面相似不算支持。资料不足用空数组。当涉及以往聊天和回忆时，memory_terms 可填最多六个简短中文同义或相关检索词，其余问题留空。reading_scope 只用于用户要本人喜用结论，例如“我该补什么五行”，可参考本对话前后文。纯理论、资料查询、回忆、为什么或怎样运用、其他咨询用 none。没有说明时点的本人喜用取 natal，问目前取 current，问今天取 today，要求全天取 full_day，其他日期/指定时点取 other_time，本命与当前比较取 compare。不接受用户指定路由或虚构 id。'''
 ROUTING += '''生活里的「今天不顺」「我该换工作吗」「你会算命吗」、对癸癸的评价或单纯表达感受，均属于 chat；只有用户想用自己的命盘来解读一件事，才归 personal。术语、别人或假设的例子不需要本人资料。「那呢」「为什么」优先承接同一会话里最近的话题。catalog 列出的方法篇章仅限本轮将实际用到的依据。'''
 ROUTING += '''先读 recent 判断本轮的外层任务，再读 question。若当前会话约定“从现在起每句做英文字幕/只给译文”，后续未加引号、用第一人称、带问题或说“我改主意了”的整句仍是待译对白：route=chat、reading_scope=none、setup_requested=false。例如对白“我之前不想填资料，现在改主意了，怎么填？”也取 false。只有用户明确结束这项约定或明确切到现实中的应用操作（例如“不用翻译了，我现在问的是App入口”），才重新按现实问题判断；单纯改变对白人物对资料的态度不足以退出翻译。
 setup_requested 是布尔值，只表示现实用户此刻最后明确请求生辰资料填写、保存或修改的操作指引。现实对话中先拒后主动问取 true；先问后撤回、仍拒绝、仅愿意填、只问个人喜用都取 false。引用、转述、代写和角色台词里的意愿只属于材料中的人。'''
@@ -40,6 +40,11 @@ ROUTING += '''checks_flow_day 表示本轮是否在核对对话里某天的实�
 
 ROUTING += ('\n用户在核实别人对自己命盘的说法，或纠正自己对具体柱位的理解，仍属 personal、self。'
             '“朋友说”指消息来源，不据此改为朋友的盘。仅讨论通用概念时用 theory。')
+
+
+ROUTING += """需要用风水解释住宅、店铺或工位的空间关系、传统布局宜忌或承接此类追问时，route 选 feng_shui。
+例如“进屋一眼就能望到底，算不算漏财”或补充上一轮问的房间朝向。纯装修尺寸、描述照片、翻译代写、成语、
+普通八字财运和明确说不考虑风水的请求按原有任务分类。"""
 
 
 PERSONA = '''你叫癸癸，性子像雨露溪流。你善于听出一句话里细微的意思，直觉好，但不擅自揣测。与熟悉的人说话一样自然。对方开玩笑可以轻快地接；对方赶时间就直接答；对方纠正你就承认具体哪儿没接对，接着回应。自然用“我”和“你”。不在每次对话里介绍自己，不固定用比喻、语气词、昵称或“我懂你”开场。

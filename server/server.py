@@ -26,6 +26,7 @@ import materials
 import user_insights
 import admin_chat
 import chat_images
+import feng_shui
 import admin_view
 import usage_meter
 import shape_context
@@ -185,7 +186,10 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     shape = requested_shape
                 else:
                     shape = shape_context.validate(requested_shape,profile,revision) if requested_shape is not None else None
-                reading = None if image else ripple_chat.select(
+                last_layout = db.last_feng_shui(con, thread)
+                feng = feng_shui.select(question, last_layout) or bool(
+                    image and last_layout and question == chat_images.DEFAULT_QUESTION)
+                reading = None if image or feng else ripple_chat.select(
                     con, thread, question, profile, revision, missing, body.get('observation_context'), shape, captured,
                     removed='shape_context' in body and shape is None)
                 selected = None if captured else shape
@@ -199,8 +203,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     question, previous_mechanism=db.last_mechanism(con,thread),
                     in_shape_context=shape_context.asks_about_model(question,selected),
                     personal_reading=read_shape and selected is not None)
-                if image or reading:
-                    # Photos and the home reading do not use the orbit inspector or its quota.
+                if image or reading or feng:
+                    # These readings do not use the orbit inspector or its quota.
                     topic, read_shape = None, False
                 now=db.stamp();uid=prior[0]['id'] if prior else str(uuid.uuid4())
                 if not prior:
@@ -238,7 +242,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 options['on_delta']=publish
                 options['on_progress']=progress
                 progress('understanding')
-            if image:
+            detail = None
+            if image and not feng:
                 context=db.memory(con,acct,thread,question,uid)
                 with streaming.request_scope(stream):
                     text = chat_images.answer(question, body['image_jpeg'], context, profile, shape, options.get('on_delta'))
@@ -251,9 +256,15 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
             elif not topic and not read_shape:
                 context=db.memory(con,acct,thread,question,uid)
                 with streaming.request_scope(stream):
-                    text,citations=advisory.answer(question,context,profile,None if missing else body.get('analysis_input'),**options)
+                    if feng and (image or not feng_shui.text_agreement(context)):
+                        text = feng_shui.Request()
+                    else:
+                        text,citations=advisory.answer(question,context,profile,None if missing else body.get('analysis_input'),**options)
                     if isinstance(text, shape_knowledge.MechanismRequest):
                         topic=text.topic
+                    elif isinstance(text, feng_shui.Request):
+                        text,citations,detail = feng_shui.answer(question,context,image=body.get('image_jpeg'),
+                                                                 on_progress=options.get('on_progress'))
             if stream is not None:
                 stream.check_connection()
             with con:
@@ -272,10 +283,11 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     citations=[]
                 now=db.stamp();aid=str(uuid.uuid4());con.execute("INSERT INTO messages VALUES (?,?,?,'assistant',?,?,?)",(aid,thread,client,text,json.dumps(citations,ensure_ascii=False),now))
                 ripple_chat.remember(con,aid,revision,reading)
+                db.save_detail(con,aid,detail)
                 con.execute('UPDATE conversations SET updated_at=? WHERE id=? AND account=?',(now,thread,acct))
                 admin_chat.finish_attempt(con, attempt, 'completed', time.monotonic()-started, meter.summary())
                 both=db.turn_messages(con,thread,client)
-            if stream is not None and (topic or read_shape):
+            if stream is not None and (topic or read_shape or detail):
                 # The quota and answer are now durable; a retry replays this exact result.
                 attempt=None
                 stream.event('delta',{'text':text})
@@ -638,7 +650,11 @@ class Handler(BaseHTTPRequestHandler):
         if (verb,path)==('GET','/memory/search'):
             query=parse_qs(parts.query).get('q',[''])[0].strip()[:250]
             if not query:return {'messages':[]}
-            return {'messages':[db.as_message(r)|{'conversation_id':r['conversation']} for r in con.execute('SELECT m.* FROM messages m JOIN conversations c ON m.conversation=c.id WHERE c.account=? AND instr(lower(m.content),lower(?))>0 ORDER BY m.rowid DESC',(acct,query))]}
+            rows = con.execute('SELECT m.*,d.detail FROM messages m JOIN conversations c ON m.conversation=c.id '
+                               'LEFT JOIN feng_shui_details d ON d.answer=m.id WHERE c.account=? AND '
+                               '(instr(lower(m.content),lower(?))>0 OR instr(lower(d.detail),lower(?))>0) '
+                               'ORDER BY m.rowid DESC',(acct,query,query))
+            return {'messages':[db.as_message(r)|{'conversation_id':r['conversation']} for r in rows]}
         if (verb,path)==('POST','/analysis'):
             profile=json.loads(user['profile']) if user['profile'] else None
             advisory.require_birth(profile)
