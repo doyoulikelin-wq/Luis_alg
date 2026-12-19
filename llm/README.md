@@ -1,5 +1,7 @@
 # 癸癸怎样生成一轮回答
 
+从 [服务端入口](../server/advisory.py) 进入 [意图判断](../server/advisory_routing.py)、[历法和盘面上下文](../server/advisory_context.py)、[回复组合与校验](../server/advisory_response.py)。本目录的对应文件由 `python3 -B tools/check_modules.py --write` 从仓库根目录生成。
+
 普通对话两端共用 `advisory.answer(question, memory, profile, native, …)`。输入是本轮问题、已获授权的历史、出生档案及可选的时点观测。输出是回复文本和本轮实际采用的书名、篇章。喜用由 GX 计算，语言模型负责判断用户在问什么、选择有依据的信息并组织表述。
 
 ```mermaid

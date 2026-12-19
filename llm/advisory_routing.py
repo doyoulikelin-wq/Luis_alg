@@ -1,0 +1,340 @@
+"""Select the conversational intent without writing messages or generating a reply."""
+import re
+from dataclasses import dataclass
+from datetime import timedelta
+from zoneinfo import ZoneInfo
+
+import reading_context
+import shape_knowledge
+from advisory_prompts import ROUTING
+from advisory_context import (
+    _ALL_DAY, _BY_MONTH, _CURRENT, _DATE, _FOLLOW, _MONTH_WORD, _NARRATIVE_PERIODS,
+    _NATAL, _OTHER_TIME, _TODAY, _WHICH_YEAR, _YEAR_WORD, instant, observation_zone, period_text,
+)
+
+_ACK = re.compile(r'(?:嗯[，, ]*)?(?:我)?(?:刚刚?|已经|早就)?(?:把)?(?:生辰资料|出生资料|资料|信息|生辰|档案)?(?:都|也)?(?:填写|填|补填|补充|补|保存)(?:(?:完|好|过)了?|了)(?:呀|啊|哦)?[。！!～~\s]*')
+_BIRTH_REQUEST = re.compile(r'(?:填(?:写|入|上|好)?|补(?:全|充|齐|填)|完善|提供|还没(?:有)?保存|未(?:填|保存)|缺少).{0,20}(?:生辰|出生|时辰)|(?:生辰|出生.{0,4}|时辰).{0,16}(?:未填|没填|缺失|补充|填写|补全)')
+_PERSONAL_RESULT = re.compile(r'喜用(?:神)?|用神|喜神|喜[哪什]么|喜哪个五行|(?:该|需要|应该)补(?:哪|什)么?五行')
+_EXPLANATORY = re.compile(r'何为|什么是|什么叫|是什么概念|一般而言|为什么|为何|原因|怎么用|怎样用|如何运用|工作|职业|穿搭|颜色|取名|原理|是什么意思|怎么理解|如何判断|怎么判断|如何选|算准|该怎么|有何|影响|适合|关系|建议|怎样运用|怎么运用|如何使用|感情|婚姻|健康|穿什么|举例')
+_SCOPES = {'natal','current','today','full_day','other_time','compare'}
+_GX_DETAIL = re.compile(r'单动作|动作榜|五行方向|方向榜|双榜|两(?:个|张|份)?榜|排名|排行|排第|首位|第[一二三四五六七八九十0-9]+[名位]|尊神|佐神|尊佐|增益|净效用|delta[_ ]?J', re.I)
+_GX_BASIS = re.compile(r'经典|典籍|出处|依据|取法|原文|哪[本部章]|尊神|佐神|尊佐')
+_GX_ACTIONS = re.compile(r'动作|明干|藏干')
+_GX_DIRECTIONS = re.compile(r'方向|五行组合|联合试算')
+_GX_SCORE = re.compile(r'分数|得分|评分|增益|净效用|数值|多少分|delta[_ ]?J', re.I)
+_GX_LEADER = re.compile(r'第一|第1(?!\d)|首位|榜首')
+# The fast path accepts only an entire, unambiguous result question. Time
+# phrases are stripped for recognition only; reading_scope gets the original.
+_DIRECT_RESULT = re.compile(
+    r'(?:请问|我想看看|我想看|我想问问|我想知道|想知道|想看看)?(?:我|的|和|与)*'
+    r'(?:' + _PERSONAL_RESULT.pattern + r')(?:是什么|是哪些|是哪个|一样吗|呢|吗)?'
+)
+
+
+def direct_reading_question(question):
+    text = question.strip().rstrip('。？?！!').strip()
+    core = text
+    for time_expression in (_DATE, _OTHER_TIME, _ALL_DAY, _TODAY, _NATAL, _CURRENT):
+        core = time_expression.sub('', core)
+    return ('我' in text or core != text) and _DIRECT_RESULT.fullmatch(core) is not None
+
+
+def ranking_request(question):
+    """Limit the ranking evidence made available to an already routed personal question."""
+    if _GX_BASIS.search(question) or not (_GX_DETAIL.search(question) or _GX_SCORE.search(question)):
+        return None
+    actions, directions = _GX_ACTIONS.search(question), _GX_DIRECTIONS.search(question)
+    both = not (actions or directions) or re.search(r'双榜|两(?:张|个|份)?榜',question)
+    boards = tuple(key for key,asked in (('actions',actions),('directions',directions)) if both or asked)
+    # Keep the full returned board for comparisons to other ranks or explanations.
+    first_only = (_GX_LEADER.search(question) and not _EXPLANATORY.search(question)
+                  and not re.search(r'第[二三四五六七八九十2-9]|前[两一二三四五六七八九十0-9]|其[余他]|全部|完整|所有|分别的名次',question))
+    return boards, bool(first_only), bool(_GX_SCORE.search(question))
+
+
+def reading_scope(question, proposed, context, now):
+    """Choose a time range only for a request for a personal reading."""
+    if proposed == 'none' or _EXPLANATORY.search(question) or _GX_DETAIL.search(question) or (proposed not in _SCOPES and not _PERSONAL_RESULT.search(question)):
+        return None
+    return reading_period(question,proposed,context,now) or 'natal'
+
+
+def reading_period(question, proposed, context, now):
+    """Identify which chart rows can support either a result or a follow-up explanation."""
+    zone = observation_zone(context)
+    date = _DATE.search(question)
+    if date:
+        year, month, day = date.groups()[:3] if date.group(2) else date.groups()[3:]
+        if not zone:
+            return 'other_time'
+        today = now.astimezone(zone).date()
+        if (int(year or today.year),int(month),int(day)) != (today.year,today.month,today.day):
+            return 'other_time'
+    if _OTHER_TIME.search(question):
+        return 'other_time'
+    if _ALL_DAY.search(question):
+        return 'full_day'
+    if _NATAL.search(question) and (_CURRENT.search(question) or _TODAY.search(question) or date):
+        return 'compare'
+    if _NATAL.search(question):
+        return 'natal'
+    if date or _TODAY.search(question):
+        return 'today'
+    if _CURRENT.search(question):
+        return 'current'
+    return proposed if proposed in _SCOPES else None
+
+
+_CHART = re.compile(r'八字|命[盘理格局]|四柱|喜用|用神|喜神|五行|生辰|日主|时柱|日柱|本命|原局|流盘|流年|大运|十神|算命|运势|财运|桃花运|事业运|命里|命中|命数|旺衰')
+_TERM = re.compile(r'是什么|什么是|什么叫|指什么|什么意思|是啥|怎么理解|解释|区别')
+_MONTH_FOLLOW = re.compile(r'(?:那|再|看|请|说说|的|运势|呢|流月|每个?月|各月|逐月|(?:1[0-2]|0?[1-9]|十[一二]?|[一二三四五六七八九])月份?|[？?！!。\s])+')
+_ANNUAL_QUERY = re.compile(
+    r'(?:请|帮我|给我|想|我|的|再|看|一下|分析|讲讲|算|测算|说说|那|\s)*'
+    r'(?:[12]\d{3}\s*年|今年|明年|去年|后年)(?:\d{1,2}月)?(?:的|我|个人|整体|全年|每个?月|各月|每个?流月|\s)*'
+    r'(?:运势|运程|流年|流月|财运|事业运|感情运|年运)(?:如何|怎么样|呢|吧|吗)?[？?！!。\s]*')
+_READING_FOCUSES = {'chart','favorable', *_NARRATIVE_PERIODS}
+_DAILY_READING = re.compile(
+    r'(?:请问|请|帮我|看看|看一下|算算|算一下|说说|我想知道|我想看|我|的|\s)*'
+    r'(?:今天|今日|明天|明日|昨天|昨日)(?:我|我的|的)?(?:整体|个人)?(?:运势|运气|财运|事业运|感情运)'
+    r'(?:怎么样|怎样|如何|好不好|好吗|呢|吧)?[？！!?。～~\s]*')
+_FLOW_QUESTIONED = re.compile(
+    r'(?:只有|只[有能]?看[到见]?|只拿到|没(?:有|拿到|看到|读到)|缺[了少]?).{0,8}(?:本命|原局|流盘|流日|流时)'
+    r'|(?:信息|资料).{0,6}(?:不够|不全|不完[善整]|缺少)')
+_DAY_ANCHOR = re.compile(r'今日|今天|本日|明天|明日|昨天|昨日')
+_DAY_SUBJECT = re.compile(r'流日|日柱|干支|运势|运气|财运|事业运|感情运')
+_DAY_LOOKUP = re.compile(r'干支|流日|日柱')
+
+
+def requested_flow_day(question, recent, routes):
+    """Resolve the day being discussed from user turns, never from an assistant's denial."""
+    def names_day(text):
+        return (_DAY_ANCHOR.search(text) and _DAY_SUBJECT.search(text)
+                and not re.search(r'(?:出生|本命)(?:时|那天)?的?日柱|日主|日元', text))
+
+    if (re.search(r'出生|本命日柱|我的日柱|日主|日元|通用算法|一般怎么|一般如何', question)
+            and not re.search(r'流日|(?:今天|今日|本日)的?(?:日柱|干支)',question)):
+        return None
+    if names_day(question):
+        return {'content':question}
+    refers_back = _DAY_LOOKUP.search(question) and re.search(r'^(?:那|可是|可你|所以)|才能|你.{0,5}(?:排|算|没|不)',question)
+    if not (_FLOW_QUESTIONED.search(question) or refers_back or routes.get('checks_flow_day') is True):
+        return None
+    for turn in reversed(recent):
+        if turn['role'] != 'user':
+            continue
+        text = turn['content']
+        if names_day(text):
+            return turn
+        if not (_FLOW_QUESTIONED.search(text) or _DAY_LOOKUP.search(text)):
+            break
+    return None
+
+# Narrow fallback for a direct request, even when the classifier misses the implied chart.
+# Match the whole utterance so a quotation, a negation or a friend's chart cannot supply this intent.
+_LIFE_TOPIC = r'(?:婚恋|婚姻|姻缘|感情|恋爱|桃花|事业|工作|财运|学业|运势)'
+_SELF_TOPIC_REQUEST = re.compile(
+    r'(?:请问|请你|请|麻烦你?|能不能|能否|可以|帮我|给我|替我|我想|我要|我希望|再|也|先|\s)*'
+    r'(?:(?:算|测|推算|测算)(?:算看|一算|一测|一下|一卦|算|测|下)?'
+    r'|(?:按照?|根据|结合|从|用)(?:我(?:自己)?的?|这张|本次|当前)?(?:八字|命盘|四柱|盘)'
+    r'(?:来|出发)?(?:帮我)?(?:看|分析|解读|算)(?:看|一下|下)?)'
+    r'(?:我(?:自己|本人)?的?|本人(?:的)?)?(?:今年|明年|最近|以后的|未来的)?' + _LIFE_TOPIC +
+    r'(?:方面|情况|走势|运势|怎么样|如何)?(?:吗|呢|吧|可以吗)?[。！？!?～~\s]*')
+
+
+def personal_focus(question, routes, recent):
+    """Keep the intent of a chart conversation separate from the time of a GX lookup."""
+    proposed = routes.get('reading_focus')
+    if isinstance(proposed,str):
+        proposed = [proposed]
+    focus = list(dict.fromkeys(t for t in proposed if isinstance(t,str) and t in _READING_FOCUSES)) if isinstance(proposed,list) else []
+    question = period_text(question)
+    named_periods = [p for p, expr in _NARRATIVE_PERIODS.items() if expr.search(question)]
+    asks_gx = bool(_PERSONAL_RESULT.search(question) or _GX_DETAIL.search(question))
+    if not asks_gx and _DAILY_READING.fullmatch(question.strip()):
+        return ['day']
+    if not asks_gx and any(layer in named_periods for layer in ('day','hour')):
+        # An explicit day/hour outranks a broader classifier guess such as year.
+        return list(dict.fromkeys([*(k for k in focus if k not in _NARRATIVE_PERIODS and k != 'favorable'), *named_periods]))
+    if not asks_gx:
+        # An explicit question about a year or month survives a generic chart classification.
+        calendar_focus = []
+        if _YEAR_WORD.search(question) or _WHICH_YEAR.search(question):
+            calendar_focus.append('year')
+        if _MONTH_WORD.search(question) or '流月' in question or _BY_MONTH.search(question):
+            calendar_focus.append('month')
+        if calendar_focus:
+            return list(dict.fromkeys([*(k for k in focus if k != 'favorable'), *calendar_focus]))
+    if focus and focus != ['favorable']:
+        return focus
+    if not asks_gx and named_periods:
+        return named_periods
+    if not asks_gx and focus == ['favorable']:
+        # Only a user's request can carry an elliptical question back to their
+        # favorable elements. An old assistant opening cannot define a new request.
+        previous = next((r['content'] for r in reversed(recent) if r['role']=='user'), '')
+        if not (_FOLLOW.search(question) and _PERSONAL_RESULT.search(previous)) or _CHART.search(question):
+            return ['chart']
+    return focus or (['favorable'] if asks_gx else ['chart'])
+
+
+_JOINT_READING = re.compile(r'共同需要|共同入选|一起入选|联合取用|整组入选|共同取用|联合方案')
+_RESULT_MEANING = re.compile(r'什么意[思义]|啥意[思义]|怎么理解|说人话|大白话|看不懂|没听懂|听不明白|意味着什么')
+_RESULT_BASIS = re.compile(r'为什么|为何|怎么算|怎么选出|怎么得出|怎么判断出|计算依据|推导')
+
+
+def result_followup(question, routes, recent):
+    """A request to decode a chart result is distinct from a historical quotation or a fresh reading."""
+    if routes.get('route') not in ('personal','theory') or '《' in question:
+        return None
+    classified = routes.get('result_followup')
+    if _JOINT_READING.search(question):
+        if _RESULT_BASIS.search(question):
+            return 'basis' if routes.get('route')=='personal' or re.search(r'我(?:的|这)|你说|我的盘|我的喜用',question) else None
+        if _RESULT_MEANING.search(question):
+            return 'meaning'
+    if classified == 'basis':
+        return classified
+    if classified == 'meaning' and any(_JOINT_READING.search(r['content']) for r in recent[-2:]):
+        return classified
+    return None
+
+
+def resume_question(question, recent):
+    acknowledgement = bool(_ACK.fullmatch(question.strip()))
+    resumed = False
+    if acknowledgement and len(recent)>=2 and recent[-1]['role']=='assistant' and recent[-2]['role']=='user':
+        previous=recent[-2]['content']
+        prior_reading=_PERSONAL_RESULT.search(previous) and not _EXPLANATORY.search(previous)
+        if prior_reading or _BIRTH_REQUEST.search(recent[-1]['content']):
+            question=previous
+            acknowledgement=False
+            resumed=True
+    return question, resumed, acknowledgement
+
+
+def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, *,
+             resumed, test_chart, missing_birth, model_json, catalog):
+    # Direct personal result requests need no model paraphrase. Other questions retain semantic routing.
+    factual = direct_reading_question(question)
+    if (resumed or not nearby) and factual:
+        routes = {'route':'personal','reading_focus':['favorable']}
+    else:
+        saved_pillars = (profile or {}).get('pillars') or {}
+        available = [k for k in ('year','month','day','hour') if reading_context.valid_pillar(saved_pillars.get(k))]
+        routing = ROUTING
+        if test_chart == 'selected':
+            routing += ('\n这里是测试会话，四柱已由测试者在页面上选定。说“这个八字”“他”“她”并请求解盘时，'
+                        '默认指选定的盘，按 personal、self 路由。明确另一个人、翻译、代写、通用术语除外。'
+                        '问某年每个月的运势，reading_focus 同时选 year、month。')
+        if missing_birth:
+            routing += ('\n询问本人的运势简报、分数、宜忌、命盘、生辰核或承接自己的个人分析时，'
+                        '标记 chart_request=self 和 route=personal，即使没有可用的四柱。')
+        recent_turns = [{'role':r['role'],'content':r['content'][-650:]} for r in nearby]
+        if daily_fortune:
+            routing += ('\n另给 asks_daily_fortune 布尔值。仅当询问本人当前首页简报、今天的运势分数、今日宜与不宜，'
+                        '或承接当天本人的这份简报追问时为 true。泛问今日运势、GX 排名、其他日期、他人、翻译或无关事项填 false。'
+                        'recent 中 same_card_day 为 false 表示往日对话；不能把往日的分数或简报指代为今天的。')
+            zone = ZoneInfo(daily_fortune['timezone'])
+            for row, message in zip(recent_turns, nearby):
+                if message.get('at'):
+                    moment = instant(message['at']).astimezone(zone)
+                    row['same_card_day'] = ((moment + timedelta(hours=1)).date() ==
+                                            (card_time + timedelta(hours=1)).date())
+        routes = model_json(routing,{'question':question,'recent':recent_turns,'calendar_now':calendar_now,
+                    'profile_saved':bool(profile),'available_pillar_positions':available,
+                    'catalog':[{'id':r['id'],'chapter':r['chapter'],'scope':r['scope']} for r in catalog]},'routing')
+    route=routes.get('route')
+    subject = routes.get('chart_request')
+    text_task = (subject == 'text_task' or shape_knowledge.text_task(question)
+                 or (route == 'chat' and bool(routes.get('delivery_language'))))
+    return routes, factual, text_task
+
+
+def select_chart(question, nearby, routes, test_chart):
+    """Resolve a lab selection separately from the App account boundary."""
+    route = routes.get('route')
+    # A tester may be reading a third person's chart intentionally selected
+    # in the editor. Never relax the App's own-vs-other account boundary.
+    named = re.search(r'这.{0,9}(?:八字|8字|命盘|生辰|四柱)|这张盘|已保存的.{0,5}生辰',question)
+    topic = re.search(r'运势|流年|流月|大运|年运|性格|原生家庭|婚姻|婚恋|感情|夫妻|格局|财运|事业|子女|第一胎|哪一?年',question)
+    referring = re.search(r'他|她|这个人|此人|此命',question)
+    foreign = re.search(r'另一个|另外一|换个人|对方的(?:八字|生辰)|(?:我|他|她)的?(?:朋友|同事|家人|对象|伴侣|爸|妈|父亲|母亲|儿子|女儿|哥|弟|姐|妹|老婆|老公|丈夫|妻子)',question)
+    resume = re.search(r'之前的问题|刚才的问题|用.{0,6}已保存|按.{0,5}刚才.{0,6}(?:八字|8字|盘|生辰)',question)
+    if test_chart=='different' and (named or topic or resume or route=='personal'
+                                     or re.search(r'出生|生辰|生人|农历|阴历|八字|四柱',question)):
+        return None, '我还不能确认聊天中提到的生辰和上方测试盘是同一人。请点「调整」，选择「按出生信息排盘」或「直接填八字」并保存，再问这位的情况。原有对话会保留。'
+    if (test_chart=='selected' and (not foreign or named) and not re.search(r'不想算|不要算|不分析|不看盘',question)
+            and (resume or _ANNUAL_QUERY.fullmatch(question.strip()) or (_BY_MONTH.search(question) and (topic or _MONTH_FOLLOW.fullmatch(question.strip()))) or
+                 (topic and (named or referring)) or
+                 (named and re.search(r'分析|解读|算算|测算|看一下|看看',question)))):
+        route, subject = 'personal','self'
+        routes = dict(routes,route=route,chart_request=subject,selected_chart=True)
+        if resume and not (_YEAR_WORD.search(question) or _BY_MONTH.search(question) or _MONTH_WORD.search(question)):
+            prior = next((r['content'] for r in reversed(nearby) if r['role']=='user'
+                          and (_BY_MONTH.search(r['content']) or '运势' in r['content'])),None)
+            if prior:
+                question = prior + '（按当前选定的测试盘解读。）'
+    return routes, question
+
+
+@dataclass(frozen=True)
+class ReadingIntent:
+    route: str
+    routes: dict
+    day_lookup: bool
+    period_question: str | None
+    followup: str | None
+    mechanism: str | None
+
+
+def reading_intent(question, nearby, routes, route, subject, text_task, factual, observation_context):
+    # Recheck a challenged daily reading against this turn's observation, even
+    # when the old assistant mistakenly said only the natal chart was available.
+    day_target = None if (text_task or subject == 'other' or _PERSONAL_RESULT.search(question)
+                          or _GX_DETAIL.search(question)) else requested_flow_day(question,nearby,routes)
+    recheck = bool(day_target and ((_DAY_LOOKUP.search(question) and re.search(r'排|算|不知|没|为何|为什么',question))
+                                   or _FLOW_QUESTIONED.search(question)
+                                   or routes.get('checks_flow_day') is True))
+    if day_target:
+        previous = day_target['content']
+        focus = [k for k,expr in _NARRATIVE_PERIODS.items() if expr.search(question)]
+        if 'day' not in focus:
+            focus.append('day')
+        routes = dict(routes, reading_focus=focus)
+        if day_target.get('at') and re.search(r'今天|今日|本日', previous):
+            reference_zone = observation_zone(observation_context) or ZoneInfo('Asia/Shanghai')
+            prior_day = instant(day_target['at']).astimezone(reference_zone).date()
+            previous = re.sub(r'今天|今日|本日', prior_day.isoformat(), previous)
+    own_reading = (not text_task and subject != 'other' and
+                   ((subject == 'self' and route in ('personal', 'chat'))
+                    or _SELF_TOPIC_REQUEST.fullmatch(question.strip())
+                    or _ANNUAL_QUERY.fullmatch(question.strip())
+                    or (route=='chat' and _MONTH_FOLLOW.fullmatch(question.strip()) and
+                        (_BY_MONTH.search(question) or '流月' in question or _MONTH_WORD.search(question)) and
+                        any(r['role']=='user' and (_YEAR_WORD.search(period_text(r['content'])) or _BY_MONTH.search(r['content']))
+                            for r in nearby[-6:]))
+                    or _DAILY_READING.fullmatch(question.strip()) or day_target))
+    if own_reading:
+        route = 'personal'
+    elif route in ('personal','profile') and (text_task or subject == 'other'):
+        route = 'chat'
+    mechanism = None
+    topic = routes.get('shape_topic')
+    if (isinstance(topic,str) and topic in shape_knowledge.TOPICS and not routes.get('delivery_language')
+            and not shape_knowledge.DECLINE.search(question) and not shape_knowledge.text_task(question)
+            and not shape_knowledge.other_science_question(question)):
+        mechanism = topic
+    followup = None if recheck or text_task or subject == 'other' else result_followup(question,routes,nearby)
+    if followup == 'basis':
+        route = 'personal'
+        routes = dict(routes,reading_focus=['favorable'])
+    # A life question is not a chart reading just because it is about the user.
+    if route=='personal' and not own_reading and not followup and not factual and not (_CHART.search(question) or _GX_DETAIL.search(question)):
+        continues_chart = _FOLLOW.search(question) and any(_CHART.search(r['content']) or _GX_DETAIL.search(r['content']) for r in nearby[-2:])
+        if (not continues_chart and not any(expr.search(question) for expr in _NARRATIVE_PERIODS.values())
+                and not (routes.get('reading_focus') and any(_CHART.search(r['content']) for r in nearby[-2:]))):
+            route='chat'
+    if route not in ('chat','theory','personal','profile'):
+        route = 'theory' if _CHART.search(question) and _TERM.search(question) else 'chat'
+    return ReadingIntent(route, routes, bool(day_target and _DAY_LOOKUP.search(question)),
+                         previous if recheck else None, followup, mechanism)

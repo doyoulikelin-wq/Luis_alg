@@ -1,4 +1,5 @@
 """Synthetic fixtures exercise source and ranking boundaries without shipping private books."""
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -90,7 +91,7 @@ class TestClassicsSearch(unittest.TestCase):
         with self.assertRaises(ValueError):
             search.build_database(self.seed,self.universal,self.output)
         self.assertIn('one', search.retrieve('月令'))
-        with sqlite3.connect(self.output) as con:
+        with closing(sqlite3.connect(self.output)) as con, con:
             con.execute("UPDATE passages SET quote=? WHERE id='one'",('静默修改',))
         self.assertNotIn('one', search.retrieve('月令'))
 

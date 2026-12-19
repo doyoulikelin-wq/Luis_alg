@@ -16,6 +16,7 @@ SHARED = {
     ),
     'llm': (
         'advisory.py', 'advisory_prompts.py', 'advisory_profile.py', 'advisory_citations.py',
+        'advisory_context.py', 'advisory_routing.py', 'advisory_response.py',
         'classics.json', 'feng_shui.py', 'luck_periods.py', 'lunar_months.json',
         'reading_context.py', 'reading_notes.py', 'solar_terms.json', 'streaming.py', 'usage_meter.py',
     ),

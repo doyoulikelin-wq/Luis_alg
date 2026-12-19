@@ -4,6 +4,81 @@
 set -eu
 umask 077
 cd "$(dirname "$0")"
+# --check is offline. --code-only updates an existing service without replacing
+# secrets, units, proxy, indexes or the separately provisioned calculation packages.
+case "$#:${1-}" in
+    0:) mode=full ;;
+    1:--check) mode=check ;;
+    1:--code-only) mode=code ;;
+    *) echo "Usage: bash install.sh [--check|--code-only]" >&2; exit 2 ;;
+esac
+app=/opt/example-app
+code=(
+    server.py turn_router.py chat_images.py feng_shui.py advisory.py advisory_prompts.py advisory_profile.py
+    advisory_citations.py advisory_context.py advisory_response.py advisory_routing.py
+    storage.py identity.py user_insights.py streaming.py usage_meter.py admin_chat.py admin_view.py
+    classics_search.py chart_questions.py position_verifier.py reading_context.py reading_notes.py
+    luck_periods.py shape_context.py ripple_chat.py ripple_score.py shape_knowledge.py island_updates.py
+    lab_birth.py dao_compute.py dao_context.py dao_dialogue.py dao_feedback.py dao_gx.py dao_store.py
+    dao_voice.py dao_yang.py lundao_pair.py dao.css dao.js dao_voice.js lab_api.py lab_store.py
+    lab.html lab.css lab.js materials.py material_preview.py material_works.py materials.css materials.js
+)
+data=(classics.json solar_terms.json lunar_months.json shape_knowledge.json birth-regions.json
+      birth-world.json Birthplace-LICENSE.txt material_works.json)
+python=/usr/bin/python3
+if test "$mode" = check; then python=python3; fi
+"$python" -I -B - "${code[@]}" "${data[@]}" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+for name in sys.argv[1:]:
+    path = Path(name)
+    if not path.is_file() or path.is_symlink() or not path.stat().st_size:
+        raise SystemExit(f"Missing or invalid deployment file: {name}")
+    if path.suffix == '.py':
+        compile(path.read_bytes(), name, 'exec')
+    elif path.suffix == '.json':
+        json.loads(path.read_bytes())
+PYTHON
+if test "$mode" = check; then
+    printf '%s\n' "${code[@]}" "${data[@]}"
+    exit 0
+fi
+
+install_code() {
+    install -m 0644 "${code[@]}" "$app/"
+}
+
+restart_and_check() {
+    systemctl restart guigui.service
+    for attempt in {1..20}; do if curl -fsS --max-time 2 http://127.0.0.1:8080/guigui/api/v1/health >/dev/null 2>&1; then break; fi; sleep .5; done
+    curl -fsS --max-time 5 http://127.0.0.1:8080/guigui/api/v1/health >/dev/null
+    for lab_path in /guiguillm/ /guiguillm/lab.js /guiguillm/lab.css /guiguillm/dao.css /guiguillm/dao.js /guiguillm/dao_voice.js /guiguillm/materials.js /guiguillm/materials.css; do
+        curl -fsS --max-time 5 "http://127.0.0.1:8080$lab_path" >/dev/null
+    done
+}
+
+if test "$mode" = code; then
+    systemctl is-active --quiet guigui.service
+    # Do not deploy an exported placeholder over the private registration policy.
+    owner=$(grep '^OWNER =' identity.py)
+    if test "$owner" != "$(grep '^OWNER =' "$app/identity.py")"; then
+        echo "Registration policy differs. Check private deployment settings." >&2
+        exit 1
+    fi
+    for source in dao_voice.py "${data[@]}"; do
+        if ! cmp -s "$source" "$app/$source"; then
+            echo "Changed data or voice module: $source. Use a full deployment with matching dependencies." >&2
+            exit 1
+        fi
+    done
+    install_code
+    restart_and_check
+    systemctl is-active guigui.service
+    exit 0
+fi
+
 if test ! -s dao.sha256; then
     echo "Stage both calculation packages with tools/prepare_dao.py first." >&2
     exit 1
@@ -35,13 +110,8 @@ fi
     --universal "$knowledge/universal_sources.json" "${corpus_args[@]}" --output classics.sqlite3
 install -o root -g guigui -m 0640 classics.sqlite3 /etc/example-app/.classics.next
 mv -f /etc/example-app/.classics.next /etc/example-app/classics.sqlite3
-for source in server.py chat_images.py advisory.py advisory_prompts.py advisory_profile.py advisory_citations.py storage.py identity.py user_insights.py streaming.py usage_meter.py admin_chat.py admin_view.py classics_search.py classics.json \
-    chart_questions.py position_verifier.py reading_context.py reading_notes.py luck_periods.py solar_terms.json lunar_months.json shape_context.py ripple_chat.py ripple_score.py feng_shui.py shape_knowledge.py shape_knowledge.json \
-    lab_birth.py birth-regions.json birth-world.json Birthplace-LICENSE.txt \
-    dao_compute.py dao_context.py dao_dialogue.py dao_feedback.py dao_gx.py dao_store.py dao_voice.py dao_yang.py lundao_pair.py dao.css dao.js dao_voice.js \
-    lab_api.py lab_store.py lab.html lab.css lab.js materials.py material_preview.py material_works.py material_works.json materials.css materials.js; do
-    install -m 0644 "$source" "/opt/example-app/$source"
-done
+install_code
+install -m 0644 "${data[@]}" "$app/"
 while read -r digest item; do
     install -D -m 0640 -o root -g guigui "$item" "/opt/example-app/$item"
 done < dao.sha256
@@ -49,7 +119,6 @@ done < dao.sha256
 if test -s voice-deps.tar; then
     bash ./install-asr.sh
 fi
-install -m 0644 island_updates.py /opt/example-app/island_updates.py
 for unit in guigui-island.service guigui-island.timer; do install -m 0644 "$unit" "/etc/systemd/system/$unit"; done
 install -o root -g guigui -m 0640 model.secret /etc/example-app/provider.key
 install -o root -g guigui -m 0640 /etc/example-gateway/access.token /etc/example-app/gateway.token
@@ -64,12 +133,7 @@ install -m 0644 guigui.service /etc/systemd/system/guigui.service
 systemctl daemon-reload
 systemctl enable --now guigui-island.timer
 systemctl enable --now guigui.service
-systemctl restart guigui.service
-for attempt in {1..20}; do if curl -fsS --max-time 2 http://127.0.0.1:8080/guigui/api/v1/health >/dev/null 2>&1; then break; fi; sleep .5; done
-curl -fsS --max-time 5 http://127.0.0.1:8080/guigui/api/v1/health >/dev/null
-for lab_path in /guiguillm/ /guiguillm/lab.js /guiguillm/lab.css /guiguillm/dao.css /guiguillm/dao.js /guiguillm/dao_voice.js /guiguillm/materials.js /guiguillm/materials.css; do
-    curl -fsS --max-time 5 "http://127.0.0.1:8080$lab_path" >/dev/null
-done
+restart_and_check
 route=/etc/nginx/conf.d/example-app.conf
 if test -e "$route"; then cp -p "$route" prior-route.conf; fi
 install -m 0644 guigui.conf "$route"

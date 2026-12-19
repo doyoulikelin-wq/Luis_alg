@@ -17,4 +17,11 @@ jobs:
         with:
           node-version: '22'
       - run: python3 -B tools/check_public.py
-      - run: python3 -B verify.py
+      - uses: actions/checkout@v4
+        with:
+          repository: doyoulikelin-wq/Luis_ios
+          ref: main
+          path: Luis_ios
+          persist-credentials: false
+          sparse-checkout: Guigui/Shape/Resources
+      - run: GUIGUI_IOS="$GITHUB_WORKSPACE/Luis_ios/Guigui" python3 -B verify.py

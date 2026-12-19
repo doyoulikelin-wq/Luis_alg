@@ -26,12 +26,11 @@ import materials
 import user_insights
 import admin_chat
 import chat_images
-import feng_shui
 import admin_view
 import usage_meter
 import shape_context
 import ripple_chat
-import shape_knowledge
+import turn_router
 import storage as db
 import streaming
 from storage import Fault
@@ -41,7 +40,10 @@ ADMIN_PATH = PREFIX + '/admin'
 REPORT_COOKIE = '__Secure-guigui_report'
 ID=r'[0-9a-fA-F-]{36}'
 LOCKS=[threading.Lock() for _ in range(67)]
-SLOTS=threading.BoundedSemaphore(8)
+# App and research share one provider budget. Keep two slots available to the App.
+MODEL_LIMIT = 8
+SLOTS = threading.BoundedSemaphore(MODEL_LIMIT)
+LAB_SLOTS = threading.BoundedSemaphore(MODEL_LIMIT - 2)
 AUTH_SLOTS=threading.BoundedSemaphore(3)
 RATE_LOCK=threading.Lock(); ATTEMPTS={}
 
@@ -180,32 +182,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     profile.pop('pillars',None)
                     if profile.get('date_known') is False:
                         for key in ('calendar','year','month','day','leap_month'):profile.pop(key,None)
-                captured = None
-                if ripple_chat.is_card(requested_shape):
-                    captured = ripple_chat.validate(requested_shape,profile,revision)
-                    shape = requested_shape
-                else:
-                    shape = shape_context.validate(requested_shape,profile,revision) if requested_shape is not None else None
-                last_layout = db.last_feng_shui(con, thread)
-                feng = feng_shui.select(question, last_layout) or bool(
-                    image and last_layout and question == chat_images.DEFAULT_QUESTION)
-                reading = None if image or feng else ripple_chat.select(
-                    con, thread, question, profile, revision, missing, body.get('observation_context'), shape, captured,
-                    removed='shape_context' in body and shape is None)
-                selected = None if captured else shape
-                if not missing and 'shape_context' not in body and shape_context.refers_to_history(question):
-                    previous = db.prior_shape(con,thread,revision)
-                    if not ripple_chat.is_card(previous):
-                        selected = previous
-                read_shape=(not shape_knowledge.text_task(question) and not shape_knowledge.other_science_question(question)
-                            and shape_context.asks_reading(question,selected))
-                topic=None if read_shape and shape_context.personal_detail(question,selected) else shape_knowledge.classify(
-                    question, previous_mechanism=db.last_mechanism(con,thread),
-                    in_shape_context=shape_context.asks_about_model(question,selected),
-                    personal_reading=read_shape and selected is not None)
-                if image or reading or feng:
-                    # These readings do not use the orbit inspector or its quota.
-                    topic, read_shape = None, False
+                shape, captured = turn_router.validate_attachment(requested_shape, profile, revision)
+                route = turn_router.select(con, thread, question, profile, revision, missing, body, shape, captured)
                 now=db.stamp();uid=prior[0]['id'] if prior else str(uuid.uuid4())
                 if not prior:
                     con.execute("INSERT INTO messages VALUES (?,?,?,'user',?,'[]',?)",(uid,thread,client,question,now))
@@ -243,51 +221,30 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 options['on_progress']=progress
                 progress('understanding')
             detail = None
-            if image and not feng:
-                context=db.memory(con,acct,thread,question,uid)
+            if not route.local:
                 with streaming.request_scope(stream):
-                    text = chat_images.answer(question, body['image_jpeg'], context, profile, shape, options.get('on_delta'))
-                citations = []
-            elif reading:
-                context = db.memory(con,acct,thread,question,uid)
-                with streaming.request_scope(stream):
-                    text,citations = ripple_chat.answer(
-                        question,context,reading,missing,options.get('on_delta'),options.get('on_progress'))
-            elif not topic and not read_shape:
-                context=db.memory(con,acct,thread,question,uid)
-                with streaming.request_scope(stream):
-                    if feng and (image or not feng_shui.text_agreement(context)):
-                        text = feng_shui.Request()
-                    else:
-                        text,citations=advisory.answer(question,context,profile,None if missing else body.get('analysis_input'),**options)
-                    if isinstance(text, shape_knowledge.MechanismRequest):
-                        topic=text.topic
-                    elif isinstance(text, feng_shui.Request):
-                        text,citations,detail = feng_shui.answer(question,context,image=body.get('image_jpeg'),
-                                                                 on_progress=options.get('on_progress'))
+                    route, text, citations, detail = turn_router.generate(route, question, profile, body, options)
             if stream is not None:
                 stream.check_connection()
             with con:
                 con.execute('BEGIN IMMEDIATE')
                 check_snapshot()
-                if topic:
-                    con.execute('INSERT INTO shape_turns(user_message,mechanism_topic) VALUES(?,?) '
-                                'ON CONFLICT(user_message) DO UPDATE SET mechanism_topic=excluded.mechanism_topic',(uid,topic))
-                    if db.count_shape_answer(con,acct):
-                        text=shape_knowledge.explain(topic,question,version=selected.get('version') if selected else None)
-                    else:
-                        text='关于「命的形状」背后的算法，我们今天先聊到这里，明天可以接着聊。你的个人星图和其他问题，现在仍然可以问我。'
-                    citations=[]
-                elif read_shape:
-                    text=advisory.birth_notice(missing) if missing else shape_context.describe(question,selected,profile)
-                    citations=[]
+                if route.local:
+                    quota_allowed = True
+                    if route.kind == 'mechanism':
+                        con.execute('INSERT INTO shape_turns(user_message,mechanism_topic) VALUES(?,?) '
+                                    'ON CONFLICT(user_message) DO UPDATE SET mechanism_topic=excluded.mechanism_topic',
+                                    (uid, route.topic))
+                        quota_allowed = db.count_shape_answer(con, acct)
+                    text = turn_router.local_answer(route, question, profile, missing, quota_allowed=quota_allowed)
+                    citations = []
                 now=db.stamp();aid=str(uuid.uuid4());con.execute("INSERT INTO messages VALUES (?,?,?,'assistant',?,?,?)",(aid,thread,client,text,json.dumps(citations,ensure_ascii=False),now))
-                ripple_chat.remember(con,aid,revision,reading)
+                ripple_chat.remember(con,aid,revision,route.reading)
                 db.save_detail(con,aid,detail)
                 con.execute('UPDATE conversations SET updated_at=? WHERE id=? AND account=?',(now,thread,acct))
                 admin_chat.finish_attempt(con, attempt, 'completed', time.monotonic()-started, meter.summary())
                 both=db.turn_messages(con,thread,client)
-            if stream is not None and (topic or read_shape or detail):
+            if stream is not None and (route.local or detail):
                 # The quota and answer are now durable; a retry replays this exact result.
                 attempt=None
                 stream.event('delta',{'text':text})
@@ -556,7 +513,7 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch(self,con):
         parts=urlsplit(self.path); path=parts.path; verb=self.command
         if path == '/guiguillm' or path.startswith('/guiguillm/'):
-            return lab_api.route(self, con, parts, rate=rate, auth_capacity=auth_capacity, model_capacity=gated)
+            return lab_api.route(self, con, parts, rate=rate, auth_capacity=auth_capacity, model_capacity=lab_capacity)
         if not path.startswith(PREFIX+'/'):raise Fault(404,'not_found','未找到接口。')
         path=path[len(PREFIX):]
         if path.startswith('/admin/'):
@@ -720,6 +677,17 @@ def gated():
     if not SLOTS.acquire(blocking=False):raise Fault(429,'busy','服务正在处理其他请求，请稍后重试。')
     try:yield
     finally:SLOTS.release()
+
+
+@contextlib.contextmanager
+def lab_capacity():
+    if not LAB_SLOTS.acquire(blocking=False):
+        raise Fault(429, 'busy', '测试请求较多，请稍后重试。')
+    try:
+        with gated():
+            yield
+    finally:
+        LAB_SLOTS.release()
 
 
 if __name__=='__main__':
