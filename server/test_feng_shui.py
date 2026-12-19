@@ -14,10 +14,12 @@ from test_chat_images import BLACK
 
 
 QUESTION = '入户门正对阳台，风水上需要装屏风吗？'
-SHORT = '不一定要装屏风，先看门口能否直视卧室。'
-DETAIL = SHORT + '\n\n先站在门外确认视线，再看实际进出路线。遮挡时也要留出通道。'
+SHORT = '过道窄，先别装屏风。真有直风再试试阳台的帘子。'
+ENTRY = '既辨门时更辨路，内路外路须兼顾'
+DETAIL = SHORT + '\n\n《阳宅指南》“' + ENTRY + '”讲的是门内外的通路。'
 READING = {'detail': DETAIL, 'source_ids': ['entry', 'path', 'entry', 'fabricated', 'origin']}
-SOURCES = [{'book':'阳宅指南', 'chapter':'第五开门引路诀'}, {'book':'癸癸风水规则', 'chapter':'入口与通行'}]
+SOURCES = [{'book':'阳宅指南', 'chapter':'第五开门引路诀', 'source_kind':'classic', 'quote':ENTRY},
+           {'book':'癸癸风水规则', 'chapter':'入口与通行', 'source_kind':'rule'}]
 
 
 class FengShuiTests(unittest.TestCase):
@@ -97,18 +99,79 @@ class FengShuiTests(unittest.TestCase):
         self.assertNotIn('detail', reply)
         self.assertEqual(model.call_args_list[0].args[2], 'routing')
 
+    def test_plain_summary_and_conditional_limit(self):
+        for n in (50,51,99,100):
+            original = '字' * (n-1) + '。'
+            with patch.object(advisory, 'model_json', return_value={'summary':original}):
+                self.assertEqual(feng_shui.summarize(DETAIL), original)
+        with patch.object(advisory, 'model_json', return_value={'summary':'先试靠墙；仍晃眼就换。'}):
+            self.assertEqual(feng_shui.summarize(DETAIL), '先试靠墙。仍晃眼就换。')
+
     def test_limit_and_summary_failure_never_discard_detail(self):
-        for response, expected in [({'summary':'字'*49+'。'}, '字'*49+'。'), ({'summary':'字'*51}, SHORT),
-                                   ({'summary':' '}, SHORT), (storage.Fault(502,'model_response','中断'), SHORT)]:
+        for response in ({'summary':'字'*101}, {'summary':' '}, storage.Fault(502,'model_response','中断')):
             with patch.object(advisory, 'model_json', side_effect=[READING, response]) as model:
                 result = feng_shui.answer(QUESTION,{})
-                self.assertEqual(result,(expected,SOURCES,DETAIL))
+                self.assertEqual(result,(SHORT,SOURCES,DETAIL))
                 self.assertEqual(model.call_count,2)
-        with patch.object(advisory, 'model_json', side_effect=[{'detail':'字'*72}, {}]):
+        with patch.object(advisory, 'model_json', side_effect=[{'detail':'字'*120}, {}]):
             short, refs, detail = feng_shui.answer('看看风水',{})
-            self.assertLessEqual(len(short),50)
-            self.assertEqual(refs,[{'book':'癸癸风水规则','chapter':'场景核对'}])
-            self.assertEqual(detail, '字'*72)
+            self.assertLessEqual(len(short),100)
+            self.assertIn('详细分析', short)
+            self.assertEqual(refs,[{'book':'癸癸风水规则','chapter':'场景核对','source_kind':'rule'}])
+            self.assertEqual(detail, '字'*120)
+        with patch.object(advisory, 'model_json', return_value={}):
+            self.assertEqual(feng_shui.summarize(SHORT + '字'*120), SHORT)
+
+    def test_citations_follow_the_subject_and_point_of_use(self):
+        recent = [dict(role='user',content=QUESTION),dict(role='assistant',content=DETAIL)]
+        for q, expected in [
+                ('选工位，背靠走廊还是靠墙？', {'seat'}),
+                ('工位能看到大门，午后屏幕反光。', {'seat','desk'}),
+                ('那床头呢？', {'rest'}),
+                ('卧室有镜子正对床，躺下看得到自己。', {'mirror'}),
+                ('卧室的窗外有路灯。', {'rest','lamp'}),
+                ('门外是走廊呢？', {'path','entry'}),
+                ('财位在哪？', {'bearing'}),
+                ('罗盘上的二十四山如何分方位？', {'bearing','axis'}),
+                ('风水一词的由来？', {'origin','burial'})]:
+            with self.subTest(q=q):
+                self.assertEqual(set(feng_shui.matched_rules(q,recent)), expected)
+        self.assertEqual(set(feng_shui.matched_rules('下午又晃眼了。',
+            [dict(role='user',content='我的工位背对走廊。')])), {'seat','desk'})
+
+    def test_book_requires_verified_match_and_excerpt(self):
+        q = '工位背靠墙，但电脑反光，选哪边？'
+        rules = feng_shui.matched_rules(q,[])
+        answer = '转一下屏幕再选。'
+        ids = ['entry','desk','desk','seat','invented']
+        for bad in ('', '《阳宅指南》“' + ENTRY + '”讲的是通路。',
+                    '《长物志》“背墙必得贵人”。', '《长物志》要求一概朝东。',
+                    '《阳宅指南》“古人置研俱在左，以墨光不闪眼”。'):
+            with self.subTest(bad=bad):
+                detail, refs = feng_shui.reviewed_answer(dict(detail=answer+bad,source_ids=ids),rules,q)
+                self.assertEqual(detail,answer)
+                self.assertEqual(refs,[dict(book='癸癸风水规则',chapter='座位与靠背',source_kind='rule')])
+        quote = '古人置研俱在左，以墨光不闪眼'
+        text = answer + '《长物志》“' + quote + '”讲的是放砚台时避开反光。'
+        detail, refs = feng_shui.reviewed_answer(dict(detail=text,source_ids=ids),rules,q)
+        self.assertEqual(detail,text)
+        self.assertEqual([r['book'] for r in refs],['长物志','癸癸风水规则'])
+        self.assertEqual(refs[0]['quote'],quote)
+        # The final verified quotation can end the message without punctuation.
+        last = answer + '《长物志》“' + quote + '”'
+        self.assertEqual(feng_shui.reviewed_answer(dict(detail=last,source_ids=ids), rules,q), (last,refs))
+
+    def test_mirror_does_not_use_cabinet_as_entrance_or_treat_app_rule_as_book(self):
+        q = '衣柜镜子正对床，柜门挪不了。'
+        rules = feng_shui.matched_rules(q,[])
+        self.assertEqual(set(rules),{'mirror'})
+        self.assertNotIn('book',rules['mirror'])
+        # The entire invented self-quotation must go, including a second sentence
+        # inside the closing punctuation.
+        text = '先拿布遮一晚。按《癸癸风水规则》“第一句。第二句。”请遵循。睡得更踏实才考虑装帘。'
+        detail, refs = feng_shui.reviewed_answer(dict(detail=text,source_ids=['mirror','entry']),rules,q)
+        self.assertEqual(detail,'先拿布遮一晚。睡得更踏实才考虑装帘。')
+        self.assertEqual(refs,[dict(book='癸癸风水规则',chapter='镜面与床位',source_kind='rule')])
 
     def test_failed_analysis_is_retryable_without_half_answer(self):
         with patch.object(advisory, 'model_json', side_effect=[{'detail':' '}, READING, {'summary':SHORT}]) as model:

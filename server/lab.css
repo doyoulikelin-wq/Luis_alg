@@ -70,10 +70,12 @@ select{max-width:100%;border:1px solid #c8d3cb;border-radius:6px;background:#fff
 .annotate-btn{font-size:11px;min-height:22px;opacity:.72}
 .message-text,.comment-body,.excerpt{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
 .message-text{line-height:1.75;font-size:14px}
-.answer-sources{margin-top:6px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.answer-sources{margin-top:6px;color:var(--muted);font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+.answer-sources .source-title{margin-top:6px}
+.answer-sources .source-quote{padding-left:6px;color:var(--ink)}
 .answer-analysis{margin-top:6px;font-size:14px;line-height:1.75}
-.answer-analysis summary{cursor:pointer;color:var(--brand);font-size:13px;font-weight:600}
-.answer-analysis div{margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere}
+.answer-sources summary,.answer-analysis summary{cursor:pointer;color:var(--brand);font-size:13px;font-weight:600}
+.answer-analysis>div{margin-top:8px;padding:12px 14px;border:1px solid #9fb4a9;border-radius:12px;background:var(--paper);white-space:pre-wrap;overflow-wrap:anywhere}
 .message-text mark{background:var(--warm);color:inherit;border-bottom:1px solid #d99e4a;padding:0}
 .marker{font:700 10px/1 system-ui;color:#875420;background:#ffe9ad;border:1px solid #dfbb6e;border-radius:4px;vertical-align:super;padding:2px 3px;margin:0 1px;user-select:none}
 .marker:before{content:attr(data-number)}

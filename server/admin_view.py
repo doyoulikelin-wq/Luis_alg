@@ -39,6 +39,7 @@ button {border:1px solid var(--green);background:var(--green);color:white;cursor
 .message {margin:12px 0;border-left:3px solid #82998c;padding-left:12px}
 .message p {white-space:pre-wrap;unicode-bidi:plaintext}
 .message.assistant {border-color:#267653}
+.message details>p {margin-top:8px;padding:12px 14px;border:1px solid #9fb4a9;border-radius:12px;background:#f5f7f4}
 .attempt {border-top:1px solid var(--line);padding:10px 0 0;margin:10px 0 0}
 dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:5px 16px;margin:6px 0}
 dd,code,time {font-variant-numeric:tabular-nums} code {overflow-wrap:anywhere}
