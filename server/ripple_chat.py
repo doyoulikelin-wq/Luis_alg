@@ -5,6 +5,7 @@ import re
 from zoneinfo import ZoneInfo
 
 import advisory
+import advisory_days
 import reading_context
 import ripple_score
 import shape_context as shape
@@ -84,7 +85,9 @@ class Reading:
 
 def select(con, thread, question, profile, revision, missing, context, attachment, captured, removed):
     """A fresh selection is authoritative. A short reply follows the last actual reading."""
-    if shape_knowledge.text_task(question) or _SKIP.search(question):
+    if (shape_knowledge.text_task(question) or _SKIP.search(question)
+            or re.search(r'万年历|黄历|日柱排不出|排出.{0,8}流日', question)
+            or advisory_days.other_date_mentioned(question)):
         return None
     direct = bool(_TOPIC.search(question))
     pointer = bool(_LINK.fullmatch(question) or _POINTER.search(question))

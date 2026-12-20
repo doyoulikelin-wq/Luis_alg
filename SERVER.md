@@ -2,6 +2,12 @@
 
 [离线测试说明](#如何复核和更新) · [作品与卷页索引](materials/INDEX.md) · [App](https://github.com/doyoulikelin-wq/Luis_ios/tree/main/Guigui) · [服务接口和部署](server/README.md)
 
+## App 续答、当前城市与未来流日
+
+[流式接口](server/README.md)按账号、会话和消息标识区分断线续答与主动取消。用[流式测试](server/test_streaming.py)复查断线、重试、取消和不填写出生日期时的连续提问。
+
+[城市时辰](server/city_reading.py)按用户所选城市的时区排十二时辰。[流日问答](server/advisory_days.py)按日期重算干支与本命关系，模型只补充对应日期的解读。黄历查表用十二个月支和六十日柱组合，由 [生成器](server/build_lunar_months.js)的 `--almanac` 模式从 App 的 lunar 1.7.7 生成，保留源文件摘要及 MIT 许可。运行 `GUIGUI_IOS=../Luis_ios/Guigui python3 -B verify.py` 核对跨端历法、黄历表和问答回归。
+
 ## App 与测试台的专业短答
 
 [问答路由](server/turn_router.py)根据本轮实际解读分支区分日常对话和专业答复。个人命盘、财运、流年流月、清与动静等需要模型解读的长答先保留核对后的全文，再单独提炼结论。优先 50 字以内，最多 100 字。出现未核实的干支、成数或新增引文等时改用原文完整句，无法截取完整句时引导展开全文。本地命盘与历法对比直接使用原文，不为摘录另调模型。

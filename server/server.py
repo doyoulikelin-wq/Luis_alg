@@ -39,7 +39,10 @@ PREFIX='/guigui/api/v1'
 ADMIN_PATH = PREFIX + '/admin'
 REPORT_COOKIE = '__Secure-guigui_report'
 ID=r'[0-9a-fA-F-]{36}'
+CLIENT_ID = r'[a-zA-Z0-9._:-]{1,80}'
 LOCKS=[threading.Lock() for _ in range(67)]
+BACKGROUND_LOCK = threading.Lock()
+BACKGROUND_TURNS = {}
 # App and research share one provider budget. Keep two slots available to the App.
 MODEL_LIMIT = 8
 SLOTS = threading.BoundedSemaphore(MODEL_LIMIT)
@@ -141,6 +144,10 @@ def current_daily_fortune(value, observation, received):
     return dict(value, observed_at=local.isoformat())
 
 
+def conversation_busy():
+    return Fault(409,'conversation_busy','癸癸正在回复这段对话，请稍后重试。')
+
+
 def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
     started = time.monotonic()
     started_at = db.stamp()
@@ -151,9 +158,11 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
     else:
         question = required(body, 'content', 6000).strip()
     client=required(body,'client_id',80)
-    if not re.fullmatch(r'[a-zA-Z0-9._:-]{1,80}',client):raise Fault(400,'invalid_client_id','发送标识无效。')
+    if not re.fullmatch(CLIENT_ID,client):raise Fault(400,'invalid_client_id','发送标识无效。')
+    background = stream is not None and body.get('continue_in_background') is True
+    turn_key = (acct, thread)
     lock=LOCKS[int(hashlib.sha256(thread.encode()).hexdigest(),16)%len(LOCKS)]
-    if not lock.acquire(timeout=2):raise Fault(409,'conversation_busy','癸癸正在回复这段对话，请稍后重试。')
+    if not lock.acquire(timeout=2):raise conversation_busy()
     attempt = None
     with usage_meter.capture_usage() as meter:
         try:
@@ -171,6 +180,10 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                               or db.as_message(prior[0]).get('shape_context') != requested_shape):
                     raise Fault(409,'id_conflict','请为新内容使用新的发送标识。')
                 if len(prior)==2:return {'user_message':db.as_message(prior[0]),'message':db.as_message(prior[1])}
+                if background:
+                    stream.continue_in_background = True
+                    with BACKGROUND_LOCK:
+                        BACKGROUND_TURNS[turn_key] = (client, stream)
                 if 'profile_revision' in body and body['profile_revision'] != profile_revision(account['profile']):
                     raise Fault(409,'profile_changed','生辰资料刚刚更新，请刷新后重试。')
                 profile=json.loads(account['profile']) if account['profile'] else None
@@ -245,6 +258,12 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 con.execute('UPDATE conversations SET updated_at=? WHERE id=? AND account=?',(now,thread,acct))
                 admin_chat.finish_attempt(con, attempt, 'completed', time.monotonic()-started, meter.summary())
                 both=db.turn_messages(con,thread,client)
+                if background:
+                    # Stop and commit claim the same entry. If stop won, roll back the
+                    # whole reply, including any quota and detail, before releasing the lock.
+                    with BACKGROUND_LOCK:
+                        if BACKGROUND_TURNS.pop(turn_key, None) is None:
+                            raise PeerClosed()
             if stream is not None and (route.local or detail):
                 # The quota and answer are now durable; a retry replays this exact result.
                 attempt=None
@@ -255,10 +274,15 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 disconnected = isinstance(exc, (PeerClosed, BrokenPipeError, ConnectionResetError))
                 status = 'disconnected' if disconnected else 'failed'
                 code = exc.code if isinstance(exc, Fault) else ('peer_closed' if disconnected else 'internal_error')
+                if background and stream.cancelled:
+                    status, code = 'disconnected', 'cancelled'
                 with con:
                     admin_chat.finish_attempt(con, attempt, status, time.monotonic()-started, meter.summary(), code)
             raise
         finally:
+            if background:
+                with BACKGROUND_LOCK:
+                    BACKGROUND_TURNS.pop(turn_key, None)
             lock.release()
 
 
@@ -272,6 +296,8 @@ class TurnStream:
         self.handler = handler
         self.started = False
         self.closed = threading.Event()
+        self.continue_in_background = False
+        self.cancelled = False
         self.write_lock = threading.Lock()
         self.upstream_lock = threading.Lock()
         self.upstream = None
@@ -288,27 +314,34 @@ class TurnStream:
         h.send_header('X-Accel-Buffering', 'no')
         h.send_header('X-Content-Type-Options', 'nosniff')
         h.send_header('Connection', 'close')
-        h.end_headers()
         self.started = True
+        try:
+            h.end_headers()
+        except OSError:
+            self._disconnect()
+            return
         self.event('start', {'client_id': client_id})
         threading.Thread(target=self._keepalive, daemon=True).start()
 
     def check_connection(self):
+        if self.cancelled:
+            raise PeerClosed()
+        if self.closed.is_set():
+            return False
         sock = self.handler.connection
         try:
-            if not self.closed.is_set() and not (
-                    select.select([sock], [], [], 0)[0] and not sock.recv(1, socket.MSG_PEEK)):
-                return
+            if not (select.select([sock], [], [], 0)[0] and not sock.recv(1, socket.MSG_PEEK)):
+                return True
         except (OSError, ValueError):
             pass
         self._disconnect()
-        raise PeerClosed()
+        return False
 
     def watch_upstream(self, sock):
         # A duplicate descriptor can interrupt reads even after urllib hands its socket
         # to HTTPResponse. It is released at the end of this turn or when the next call starts.
         with self.upstream_lock:
-            if self.closed.is_set():
+            if self.cancelled:
                 raise PeerClosed()
             if self.upstream is not None:self.upstream.close()
             self.upstream = socket.socket(fileno=os.dup(sock.fileno()))
@@ -320,21 +353,29 @@ class TurnStream:
                 self.upstream = None
 
     def _disconnect(self):
-        self.closed.set()
+        if self.continue_in_background:
+            self.closed.set()
+            return
+        self.cancel()
+        raise PeerClosed()
+
+    def cancel(self):
         with self.upstream_lock:
+            self.cancelled = True
+            self.closed.set()
             if self.upstream is not None:
                 with contextlib.suppress(OSError):
                     self.upstream.shutdown(socket.SHUT_RDWR)
 
     def _write(self, data):
         with self.write_lock:
-            self.check_connection()
+            if not self.check_connection():
+                return
             try:
                 self.handler.wfile.write(data)
                 self.handler.wfile.flush()
             except OSError:
                 self._disconnect()
-                raise PeerClosed() from None
 
     def event(self, event, payload):
         text = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
@@ -624,11 +665,29 @@ class Handler(BaseHTTPRequestHandler):
                 con.execute('DELETE FROM conversations WHERE id=? AND account=?',(deletion[1],acct))
                 con.execute('INSERT INTO archive_versions VALUES(?,1) ON CONFLICT(account) DO UPDATE SET revision=revision+1',(acct,))
             return {'ok':True}
+        cancel = re.fullmatch(r'/conversations/('+ID+r')/messages/('+CLIENT_ID+r')/cancel',path)
+        if verb == 'POST' and cancel:
+            thread, client = cancel.groups()
+            db.own_thread(con,acct,thread)
+            if body:
+                raise Fault(400,'invalid_body','停止回复无需附加内容。')
+            key = (acct, thread)
+            with BACKGROUND_LOCK:
+                active = BACKGROUND_TURNS.get(key)
+                cancelled = active is not None and active[0] == client
+                if cancelled:
+                    del BACKGROUND_TURNS[key]
+                    active[1].cancel()
+            return {'ok':True, 'cancelled':cancelled}
         match=re.fullmatch(r'/conversations/('+ID+r')/messages',path)
         if match:
             thread=match.group(1);db.own_thread(con,acct,thread)
             if verb=='GET':return {'messages':[db.as_message(r) for r in db.turn_messages(con,thread)]}
             if verb=='POST':
+                # Reconnecting to an active turn needs no additional model slot.
+                with BACKGROUND_LOCK:
+                    if (acct, thread) in BACKGROUND_TURNS:
+                        raise conversation_busy()
                 ip=admin_chat.source_ip(self.client_address[0],self.headers)
                 with gated():
                     if not accepts_stream(self.headers.get('Accept')):

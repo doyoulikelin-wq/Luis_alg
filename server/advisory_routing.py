@@ -5,6 +5,7 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 import feng_shui
+import advisory_days
 import reading_context
 import shape_knowledge
 from advisory_prompts import ROUTING
@@ -109,7 +110,9 @@ _DAY_LOOKUP = re.compile(r'干支|流日|日柱')
 def requested_flow_day(question, recent, routes):
     """Resolve the day being discussed from user turns, never from an assistant's denial."""
     def names_day(text):
+        text = advisory_days.active_text(text)
         return (_DAY_ANCHOR.search(text) and _DAY_SUBJECT.search(text)
+                and not advisory_days.OTHER_PERSON.search(text) and not shape_knowledge.text_task(text)
                 and not re.search(r'(?:出生|本命)(?:时|那天)?的?日柱|日主|日元', text))
 
     if (re.search(r'出生|本命日柱|我的日柱|日主|日元|通用算法|一般怎么|一般如何', question)

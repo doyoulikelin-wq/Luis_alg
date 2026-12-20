@@ -14,7 +14,7 @@ case "$#:${1-}" in
 esac
 app=/opt/example-app
 code=(
-    server.py turn_router.py chat_images.py feng_shui.py advisory.py advisory_prompts.py advisory_profile.py
+    server.py turn_router.py city_reading.py chat_images.py feng_shui.py advisory.py advisory_days.py almanac.py advisory_prompts.py advisory_profile.py
     advisory_citations.py advisory_context.py advisory_response.py advisory_routing.py
     storage.py identity.py user_insights.py streaming.py usage_meter.py admin_chat.py admin_view.py
     classics_search.py chart_questions.py position_verifier.py reading_context.py reading_notes.py

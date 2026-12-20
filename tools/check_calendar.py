@@ -30,9 +30,13 @@ def check_table(resources):
     # The iOS repository may use type=module. Load identical bytes as CommonJS.
     with tempfile.TemporaryDirectory() as folder:
         lunar = shutil.copyfile(resources / "lunar-1.7.7.js", Path(folder) / "lunar.cjs")
+        shutil.copyfile(resources / "lunar-MIT-LICENSE.txt", Path(folder) / "lunar-MIT-LICENSE.txt")
         rebuilt = subprocess.check_output(["node", ROOT / "server/build_solar_terms.js", lunar])
+        almanac = subprocess.check_output(["node", ROOT / "server/build_lunar_months.js", lunar, "--almanac"])
     if rebuilt != (ROOT / "server/solar_terms.json").read_bytes():
         raise SystemExit("solar_terms.json differs from the iOS lunar resource or its SHA-256")
+    if almanac != (ROOT / "server/almanac.py").read_bytes():
+        raise SystemExit("almanac.py differs from the iOS lunar resource or its license")
 
 
 def luck_cases():
@@ -114,7 +118,7 @@ def main():
     cases = list(luck_cases())
     subprocess.run(["node", "-e", COMPARE, resources], check=True,
                    input=json.dumps(dict(charts=charts, luck=cases)).encode())
-    print(f"历法通过：节气表与源文件摘要、交节 7200 点、子时及异地立春 {len(charts)-7200} 点、起运及换运 {len(cases)} 点、GX 立春分歧样例。")
+    print(f"历法通过：节气表、黄历索引与源文件摘要、交节 7200 点、子时及异地立春 {len(charts)-7200} 点、起运及换运 {len(cases)} 点、GX 立春分歧样例。")
 
 
 if __name__ == "__main__":

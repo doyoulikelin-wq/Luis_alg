@@ -25,6 +25,7 @@ if Path(__file__).parent.name == 'llm':
     sys.path.append(str(Path(__file__).resolve().parents[1] / 'server'))
 import dao_context
 import chart_questions
+import advisory_days
 from advisory_citations import CitedProse, quotation_to_verify, quote_options
 from advisory_profile import birth_notice, missing_birth_fields, model_profile, profile_answer, require_birth
 
@@ -663,7 +664,7 @@ class _PersonalReading:
 
 
 def answer(question, memory, profile, native, lookup=None, observation_context=None, on_delta=None, on_progress=None,
-           *, username=None, daily_fortune=None, missing_birth=(), test_chart=None, on_reading=None):
+           *, username=None, daily_fortune=None, missing_birth=(), test_chart=None, on_reading=None, calendar_zone=None):
     def reading_delta():
         return on_reading() if on_reading else on_delta
 
@@ -685,6 +686,31 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         question, nearby, profile, calendar_now, daily_fortune, card_time, resumed=resumed,
         test_chart=test_chart, missing_birth=missing_birth, model_json=model_json, catalog=CLASSICS,
     )
+    if not text_task and not test_chart:
+        active = advisory_days.active_text(question)
+        if (advisory_days.accessory_for_other(active)
+                or (advisory_days.other_date_mentioned(question) and advisory_days.OTHER_PERSON.search(active))):
+            routes = dict(routes, chart_request='other')
+    # A dated lookup is independent of the homepage card, live GX sample and
+    # the classifier's estimate of which calendar layers are available.
+    if (not text_task and routes.get('chart_request') != 'other' and not routes.get('delivery_language')
+            and test_chart != 'different' and not dao_context.DECLINE_CHART.search(question)):
+        day_clock = clock.astimezone(calendar_zone) if calendar_zone else clock
+        text = None if missing_birth else chart_questions.relative_day_answer(question, profile, day_clock)
+        if not text:
+            focus = routes.get('reading_focus')
+            classified = routes.get('route') == 'personal' and isinstance(focus, list) and 'day' in focus
+            dated = advisory_days.resolve(question, nearby, day_clock, classified=classified)
+            if dated:
+                text = advisory_days.answer(
+                    question, dated, None if missing_birth else profile, compose=compose,
+                    on_progress=on_progress, stream=on_delta is not None,
+                    missing_notice=birth_notice(missing_birth) if missing_birth else '')
+        if text:
+            delta = on_reading(local=True) if on_reading else on_delta
+            if delta:
+                delta(text)
+            return text, []
     if not text_task:
         if routes.get('route') == 'feng_shui':
             if not feng_shui.excluded(question):
@@ -719,7 +745,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     subject = routes.get('chart_request')
     card = None
     if (daily_fortune and routes.get('asks_daily_fortune') is True and not text_task and subject != 'other'
-            and not other_observation_day(question, card_time)):
+            and not advisory_days.other_date_mentioned(question) and not other_observation_day(question, card_time)):
         card = dict(daily_fortune, scope='personal' if profile else 'general')
         if not (routes.get('checks_flow_day') is True or
                 re.search(r'干支|流[年月日时盘]|本命|原局|命盘|八字|四柱|大运|日[柱主干支]|十神|五行|喜用', question)):
@@ -746,7 +772,6 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
             and not routes.get('delivery_language') and not missing_birth):
         direct = (chart_questions.direct_answer(question,profile)
                   or chart_questions.annual_group_answer(question,profile,clock)
-                  or chart_questions.relative_day_answer(question,profile,clock)
                   or chart_questions.current_month_answer(question,profile,clock))
         if direct:
             delta = on_reading(local=True) if on_reading else on_delta

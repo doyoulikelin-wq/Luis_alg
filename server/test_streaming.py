@@ -128,7 +128,8 @@ class StreamingTests(unittest.TestCase):
         self.token = 'test-session'
         self.cid = str(uuid.uuid4())
         self.payload = {'content': '说一句简短的话。', 'client_id': 'turn-1'}
-        with contextlib.closing(storage.conn()) as con, con:
+        self.archive = stack.enter_context(contextlib.closing(storage.conn()))
+        with self.archive as con:
             con.execute('INSERT INTO accounts(id,username,password_digest,profile) VALUES(?,?,?,NULL)', ('mine','mine','unused'))
             con.execute("INSERT INTO identity_accounts(account,username_key,role,status) VALUES('mine','mine','user','active')")
             con.execute('INSERT INTO sessions VALUES(?,?,?)', (storage.token_hash(self.token),'mine',int(time.time())+3600))
@@ -186,21 +187,20 @@ class StreamingTests(unittest.TestCase):
             return original_model_json(system, payload, purpose)
         stack.enter_context(patch.object(advisory,'model_json',side_effect=route_or_answer))
 
-    def request(self, *, payload=None, token=None, stream=True):
+    def request(self, *, payload=None, token=None, stream=True, suffix=''):
         connection = http.client.HTTPConnection(*self.api, timeout=4)
+        self.addCleanup(connection.close)
         headers = {'Authorization':'Bearer '+(self.token if token is None else token),
                    'Content-Type':'application/json',
                    'Accept':'text/event-stream' if stream else 'application/json'}
-        connection.request('POST','/guigui/api/v1/conversations/'+self.cid+'/messages',
-                           json.dumps(payload or self.payload).encode(), headers)
+        connection.request('POST','/guigui/api/v1/conversations/'+self.cid+'/messages'+suffix,
+                           json.dumps(self.payload if payload is None else payload).encode(), headers)
         response = connection.getresponse()
-        self.addCleanup(connection.close)
         self.addCleanup(response.close)
         return response
 
     def saved(self):
-        with contextlib.closing(storage.conn()) as con:
-            return [tuple(row) for row in con.execute('SELECT role,content FROM messages ORDER BY rowid')]
+        return [tuple(row) for row in self.archive.execute('SELECT role,content FROM messages ORDER BY rowid')]
 
     def save_profile(self, profile):
         with contextlib.closing(http.client.HTTPConnection(*self.api, timeout=4)) as conn:
@@ -419,13 +419,16 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual((kind,body['status'],body['error']['code']),('error',401,'session_expired'))
         self.assertEqual(len(self.saved()),1)
 
+    def disconnect(self, response):
+        response.fp.raw._sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii',1,0))
+        response.close()
+
     def test_client_disconnect_discards_partial_reply_and_releases_lock(self):
         self.responses = self.normal
         response = self.request()
         self.assertEqual(event(response)[0], 'start')
         self.assertEqual(event(response)[0], 'delta')
-        response.fp.raw._sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii',1,0))
-        response.close()
+        self.disconnect(response)
         # The initial provider is still silent and blocked. Cancellation must wake its
         # read and release the conversation, without the provider sending another token.
         self.responses = lambda: iter([packet('重试成功','stop'),'data: [DONE]\n\n'])
@@ -435,6 +438,124 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(event(retry)[1]['message']['content'],'重试成功')
         self.assertEqual(self.saved(),[('user',self.payload['content']),('assistant','重试成功')])
         self.release.set()
+
+    def background_turn(self):
+        self.payload['continue_in_background'] = True
+        self.responses = self.normal
+        response = self.request()
+        self.assertEqual(event(response)[0], 'start')
+        self.assertEqual(event(response), ('delta', {'text':'嗨，'}))
+        return response
+
+    def wait_for_attempt(self):
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            row = self.archive.execute('SELECT status,error_code FROM chat_attempts ORDER BY id DESC LIMIT 1').fetchone()
+            if row and row['status'] != 'running':
+                return tuple(row)
+            time.sleep(0.01)
+        self.fail('Turn did not finish')
+
+    def cancel(self, *, client='turn-1', token=None):
+        return self.request(payload={}, stream=False, token=token, suffix='/'+client+'/cancel')
+
+    def test_background_turn_without_birth_date_finishes_and_allows_next_message(self):
+        from test_birth_access import PROFILE
+        self.save_profile(dict(PROFILE, date_known=False))
+        self.responses = self.normal
+        self.release.set()
+        for client in ('first', 'second'):
+            response = self.request(payload=dict(self.payload, client_id=client, continue_in_background=True))
+            self.assertEqual(response.status, 200)
+            self.assertIn(b'event: done', response.read())
+            self.assertNotIn(('mine', self.cid), server.BACKGROUND_TURNS)
+        self.assertEqual([role for role, _ in self.saved()], ['user','assistant'] * 2)
+
+    def test_background_disconnect_busy_then_replay_without_second_generation(self):
+        self.disconnect(self.background_turn())
+        with contextlib.ExitStack() as full:
+            for _ in range(server.MODEL_LIMIT - 1):
+                full.enter_context(server.gated())
+            busy = self.request()
+            self.assertEqual(busy.status, 409)
+            self.assertEqual(json.load(busy)['error']['code'], 'conversation_busy')
+        self.release.set()
+        self.assertEqual(self.wait_for_attempt(), ('completed', None))
+        self.assertEqual(self.saved(), [('user',self.payload['content']), ('assistant','嗨， 我在。')])
+        replay = self.request()
+        self.assertEqual(event(replay)[0], 'start')
+        kind, done = event(replay)
+        self.assertEqual((kind, done['message']['content']), ('done','嗨， 我在。'))
+        self.assertFalse(json.load(self.cancel())['cancelled'])
+        self.assertEqual(json.load(self.request(stream=False)), done)
+        self.assertEqual(len(self.upstream_requests), 1)
+
+    def test_background_disconnect_before_headers_still_completes(self):
+        self.responses = self.normal
+        self.release.set()
+        with patch.object(server.Handler, 'end_headers', side_effect=BrokenPipeError):
+            with self.assertRaises(http.client.RemoteDisconnected):
+                self.request(payload=dict(self.payload, continue_in_background=True))
+        self.assertEqual(self.wait_for_attempt(), ('completed', None))
+        self.assertEqual(self.saved()[-1], ('assistant','嗨， 我在。'))
+
+    def test_background_cancel_checks_owner_and_interrupts_silent_upstream(self):
+        self.disconnect(self.background_turn())
+        with self.archive as con:
+            con.execute("INSERT INTO accounts(id,username,password_digest) VALUES('other','other','unused')")
+            con.execute("INSERT INTO identity_accounts(account,username_key,role,status) VALUES('other','other','user','active')")
+            con.execute('INSERT INTO sessions VALUES(?,?,?)', (storage.token_hash('other'),'other',int(time.time())+3600))
+        self.assertEqual(self.cancel(token='invalid').status, 401)
+        self.assertEqual(self.cancel(token='other').status, 404)
+        self.assertFalse(json.load(self.cancel(client='unrelated'))['cancelled'])
+        self.assertEqual(json.load(self.cancel()), {'ok':True, 'cancelled':True})
+        self.assertEqual(self.wait_for_attempt(), ('disconnected', 'cancelled'))
+        self.assertEqual(self.saved(), [('user',self.payload['content'])])
+        self.assertFalse(json.load(self.cancel())['cancelled'])
+
+    def test_background_logout_after_disconnect_prevents_commit(self):
+        self.disconnect(self.background_turn())
+        with self.archive as con:
+            con.execute('DELETE FROM sessions')
+        self.release.set()
+        self.assertEqual(self.wait_for_attempt(), ('failed','session_expired'))
+        self.assertEqual(self.saved(), [('user',self.payload['content'])])
+
+    def test_background_stop_while_connected_then_immediate_manual_retry(self):
+        live = self.background_turn()
+        self.assertTrue(json.load(self.cancel())['cancelled'])
+        # The first provider is still blocked. A manual retry may reuse the original question.
+        self.responses = lambda: iter([packet('重试完成','stop'),'data: [DONE]\n\n'])
+        retry = self.request()
+        self.assertEqual(retry.status, 200)
+        self.assertEqual(live.read(), b'')
+        self.assertEqual([event(retry)[0] for _ in range(3)], ['start','delta','done'])
+        self.assertEqual(self.saved(), [('user',self.payload['content']),('assistant','重试完成')])
+
+    def test_background_stop_before_commit_rolls_back_finished_answer(self):
+        # Give the stop request a valid token that needs no renewal write.
+        with self.archive as con:
+            con.execute('UPDATE sessions SET expires=?', (int(time.time()) + storage.TTL + 60,))
+        inserted = threading.Event()
+        resume = threading.Event()
+        save_detail = storage.save_detail
+
+        def pause_after_insert(*args, **kwargs):
+            save_detail(*args, **kwargs)
+            inserted.set()
+            resume.wait(4)
+
+        with patch.object(storage, 'save_detail', pause_after_insert):
+            live = self.background_turn()
+            self.release.set()
+            try:
+                self.assertTrue(inserted.wait(2))
+                self.assertTrue(json.load(self.cancel())['cancelled'])
+            finally:
+                resume.set()
+            self.assertNotIn(b'event: done', live.read())
+        self.assertEqual(self.wait_for_attempt(), ('disconnected', 'cancelled'))
+        self.assertEqual(self.saved(), [('user',self.payload['content'])])
 
     def test_slow_peer_has_bounded_socket_writes(self):
         with contextlib.ExitStack() as stack:

@@ -1,0 +1,228 @@
+"""Run dated lookups through the App dialogue and SQLite paths with synthetic data only."""
+from contextlib import closing
+from datetime import datetime
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+from zoneinfo import ZoneInfo
+
+import advisory
+import advisory_days
+import almanac
+import reading_context
+import server
+import storage
+from test_gx_sync import sample
+from test_ripple_chat import BIRTH, STILL
+from test_shape_chat import PROFILE
+
+
+class CalendarClock(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return datetime.fromisoformat('2026-12-20T17:04:00+08:00').astimezone(tz)
+
+
+class RequestedDays(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(advisory, 'datetime', CalendarClock))
+        self.enterContext(patch('ripple_chat.now', return_value=CalendarClock.now(ZoneInfo('UTC'))))
+        self.enterContext(patch.object(advisory, 'remote', side_effect=AssertionError('not offline')))
+        self.enterContext(patch('streaming.open_upstream', side_effect=AssertionError('not offline')))
+        self.enterContext(patch.object(advisory, 'model_json', side_effect=self.model))
+        self.enterContext(patch('streaming.model_text', side_effect=self.model))
+        self.routing = {'route':'chat', 'period_reference':'different', 'unavailable_periods':['day', 'hour']}
+        self.draft = '无法排出这几天，先去查万年历。'
+        self.payloads = []
+
+    def model(self, system, data, purpose, emit=None):
+        if purpose == 'routing':
+            return self.routing.copy()
+        self.assertEqual(purpose, 'answer')
+        self.payloads.append(data)
+        if emit is not None:
+            emit(self.draft)
+            return self.draft
+        return {'answer':self.draft}
+
+    def ask(self, question, *, recent=(), zone='Asia/Shanghai', profile=PROFILE, **kwargs):
+        return advisory.answer(question, {'current_thread':list(recent)}, profile, sample(),
+                               observation_context={'timezone':zone}, **kwargs)[0]
+
+    def test_saved_app_turns_ignore_wrong_card_and_old_replies(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(storage, 'DB', Path(folder) / 'offline.sqlite'))
+        self.enterContext(patch.object(storage, 'stamp', return_value='2026-12-20T09:04:00Z'))
+        storage.initialize()
+        con = self.enterContext(closing(storage.conn()))
+        with con:
+            con.execute("INSERT INTO accounts(id,username,password_digest,profile) VALUES('a','a','unused',?)",
+                        (json.dumps(BIRTH),))
+            con.execute("INSERT INTO identity_accounts(account,username_key,role,status) VALUES('a','a','user','active')")
+            con.execute("INSERT INTO sessions VALUES(?,?,?)", (storage.token_hash('a'), 'a', 4102444800))
+            con.execute("INSERT INTO conversations VALUES('c','a','新对话','0','0')")
+            con.execute("INSERT INTO messages VALUES('q','c','old','user','明后天运势如何？','[]',?)", (storage.stamp(),))
+            con.execute("INSERT INTO messages VALUES('a','c','old','assistant','明天没排出来，请你先去查万年历。','[]',?)",
+                        (storage.stamp(),))
+        def send(key, q):
+            stream = Mock(spec=server.TurnStream)
+            body = dict(client_id=key, content=q, shape_context=STILL,
+                        observation_context={'timezone':'Asia/Shanghai'})
+            saved = server.save_turn(con, 'a', 'a', 'c', body, stream=stream)['message']
+            self.assertEqual(saved['content'], ''.join(data['text'] for (kind, data), _ in
+                                                      stream.event.call_args_list if kind == 'delta'))
+            self.assertNotIn('排不', saved['content'])
+            self.assertNotIn('去查万年历', saved['detail'])
+            self.assertEqual(storage.as_message(storage.turn_messages(con,'c',key)[-1]), saved)
+            return saved
+
+        result = send('ten', '之后10天的流日也能排出来吗？')
+        self.assertIn('2026-12-30', result['content'])
+        days = self.payloads[-1]['chart_reading']['periods']['day']['windows']
+        self.assertEqual([row['requested_period'] for row in days], [f'2026-12-{n}' for n in range(21,31)])
+        expected = '己巳 庚午 辛未 壬申 癸酉 甲戌 乙亥 丙子 丁丑 戊寅'.split()
+        self.assertEqual([row['pillar']['ganzhi'] for row in days], expected)
+        for n, pillar in enumerate(expected, 21):
+            self.assertIn(f'2026-12-{n} {pillar}日', result['detail'])
+        self.assertEqual(result['detail'].count('以甲为日主'), 10)
+        for index, q in enumerate(('不用等到明天的话，要等到哪天？', '万年历可以直接查询吗？',
+                                   '所以可以用万年历提前算运势吗？')):
+            detail = send('r'+str(index), q)['detail']
+            self.assertIn('可以提前排', detail)
+            self.assertIn('2026-12-21 己巳日', detail)
+            self.assertIn('2026-12-30 戊寅日', detail)
+        self.assertIn('2026-12-22 庚午日', send('new', '那后天宜动还是宜静？')['detail'])
+        self.assertEqual(con.execute("SELECT count(*) FROM ripple_readings").fetchone()[0], 0)
+
+    def test_date_anchored_prose_cannot_replace_day_facts(self):
+        self.draft = ('2026-12-22 今天是戊辰日，你一定会成功。\n'
+                      '2026-12-21 合作前和对方确认好分工。\n'
+                      '2026-12-24 无关内容不能混进来。')
+        self.routing.update(route='personal', reading_focus=['hour'], asks_daily_fortune=True)
+        card = dict(observed_at='2026-12-20T17:00:00+08:00', timezone='Asia/Shanghai',
+                    day='戊辰', score=90, suitable=['散步'], avoid=['熬夜'])
+        for q in ('明后天的运势', '12月21日、22日的财运', '2026-12-21到2026-12-22的运势',
+                  '2026年12月21、22号的事业运', '明天和后天的运势'):
+            with self.subTest(q=q):
+                answer = self.ask(q, daily_fortune=card)
+                self.assertIn('2026-12-21 己巳日', answer)
+                self.assertIn('2026-12-22 庚午日', answer)
+                self.assertIn('己为劫财', answer)
+                self.assertIn('合作前和对方确认好分工', answer)
+                self.assertIn('庚为食神', answer)
+                self.assertIn('子午六冲', answer)
+                for bad in ('戊辰', '成功', '无关内容', '流时', '未排出'):
+                    self.assertNotIn(bad, answer)
+                payload = self.payloads[-1]
+                facts = payload['chart_reading']
+                self.assertEqual(set(facts['periods']), {'day'})
+                for key in ('daily_fortune', 'observation', 'unavailable_periods'):
+                    self.assertNotIn(key, payload)
+                    self.assertNotIn(key, facts)
+
+    def test_accessories_accompany_the_requested_days_only_when_wanted(self):
+        answer = self.ask('明后天运势如何，分别佩戴什么五行饰品？')
+        self.assertIn('2026-12-21 己巳日', answer)
+        self.assertIn('日干己属土', answer)
+        self.assertIn('日干庚属金', answer)
+        answer = self.ask('不要推荐五行手串，只看明天财运')
+        self.assertIn('2026-12-21 己巳日', answer)
+        self.assertNotIn('搭配', answer)
+
+    def test_public_calendar_and_missing_birth(self):
+        answer = self.ask('明后天黄历日值宜忌？', profile=None, missing_birth=('出生日期',))
+        for expected in ('执日，值神玄武', '会亲友', '忌开生坟、破土、行丧、安葬', '破日，值神司命',
+                         '宜破屋、坏垣、治病、馀事勿取', '忌移徙、入宅'):
+            self.assertIn(expected, answer)
+        self.assertNotIn('生辰', answer)
+        limited = self.ask('我后天的运势', missing_birth=('出生时分',))
+        self.assertIn('庚午日', limited)
+        self.assertIn('出生时分', limited)
+        self.assertNotIn('日主', limited)
+        self.assertFalse(self.payloads)
+
+    def test_current_city_sets_requested_day_without_changing_live_card(self):
+        local = ZoneInfo('Pacific/Honolulu')
+        self.assertIn('2026-12-20 戊辰日', self.ask('明天运势', calendar_zone=local))
+        self.assertIn('2026-12-21 己巳日', self.ask('北京时间明天运势', calendar_zone=local))
+
+    def test_local_day_zone_and_history(self):
+        for zone, expected in (('Asia/Shanghai','2026-12-21 己巳日'),
+                               ('Pacific/Honolulu','2026-12-20 戊辰日'), ('Bad/Name','2026-12-21 己巳日')):
+            self.assertIn(expected, self.ask('明日运势', zone=zone))
+        self.assertIn('2026-12-21 己巳日', self.ask('按北京时间看明天的运势', zone='Pacific/Honolulu'))
+        previous = [dict(role='user', content='明天的运势如何', at='2026-12-19T13:00:00Z'),
+                    dict(role='assistant', content='12月31日的流日没有给出')]
+        self.assertIn('2026-12-20 戊辰日', self.ask('那你到底排出来了吗？', recent=previous))
+        self.assertIn('2026-12-22 庚午日', self.ask('那后天呢？', recent=previous))
+        pair = [dict(role='user', content='明后天运势如何？')]
+        for q in ('那21号和22号呢？', '这两天的宜忌呢？', '那我的财运呢？'):
+            answer = self.ask(q, recent=pair)
+            self.assertIn('2026-12-21 己巳日', answer)
+            self.assertIn('2026-12-22 庚午日', answer)
+        self.assertIn('2026-12-20 到 2026-12-22', self.ask('我近几天的运势如何'))
+        self.assertIn('2026-12-21 到 2026-12-30', self.ask('我未来十天的运势如何'))
+        self.assertIn('2027-01-02', self.ask('12月31日至1月2日的运势'))
+
+    def test_relative_month_and_inclusive_start(self):
+        prior = [dict(role='user', content='12月18日的运势')]
+        self.assertIn('2027-01-01 庚辰日', self.ask('下个月1号的运势', recent=prior))
+        self.assertIn('2026-11-01', self.ask('上月1日的运势'))
+        self.assertIn('请核对', self.ask('下下个月30号的运势'))
+        for term in ('开始三天', '起连续三天', '起三天'):
+            with self.subTest(term=term):
+                phrase = '从明天' + term
+                self.ask(phrase + '的运势')
+                rows = self.payloads[-1]['chart_reading']['periods']['day']['windows']
+                self.assertEqual([(w['requested_period'], w['pillar']['ganzhi']) for w in rows],
+                                 [('2026-12-21','己巳'), ('2026-12-22','庚午'), ('2026-12-23','辛未')])
+                self.assertIn('2026-12-21 到 2026-12-23', self.ask(phrase, recent=prior))
+        self.assertIn('2026-12-31 到 2027-01-02', self.ask('从12月31日起三天的运势'))
+        self.assertIn('2026-12-18 到 2026-12-20', self.ask('从那天起三天的运势', recent=prior))
+        self.assertIn('想从哪天开始看', self.ask('从那天开始三天的运势'))
+        self.assertIn('想从哪天开始看', self.ask('从明后天起三天的运势'))
+
+    def test_jie_and_zi_hour(self):
+        self.ask('2028年2月4日我的运势')
+        segments = self.payloads[-1]['chart_reading']['periods']['day']['civil_window']['segments']
+        self.assertEqual([(s['year'],s['month'],s['day']) for s in segments],
+                         [('丁未','癸丑','己未'),('戊申','甲寅','己未'),('戊申','甲寅','庚申')])
+        self.assertEqual(segments[1]['starts_at'], '2028-02-04T15:31:13+08:00')
+        self.assertEqual(segments[2]['starts_at'], '2028-02-04T23:00:00+08:00')
+        self.assertTrue(all('hour' not in s for s in segments))
+        self.assertIn('己巳日乙亥时', self.ask('明天22:59的流日和流时'))
+        self.assertIn('庚午日丙子时', self.ask('明天23:00的流日和流时'))
+        for q in ('2026-12-21 23:00的干支', '明天晚上十一点流时'):
+            self.assertIn('2026-12-21 23:00 是庚午日丙子时', self.ask(q))
+        self.assertIn('请核对', self.ask('明天25:00的流日和流时'))
+        self.assertIn('请核对', self.ask('2027年2月29日的运势'))
+
+    def test_dates_in_other_tasks_do_not_supply_a_target(self):
+        clock = CalendarClock.now(ZoneInfo('Asia/Shanghai'))
+        prior = [{'role':'user','content':'明天的运势'}]
+        for q in ('翻译明后天的运势', '你说的“明天运势”是什么意思', '我朋友明天运势如何',
+                  '明天的喜用神是什么', '1999年1月2日出生，看今年运势', '后天八卦怎么排',
+                  '明天要出差', '未来十天的天气如何', '不要看明天的运势，讲个故事', '我的日柱是什么'):
+            with self.subTest(q=q):
+                self.assertIsNone(advisory_days.resolve(q, prior, clock))
+        unrelated = prior + [dict(role='user', content='换个话题吧')]
+        self.assertIsNone(advisory_days.resolve('那后天呢', unrelated, clock))
+        self.routing.update(route='personal', chart_request='self')
+        for question in ('我朋友明天的运势呢？', '帮我给老婆推荐适合她五行的手串'):
+            self.ask(question)
+            self.assertNotIn('chart_reading', self.payloads[-1])
+            self.assertNotIn('saved_profile', self.payloads[-1])
+        self.routing.update(route='personal', chart_request='other')
+        self.ask('换个盘，明天运势如何？')
+        self.assertNotIn('chart_reading', self.payloads[-1])
+        self.assertNotIn('saved_profile', self.payloads[-1])
+
+    def test_data_matches_app_calendar(self):
+        self.assertIn(reading_context._JIE['calendar_sha256'], almanac.__doc__)
+        self.assertEqual(len(almanac.DAYS), 720)
+
+
+if __name__ == '__main__':
+    unittest.main()

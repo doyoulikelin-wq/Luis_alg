@@ -32,7 +32,8 @@ ROUTING += '''本人查设置、或纠正你说某项没填，按具体字段归
 ROUTING += '''本人问“我今日运势怎么样”属于 personal，reading_focus 取 day，问当前时辰取 hour。
 按问题选择 luck / year / month / day / hour，可多选。需要看当前整个流盘时选五层。日主、出生日柱和出生时辰都是本命字段。
 用户追问为什么只能看到本命、是不是资料没填够时，结合 recent 承接刚才所问的流层，重新核对。
-问其他日子或其他时辰取 period_reference=different，unavailable_periods 给出相应层。个人喜用仍走 favorable。'''
+明后天、指定公历日期、未来若干天或追问这些日子的运势都取 day，按流日解读，黄历日值宜忌不属于风水布局。
+问其他日子或其他时辰取 period_reference=different，日期可由历法核定，不根据旧答把流日列为不可用。个人喜用仍走 favorable。'''
 
 ROUTING += '''checks_flow_day 表示本轮是否在核对对话里某天的实际日柱。用户即使说“为什么不知道干支”
 或“那你如何才能排出日干支呢”，语境若在追问今天能不能排，取 true，reading_focus 加 day。
