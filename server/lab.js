@@ -436,18 +436,18 @@ function renderMessage(turn, role, anchors) {
   if (text) {
     const body = el('div','message-text'); body.dataset.turn = turn.id; body.dataset.role = role;
     appendMarked(body,text,anchors.filter(a=>a.role === role)); area.append(body);
-    if (role === 'assistant' && turn.detail) {
-      if (turn.citations.length) {
-        const sources = el('details','answer-sources');
-        sources.append(el('summary','','出处'));
-        for (const {book, chapter, source_kind, quote} of turn.citations) {
-          const rule = source_kind === 'rule' || book === '癸癸风水规则';
-          const title = rule ? book : '《' + book + '》';
-          sources.append(el('div','source-title',[title, chapter].filter(Boolean).join(' · ')));
-          if (!rule && quote) sources.append(el('div','source-quote','「' + quote + '」'));
-        }
-        area.append(sources);
+    if (role === 'assistant' && turn.citations?.length) {
+      const sources = el('details','answer-sources');
+      sources.append(el('summary','','出处'));
+      for (const {book, chapter, source_kind, quote} of turn.citations) {
+        const rule = source_kind === 'rule' || book === '癸癸风水规则';
+        const title = rule ? book : '《' + book + '》';
+        sources.append(el('div','source-title',[title, chapter].filter(Boolean).join(' · ')));
+        if (!rule && quote) sources.append(el('div','source-quote','「' + quote + '」'));
       }
+      area.append(sources);
+    }
+    if (role === 'assistant' && turn.detail) {
       const analysis = el('details','answer-analysis');
       analysis.append(el('summary','','详细分析'), el('div','',turn.detail));
       area.append(analysis);

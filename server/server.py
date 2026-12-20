@@ -237,10 +237,11 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                                     (uid, route.topic))
                         quota_allowed = db.count_shape_answer(con, acct)
                     text = turn_router.local_answer(route, question, profile, missing, quota_allowed=quota_allowed)
+                    text, detail = turn_router.local_display(text)
                     citations = []
                 now=db.stamp();aid=str(uuid.uuid4());con.execute("INSERT INTO messages VALUES (?,?,?,'assistant',?,?,?)",(aid,thread,client,text,json.dumps(citations,ensure_ascii=False),now))
                 ripple_chat.remember(con,aid,revision,route.reading)
-                db.save_detail(con,aid,detail)
+                db.save_detail(con, aid, detail, kind='feng_shui' if route.kind == 'feng_shui' else 'professional')
                 con.execute('UPDATE conversations SET updated_at=? WHERE id=? AND account=?',(now,thread,acct))
                 admin_chat.finish_attempt(con, attempt, 'completed', time.monotonic()-started, meter.summary())
                 both=db.turn_messages(con,thread,client)

@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS ripple_readings (
  revision TEXT NOT NULL, observed_at TEXT NOT NULL, timezone TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS feng_shui_details (
  answer TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
- detail TEXT NOT NULL);
+ detail TEXT NOT NULL,
+ kind TEXT NOT NULL DEFAULT 'feng_shui' CHECK(kind IN ('feng_shui','professional')));
 CREATE TABLE IF NOT EXISTS shape_daily_usage (
  account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  local_day TEXT NOT NULL, answered INTEGER NOT NULL CHECK(answered BETWEEN 1 AND 2),
@@ -77,6 +78,12 @@ def initialize():
     with contextlib.closing(conn()) as con, con:
         con.execute('PRAGMA journal_mode=WAL')
         con.executescript(SCHEMA)
+        # All rows written before the introduction of kind were feng shui readings.
+        con.execute('BEGIN IMMEDIATE')
+        if 'kind' not in {r['name'] for r in con.execute('PRAGMA table_info(feng_shui_details)')}:
+            con.execute("ALTER TABLE feng_shui_details ADD COLUMN kind TEXT NOT NULL DEFAULT 'feng_shui' "
+                        "CHECK(kind IN ('feng_shui','professional'))")
+        con.commit()
         import identity
         import lab_store
         import materials
@@ -172,16 +179,16 @@ def turn_messages(con, thread, client=None):
     return con.execute(query+' ORDER BY m.rowid', args).fetchall()
 
 
-def save_detail(con, aid, detail):
+def save_detail(con, aid, detail, *, kind='feng_shui'):
     if detail:
-        con.execute('INSERT INTO feng_shui_details(answer,detail) VALUES(?,?)', (aid, detail))
+        con.execute('INSERT INTO feng_shui_details(answer,detail,kind) VALUES(?,?,?)', (aid, detail, kind))
 
 
 def last_feng_shui(con, thread):
-    """A later ordinary answer ends the previous feng shui topic."""
+    """Only the latest reply can carry a feng shui topic into the next turn."""
     row = con.execute("""SELECT u.content AS question, d.detail FROM messages a
         JOIN messages u ON u.conversation=a.conversation AND u.client_id=a.client_id AND u.role='user'
-        LEFT JOIN feng_shui_details d ON d.answer=a.id
+        LEFT JOIN feng_shui_details d ON d.answer=a.id AND d.kind='feng_shui'
         WHERE a.conversation=? AND a.role='assistant' ORDER BY a.rowid DESC LIMIT 1""", (thread,)).fetchone()
     return dict(row) if row and row['detail'] else None
 

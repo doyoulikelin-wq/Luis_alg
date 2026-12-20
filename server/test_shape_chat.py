@@ -62,14 +62,14 @@ class ShapeChatTests(unittest.TestCase):
             return con.execute('SELECT COALESCE(SUM(answered),0) FROM shape_daily_usage WHERE account=?',(owner,)).fetchone()[0]
 
     def test_prefill_tracks_the_attached_instant_and_channel_not_today_or_last_turn(self):
-        first = self.send(PREFILL,shape_context=NATAL)['message']['content']
+        first = self.send(PREFILL,shape_context=NATAL)['message']['detail']
         self.assertIn('己卯、丙子、戊午、戊午',first)
         self.assertIn('四柱及藏干均未见金',first)
         self.assertNotIn('流日',first)
         msg = self.send(PREFILL,shape_context=DAILY,client='day-one',
                         observation_context={'timezone':'America/New_York'},analysis_input={'samples':[]})
         self.assertEqual(msg['user_message']['shape_context'],DAILY)
-        answer = msg['message']['content']
+        answer = msg['message']['detail']
         for fact in ('2023-12-27 12:00','流日（己未）','天干「己土」','本命月干丙火生流日干己土',
                      '本命落点是火核','戊土','劫财'):
             self.assertIn(fact,answer)
@@ -79,7 +79,7 @@ class ShapeChatTests(unittest.TestCase):
             result = self.send(question,shape_context=ref)
             self.assertEqual(result['user_message']['shape_context'],ref)
             for fact in ('本命年支卯木克流日支未土','未中藏己、丁、乙','落点是木核'):
-                self.assertIn(fact,result['message']['content'])
+                self.assertIn(fact,result['message']['detail'])
         self.assertEqual(self.send(PREFILL,shape_context=DAILY,client='day-one'),msg)
         with self.assertRaises(storage.Fault) as e:
             self.send(PREFILL,shape_context=other,client='day-one')
@@ -95,10 +95,10 @@ class ShapeChatTests(unittest.TestCase):
         for q in (PREFILL,'为我解答这个信息。详细点','这张图是什么意思？','这张图亮的火核代表什么？',
                   '这个核呢？','这一层呢？','为什么落在这个位置？','这张图能证明我升职了吗？'):
             with self.subTest(q=q):
-                answer=self.send(q,shape_context=DAILY|dict(mode='implicit'))['message']['content']
+                answer=self.send(q,shape_context=DAILY|dict(mode='implicit'))['message']['detail']
                 self.assertIn('本命落点是火核',answer)
                 if '升职' in q: self.assertIn('无法判断',answer)
-        self.assertIn('月令', self.send('我的生辰核是什么意思？',shape_context=NATAL)['message']['content'])
+        self.assertIn('月令', self.send('我的生辰核是什么意思？',shape_context=NATAL)['message']['detail'])
         self.advice.assert_not_called()
         for q in ('请解释一下复利','讲讲海豚','别看图，解释一下复利','把为我解答这个信息翻译成英文',
                   '今天的事业运势怎么样？','我怎么查个人信息？'):
@@ -111,7 +111,7 @@ class ShapeChatTests(unittest.TestCase):
         for attrs, phrase in ((dict(screen='compare'),'淡轨是本命'),(dict(screen='all',split=False),'亮轨是这一时间层'),
                               (dict(screen='all',split=True),'外围是拆开显示的本命五行'),
                               (dict(screen='element',element='金'),'本命四柱及藏干均未见金')):
-            answer=self.send(PREFILL,shape_context=DAILY|attrs)['message']['content']
+            answer=self.send(PREFILL,shape_context=DAILY|attrs)['message']['detail']
             self.assertIn(phrase,answer)
             self.assertIn('本命月干丙火生流日干己土',answer)
         ref=DAILY|dict(screen='element',element='金',mode='implicit')
@@ -119,7 +119,7 @@ class ShapeChatTests(unittest.TestCase):
         self.assertIn('月干丙火',answer)
         self.assertNotIn('未见金',answer)
         early=NATAL|dict(layer='dayun',screen='element',element='火')
-        reply=self.send(PREFILL,shape_context=early)['message']['content']
+        reply=self.send(PREFILL,shape_context=early)['message']['detail']
         for fact in ('尚未起运','第一步大运','月干丙火'):
             self.assertIn(fact,reply)
         self.advice.assert_not_called()
@@ -140,7 +140,7 @@ class ShapeChatTests(unittest.TestCase):
         msg=self.send(QUESTION,shape_context=ANNUAL)
         self.assertEqual(msg['user_message']['shape_context'],ANNUAL)
         self.assertNotIn('shape_context',msg['message'])
-        reply=msg['message']['content']
+        reply=msg['message']['detail']
         for part in ('2024-01-01','流年（癸卯）','地支「卯木」','本命月支子水生流年支卯木','落点是水核','无法判断'):
             self.assertIn(part,reply)
         self.assertEqual(self.usage(),0)
@@ -148,16 +148,16 @@ class ShapeChatTests(unittest.TestCase):
         for mode in ('implicit','explicit'):
             followup=self.send('为什么亮水？我当年换工作了吗？',shape_context=ANNUAL|dict(mode=mode))
             for part in ('本命月支子水','落点是水核','无法判断'):
-                self.assertIn(part,followup['message']['content'])
+                self.assertIn(part,followup['message']['detail'])
         for q in ('所以我喜水吗？','是不是缺水？','这个水核亮代表水旺吗？'):
-            answer=self.send(q,shape_context=ANNUAL)['message']['content']
+            answer=self.send(q,shape_context=ANNUAL)['message']['detail']
             self.assertIn('落点是水核',answer)
             self.assertIn('个人喜用要看全盘取用',answer)
         self.assertEqual(self.usage(),0)
         self.assertEqual(self.send('我的生日和出生地是什么？',shape_context=ANNUAL)['message']['content'],'普通咨询')
         self.assertEqual(self.send('我今年的工作怎么安排？',shape_context=ANNUAL)['message']['content'],'普通咨询')
         self.assertEqual(self.send('我家的灯一直亮着，怎么关？',shape_context=ANNUAL)['message']['content'],'普通咨询')
-        self.assertIn('本命月支子水',self.send('为什么是水？',shape_context=ANNUAL)['message']['content'])
+        self.assertIn('本命月支子水',self.send('为什么是水？',shape_context=ANNUAL)['message']['detail'])
         self.assertEqual(self.send('别讲命理，只问我一个问题。',shape_context=ANNUAL)['message']['content'],'普通咨询')
         self.assertEqual(self.send('天文学的星图算法是什么？',shape_context=ANNUAL)['message']['content'],'普通咨询')
 
@@ -165,8 +165,8 @@ class ShapeChatTests(unittest.TestCase):
         self.assertIn('没有你刚才看的星图',self.send(QUESTION)['message']['content'])
         self.send(QUESTION,shape_context=ANNUAL)
         history='上一条消息引用的星图，亮的哪一行？'
-        self.assertIn('水核',self.send(history)['message']['content'])
-        self.assertIn('水核',self.send('刚才那张图是什么意思？')['message']['content'])
+        self.assertIn('水核',self.send(history)['message']['detail'])
+        self.assertIn('水核',self.send('刚才那张图是什么意思？')['message']['detail'])
         for attrs in ({'shape_context':None},{'i':1},{'owner':'two','i':4},{}):
             self.assertIn('没有你刚才看的星图',self.send(history,**attrs)['message']['content'])
         with self.assertRaises(storage.Fault) as wrong_account:
@@ -198,7 +198,7 @@ class ShapeChatTests(unittest.TestCase):
         with contextlib.closing(storage.conn()) as con, con:
             con.execute('UPDATE accounts SET profile=? WHERE id=?',(json.dumps(legacy),'one'))
         request=ANNUAL|{'profile_revision':server.profile_revision(json.dumps(legacy))}
-        answer=self.send(QUESTION,shape_context=request)['message']['content']
+        answer=self.send(QUESTION,shape_context=request)['message']['detail']
         self.assertIn('本命月支子水生流年支卯木',answer)
         self.assertEqual(shape_context.birth_chart(legacy)[1],PROFILE['pillars'])
 
@@ -234,9 +234,9 @@ class ShapeChatTests(unittest.TestCase):
                 self.assertEqual(shape_context.validate(calc,PROFILE,REVISION),calc)
         natal={k:v for k,v in ANNUAL.items() if k not in ('pillar','channel','target_slot')}
         natal.update(layer='natal',screen='all',split=True,observed_at='2000-01-01T04:00:00Z')
-        self.assertIn('分开展示',self.send(QUESTION,shape_context=natal)['message']['content'])
+        self.assertIn('分开展示',self.send(QUESTION,shape_context=natal)['message']['detail'])
         luck=natal|dict(layer='dayun',screen='map');luck.pop('split')
-        self.assertIn('尚未起运',self.send(QUESTION,shape_context=luck)['message']['content'])
+        self.assertIn('尚未起运',self.send(QUESTION,shape_context=luck)['message']['detail'])
 
     def test_only_two_successes_across_threads_and_account_separation(self):
         barrier=threading.Barrier(4)
@@ -249,7 +249,7 @@ class ShapeChatTests(unittest.TestCase):
         self.assertEqual(self.usage(),2)
         self.assertNotIn('明天可以',self.send(i=4,owner='two')['message']['content'])
         self.assertEqual(self.usage('two'),1)
-        self.assertIn('水核',self.send(QUESTION,shape_context=ANNUAL)['message']['content'])
+        self.assertIn('水核',self.send(QUESTION,shape_context=ANNUAL)['message']['detail'])
         self.assertEqual(self.send('今年适合怎么做？')['message']['content'],'普通咨询')
         self.assertEqual(self.send('我保存的出生时间呢？')['message']['content'],'普通咨询')
         # Deleting one's chat history cannot return a successfully consumed slot.
@@ -301,7 +301,7 @@ class ShapeChatTests(unittest.TestCase):
         self.advice.side_effect=None
         self.advice.return_value=(shape_knowledge.MechanismRequest('projection'), [])
         for i in (0, 1):
-            text=self.send('它凭啥能把这么多东西浓缩成一幅画？',i=i)['message']['content']
+            text=self.send('它凭啥能把这么多东西浓缩成一幅画？',i=i)['message']['detail']
             self.assertIn('八个参数',text)
         self.assertIn('明天可以',self.send('它凭啥能把这么多东西浓缩成一幅画？',i=2)['message']['content'])
         self.assertEqual(self.usage(),2)
@@ -327,12 +327,19 @@ class ShapeChatTests(unittest.TestCase):
         body={'content':PREFILL,'client_id':'one','shape_context':DAILY}
         frames=request('POST',body,True)
         self.assertEqual(frames[-2][0],'delta');self.assertEqual(frames[-1][0],'done')
-        self.assertEqual(frames[-2][1]['text'],frames[-1][1]['message']['content'])
-        self.assertIn('本命月干丙火生流日干己土',frames[-2][1]['text'])
+        message=frames[-1][1]['message']
+        self.assertEqual([data['text'] for event,data in frames if event=='delta'],[message['content']])
+        self.assertTrue(0 < len(message['content']) <= 100)
+        self.assertIn('本命月干丙火生流日干己土',message['detail'])
         self.assertEqual(request('POST',body),frames[-1][1])
-        self.assertEqual(request('GET')['messages'][0]['shape_context'],DAILY)
+        history=request('GET')['messages']
+        self.assertEqual(history[0]['shape_context'],DAILY)
+        self.assertEqual(history[1],message)
         for i in range(3):
             b={'content':MECHANISM,'client_id':'tech'+str(i)}
             emitted=request('POST',b,True)
+            answer=emitted[-1][1]['message']
+            self.assertEqual([data['text'] for event,data in emitted if event=='delta'],[answer['content']])
+            self.assertEqual('detail' in answer, i < 2)
             self.assertEqual(request('POST',b),emitted[-1][1])
         self.assertIn('明天可以',emitted[-1][1]['message']['content']); self.assertEqual(self.usage(),2)

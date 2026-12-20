@@ -18,7 +18,8 @@ class TurnRouterTests(unittest.TestCase):
         fixture.advice.return_value = (shape_knowledge.MechanismRequest('elements'), [])
         question = '风水里的五行和命的形状里五行粒子的算法一样吗？'
         reply = fixture.send(question, shape_context=orbit.ANNUAL)
-        self.assertEqual(reply['message']['content'], shape_knowledge.TOPICS['elements']['legacy_answer'])
+        self.assertTrue(0 < len(reply['message']['content']) <= 100)
+        self.assertEqual(reply['message']['detail'], shape_knowledge.TOPICS['elements']['legacy_answer'])
         self.assertEqual(fixture.usage(), 1)
 
     def test_image_beats_home_and_mechanism_but_must_still_validate_attachment(self):

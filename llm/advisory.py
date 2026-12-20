@@ -364,7 +364,7 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
 
 
 def chart_answer(question, memory, profile, native, observation, focus, routes, terms,
-                 on_delta, *, recent, clock, calendar_now, on_progress=None, report=None, favorable_limit=None, period_question=None, daily_fortune=None):
+                 on_delta, *, recent, clock, calendar_now, on_progress=None, report=None, favorable_limit=None, period_question=None, daily_fortune=None, on_reading=None):
     facts = narrative_facts(profile,native,observation,focus,routes,period_question or question,recent,clock,report)
     sources = {}
     instructions = _NARRATIVE_READING
@@ -409,10 +409,12 @@ def chart_answer(question, memory, profile, native, observation, focus, routes, 
             data['calendar_now']['day'] = civil_pillars(clock)['day']
             data['instruction'] += (' calendar_now 是该时区当下按历法核定的日柱，可直接回答今天的干支，'
                                     '与本人原局或已校验的五层观测分开。没有设备时区时明说按北京时间。')
+    if on_reading and facts['status'] == 'ready' and period_question is None:
+        on_delta = on_reading()
     return compose(data,sources,on_delta,on_progress)
 
 
-def _theory_answer(question, memory, nearby, profile, calendar_now, routes, knowledge_terms, on_delta, on_progress):
+def _theory_answer(question, memory, nearby, profile, calendar_now, routes, knowledge_terms, on_delta, on_progress, on_reading=None):
     sources, public, instructions = {}, {}, ''
     ids = routes.get('ids')
     catalog_ids = [i for i in ids[:4] if isinstance(i,str) and i in BOOKS] if isinstance(ids,list) else []
@@ -458,6 +460,8 @@ def _theory_answer(question, memory, nearby, profile, calendar_now, routes, know
             instructions = '问术语区别先按 native.definitions 核对定义。围绕问题从 evidence 选择相符的篇章、条件及例外。原句与解释相互对应。追问承接近邻对话，但以本轮 evidence 核对依据。'
     data = dict(question=question, memory=memory, calendar_now=calendar_now, evidence=sources,
                 native=public, instruction=instructions, route='theory', profile_saved=bool(profile))
+    if on_reading and (public or sources or 'month' in calendar_now):
+        on_delta = on_reading()
     return compose(data, sources, on_delta, on_progress)
 
 
@@ -479,6 +483,7 @@ class _PersonalReading:
     card: dict | None
     on_delta: Callable | None
     on_progress: Callable | None
+    on_reading: Callable | None = None
 
     def answer(self, intent):
         if self.on_progress and self.profile and self.profile.get('pillars'):
@@ -510,6 +515,7 @@ class _PersonalReading:
         return chart_answer(
             self.question, self.memory, self.profile, self.native, self.observation, focus,
             self.routes, self.knowledge_terms, self.on_delta, recent=self.nearby, clock=self.clock,
+            on_reading=self.on_reading,
             calendar_now=self.calendar_now, on_progress=self.on_progress, daily_fortune=self.card,
             report=report, favorable_limit=favorable_limit, period_question=period_question,
         )
@@ -644,8 +650,9 @@ class _PersonalReading:
             data['chart_reading'] = narrative_facts(self.profile,self.native,self.observation,focus,self.routes,self.question,self.nearby,self.clock,report)
             data['instruction'] += _NARRATIVE_READING
             dao_context.attach(data)
+        delta = self.on_reading() if self.on_reading else self.on_delta
         if not confirmed:
-            return compose(data,sources,self.on_delta,self.on_progress)
+            return compose(data,sources,delta,self.on_progress)
         # Make the verified facts available to the writer. Sending the preformatted
         # chart summary as a delta used to force the same first sentence every turn.
         data['verified_result'] = confirmed
@@ -653,19 +660,22 @@ class _PersonalReading:
         def forward(part):
             nonlocal published
             published = True
-            self.on_delta(part)
+            delta(part)
         try:
-            return compose(data,sources,forward if self.on_delta else None, self.on_progress)
+            return compose(data,sources,forward if delta else None, self.on_progress)
         except Fault as error:
             if published or not error.code.startswith('model_'):
                 raise
-            if self.on_delta:
-                self.on_delta(confirmed)
+            if delta:
+                delta(confirmed)
             return confirmed,[]
 
 
 def answer(question, memory, profile, native, lookup=None, observation_context=None, on_delta=None, on_progress=None,
-           *, username=None, daily_fortune=None, missing_birth=(), test_chart=None):
+           *, username=None, daily_fortune=None, missing_birth=(), test_chart=None, on_reading=None):
+    def reading_delta():
+        return on_reading() if on_reading else on_delta
+
     device_zone = observation_zone(observation_context) or observation_zone(daily_fortune)
     clock = datetime.now(device_zone or ZoneInfo('Asia/Shanghai'))
     memory = local_memory(memory,clock.tzinfo)
@@ -702,12 +712,13 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                 on_delta(pair)
             return pair, []
         if pair:
+            delta = reading_delta()
             opening = pair['day_comparison'] + '\n\n'
-            if on_delta:
-                on_delta(opening)
+            if delta:
+                delta(opening)
             body, refs = compose({'question': question, 'route': 'personal', 'memory': {}, 'evidence': {},
                                   'pair_reading': pair, 'calendar_now':calendar_now, 'instruction': dao_context.PAIR_GUIDE}, {},
-                                 on_delta, on_progress)
+                                 delta, on_progress)
             return opening + body, refs
     if test_chart and not text_task and routes.get('route') != 'theory':
         routes, question = advisory_routing.select_chart(question, nearby, routes, test_chart)
@@ -722,7 +733,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         if not (routes.get('checks_flow_day') is True or
                 re.search(r'干支|流[年月日时盘]|本命|原局|命盘|八字|四柱|大运|日[柱主干支]|十神|五行|喜用', question)):
             return compose({'question': question, 'route': 'chat', 'daily_fortune': card, 'calendar_now':calendar_now,
-                            'memory': {'current_thread': nearby}}, {}, on_delta, on_progress)
+                            'memory': {'current_thread': nearby}}, {}, reading_delta(), on_progress)
         route, subject = 'personal', 'self'
         observation_context = observation_context or {'timezone': card['timezone']}
     intent = advisory_routing.reading_intent(
@@ -739,7 +750,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                 'instruction':'对用户引用的上句作白话释义，直接解释一组五行合看的含义。不要重报命盘或套古籍类比。若用户问这句话的出处，说明这是应用联合比较的表达。'
                               '“共同”表示作为一组参与比较，单独也可能有作用。不要说缺一不可、比例相等、'
                               '必须在现实里补什么；没有明示主次就保留。不必提资料或检索状况。'}
-        return compose(data,{},on_delta,on_progress)
+        return compose(data,{},reading_delta(),on_progress)
     if (not text_task and subject != 'other' and test_chart != 'different'
             and not routes.get('delivery_language') and not missing_birth):
         direct = (chart_questions.direct_answer(question,profile)
@@ -747,8 +758,9 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                   or chart_questions.relative_day_answer(question,profile,clock)
                   or chart_questions.current_month_answer(question,profile,clock))
         if direct:
-            if on_delta:
-                on_delta(direct)
+            delta = on_reading(local=True) if on_reading else on_delta
+            if delta:
+                delta(direct)
             return direct,[]
         if profile and ((route == 'profile' and chart_questions.is_derived(question))
                         or (route in ('theory','chat') and chart_questions.personal_claim(question))):
@@ -778,13 +790,13 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     knowledge_terms = [t.strip() for t in proposed_terms[:6] if isinstance(t,str) and 1 < len(t.strip()) <= 32] if isinstance(proposed_terms,list) else []
     if route == 'theory':
         return _theory_answer(question, memory, nearby, profile, calendar_now, routes, knowledge_terms,
-                              on_delta, on_progress)
+                              on_delta, on_progress, on_reading)
     if route == 'personal':
         return _PersonalReading(
             question=question, original_question=original_question, resumed=resumed,
             memory=memory, nearby=nearby, profile=profile, native=native, observation=observation_context,
             routes=routes, clock=clock, calendar_now=calendar_now, knowledge_terms=knowledge_terms,
-            card=card, on_delta=on_delta, on_progress=on_progress,
+            card=card, on_delta=on_delta, on_progress=on_progress, on_reading=on_reading,
         ).answer(intent)
     data = dict(question=question, memory=memory, calendar_now=calendar_now, evidence={}, native={},
                 instruction='', route='chat', profile_saved=bool(profile))

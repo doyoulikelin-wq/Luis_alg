@@ -73,6 +73,34 @@ class PrivateServiceTests(unittest.TestCase):
         c.execute("DELETE FROM conversations WHERE id='one'")
         self.assertIsNone(c.execute('SELECT * FROM feng_shui_details').fetchone())
 
+    def test_legacy_details_and_professional_followup(self):
+        c = self.conn
+        with c:
+            c.execute("DROP TABLE feng_shui_details")
+            c.execute("CREATE TABLE feng_shui_details (answer TEXT PRIMARY KEY REFERENCES messages(id) "
+                      "ON DELETE CASCADE, detail TEXT NOT NULL)")
+            c.execute("INSERT INTO conversations VALUES('t','u','追问','0','0')")
+            c.execute("INSERT INTO messages VALUES('u1','t','1','user','床怎么摆？','[]','0')")
+            c.execute("INSERT INTO messages VALUES('a1','t','1','assistant','先看门。','[]','0')")
+            c.execute("INSERT INTO feng_shui_details VALUES('a1','先看卧室门的位置。')")
+        db.initialize()
+        self.assertEqual(db.last_feng_shui(c, 't'), {'question':'床怎么摆？','detail':'先看卧室门的位置。'})
+        with c:
+            c.execute("INSERT INTO messages VALUES('u2','t','2','user','下月财运呢？','[]','1')")
+            c.execute("INSERT INTO messages VALUES('a2','t','2','assistant','留意回款时间。','[]','1')")
+            db.save_detail(c, 'a2', '具体看流月和原局的关系。', kind='professional')
+        db.initialize()
+        self.assertIsNone(db.last_feng_shui(c, 't'))
+        replay = db.as_message(db.turn_messages(c, 't', '2')[-1])
+        self.assertEqual(replay['content'], '留意回款时间。')
+        self.assertEqual(replay['detail'], '具体看流月和原局的关系。')
+        self.assertEqual(replay, db.as_message(db.turn_messages(c, 't')[-1]))
+        archive = db.memory(c, 'u', 't', '哪个月？', 'x')['archive']
+        self.assertEqual(archive[-1]['content'], replay['content'] + '\n' + replay['detail'])
+        self.assertEqual(db.memory(c, 'other', 'two', '回款', 'x')['archive'], [])
+        c.execute("DELETE FROM conversations WHERE id='t'")
+        self.assertFalse(c.execute('SELECT 1 FROM feng_shui_details').fetchone())
+
     def test_apns_unconfigured_never_stores(self):
         self.saved_profile()
         with patch.object(island,'configuration',return_value=None):

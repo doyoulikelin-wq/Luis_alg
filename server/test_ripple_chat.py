@@ -159,6 +159,28 @@ class RippleChatTests(unittest.TestCase):
         self.assertEqual(reply['message']['content'], text)
         self.assertEqual(reply['message']['citations'], [{'book':'道德经','chapter':'第十五章'}])
 
+    def test_long_reading_summarizes_only_verified_prose(self):
+        stream = Mock(spec=server.TurnStream)
+        short = '清一成，宜静，先核对条件。'
+        checked = ('清一成，这时宜静。《道德经》说：“孰能浊以静之徐清？”这句话可作比喻。'
+                   '先核实条件，再看事情还有多少回旋余地。手里的消息越杂，越应该把亲眼见到的和听别人转述的分开。'
+                   '如果一个决定做完就很难撤回，你可以先把没问清楚的几条列出来，明天再问一遍。')
+
+        def upstream(system, data, purpose, receive):
+            receive('["dao15"]\n' + checked[:30])
+            receive(checked[30:] + '《道德经》说：“清一成必定失败”。')
+
+        with patch('streaming.model_text', side_effect=upstream), \
+             patch.object(advisory, 'model_json', return_value={'summary': short}) as model:
+            reply = self.send('为什么这个时辰宜静？', shape_context=STILL, stream=stream)['message']
+        model.assert_called_once()
+        self.assertEqual(model.call_args.args[2], 'summary')
+        self.assertEqual(model.call_args.args[1]['detail'], checked)
+        self.assertEqual(reply['detail'], checked)
+        self.assertEqual(reply['content'], short)
+        self.assertEqual(reply['citations'], [{'book':'道德经', 'chapter':'第十五章'}])
+        self.assertEqual([d['text'] for (kind,d),_ in stream.event.call_args_list if kind == 'delta'], [short])
+
     def test_no_birth_data_allows_concept_question_without_inventing_a_chart(self):
         with self.db as con:
             con.execute("UPDATE accounts SET profile=NULL WHERE id='one'")
