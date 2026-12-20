@@ -23,5 +23,7 @@ jobs:
           ref: main
           path: Luis_ios
           persist-credentials: false
-          sparse-checkout: Guigui/Shape/Resources
+          sparse-checkout: |
+            Guigui/Shape/Resources
+            Guigui/CalendarResources
       - run: GUIGUI_IOS="$GITHUB_WORKSPACE/Luis_ios/Guigui" python3 -B verify.py

@@ -1,5 +1,6 @@
 """Run all four modules in separate processes, then check their shared chart contract."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -23,6 +24,10 @@ def main():
         ("形状数值引擎", [node, "shape/test_shape.cjs"]),
         ("清浊跨端复算", [node, "shape/test_ripple.cjs"]),
     ]
+    if os.environ.get("GUIGUI_IOS"):
+        suites.append(("历法跨端复算", python + ["tools/check_calendar.py"]))
+    else:
+        print("单仓模式，跳过 App 资源比对。设置 GUIGUI_IOS 指向 Luis_ios/Guigui 可启用。")
     for label, command in suites:
         print(label, flush=True)
         subprocess.run(command, cwd=ROOT, check=True)

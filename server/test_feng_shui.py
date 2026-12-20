@@ -99,13 +99,152 @@ class FengShuiTests(unittest.TestCase):
         self.assertNotIn('detail', reply)
         self.assertEqual(model.call_args_list[0].args[2], 'routing')
 
+    def test_declines_switch_topics_but_allow_genuine_questions(self):
+        for q in ('这不是风水问题，只想问八字喜用', '我不想听风水，只按八字说我喜什么五行',
+                  '别再跟我说风水了', '先不談風水，只問八字', '这跟风水无关', 'No feng-shui advice please',
+                  '床头靠窗，只考虑通风', '请把“风水”两个字抄写一遍', '不用风水，镜子对着窗怎么拍照？'):
+            with self.subTest(q=q):
+                self.assertFalse(feng_shui.select(q, READING))
+                self.assertTrue(feng_shui.excluded(q))
+        for q in ('这是不是风水问题？', '不是风水问题吗？', '要不要看风水', '我不懂风水，帮我看看',
+                  '風水上鏡子對著床好嗎'):
+            self.assertTrue(feng_shui.select(q, READING), q)
+
+    def test_yes_no_question_and_actual_refusal_have_different_effects(self):
+        for q in ('大门朝着过道算不算门冲？', '咁樣算唔算穿堂煞？', '你会不会看风水'):
+            self.assertTrue(feng_shui.select(q), q)
+        self.assertFalse(feng_shui.select('能不能不讲风水？'))
+        self.assertTrue(feng_shui.excluded('你会不会看风水我不管，别再说风水了'))
+
+    def test_declined_list_and_positive_purpose(self):
+        for q in ('不考虑风水和财位，床头朝东会晒吗？', '跟风水没有关系，床头朝东会太亮吗？',
+                  '不讨论风水、财位和门冲'):
+            self.assertTrue(feng_shui.excluded(q), q)
+            self.assertFalse(feng_shui.select(q, READING), q)
+            self.assertFalse(feng_shui.check_photo(q, READING), q)
+        for q in ('我只想按风水看卧室的配色', '我只想从风水上看大门颜色', '不看财位，改看风水'):
+            self.assertFalse(feng_shui.excluded(q), q)
+            self.assertTrue(feng_shui.check_photo(q, None), q)
+
+    def test_layout_as_background_is_not_the_final_request(self):
+        for q in ('书桌背对门，开会时怎么让同事听清声音？', '室友说这里是财位，怎么清理地毯污渍？'):
+            self.assertFalse(feng_shui.select(q, READING))
+        self.assertTrue(feng_shui.check_photo('图上圈的地方，放镇宅摆件有讲究吗？', None))
+        self.assertFalse(feng_shui.check_photo('拍了张照片，看看这是什么颜色。', None))
+
+    def test_end_translation_then_request_analysis(self):
+        with patch.object(advisory, 'answer', return_value=('好的。', [])):
+            self.send('接下来的话都帮我翻译。')
+        with patch.object(advisory, 'model_json', side_effect=[
+                {'route':'feng_shui'}, {'detail':SHORT}, {'summary':SHORT}]):
+            reply = self.send('不用再翻译了，帮我分析一下玄关的风水。', 'read')['message']
+        self.assertEqual(reply['detail'], SHORT)
+        self.assertFalse(feng_shui.select('帮我翻译“不要看风水”，然后解释这个句子。'))
+
+    def test_ambiguous_return_uses_semantic_routing(self):
+        for i, q in enumerate(('我不是不想听风水', '我没说不看风水，现在按风水再看看')):
+            with patch.object(advisory, 'model_json', side_effect=[
+                    {'route':'feng_shui'}, {'detail': SHORT}, {'summary':SHORT}]) as model:
+                self.assertEqual(self.send(q, str(i))['message']['detail'], SHORT)
+                self.assertEqual(model.call_args_list[0].args[2], 'routing')
+
+    def test_ambiguous_photo_checks_caption_before_sending_pixels(self):
+        with patch.object(advisory, 'model_json', side_effect=[
+                {'route':'feng_shui'}, {'detail': SHORT}, {'summary':SHORT}, {'route':'image'}]) as model:
+            with patch('chat_images.answer', return_value='这是标题。') as image:
+                a = self.send('图上写着“门冲”，从风水上看要改吗？',image_jpeg=BLACK)
+                b = self.send('这张换个任务，帮忙读一下右下角。','b',image_jpeg=BLACK)
+            self.assertEqual(a['message']['detail'], SHORT)
+            self.assertNotIn('detail', b['message'])
+            image.assert_called_once()
+            calls = model.call_args_list
+            self.assertEqual([c.args[2] for c in calls],['routing','answer','summary','routing'])
+            self.assertNotIn('image_jpeg', calls[0].args[1])
+            self.assertNotIn('image_jpeg', calls[-1].args[1])
+            self.assertEqual(calls[1].args[1]['image_jpeg'], BLACK)
+
+    def test_decline_blocks_model_reroute_and_next_photo_stays_ordinary(self):
+        with patch.object(advisory, 'model_json', side_effect=[
+                READING, {'summary':SHORT}, {'route':'feng_shui'},
+                {'answer':'好，我们换个话题。', 'source_ids':[]}]) as model:
+            self.send(QUESTION)
+            reply = self.send('别再跟我说风水了', 'stop')['message']
+            self.assertNotIn('detail', reply)
+            self.assertIsNone(storage.last_feng_shui(self.db, 'c'))
+            self.assertEqual([c.args[2] for c in model.call_args_list], ['answer','summary','routing','answer'])
+        with patch('chat_images.answer', return_value='这张照片看不出尺寸。') as photo:
+            self.send('', 'next', image_jpeg=BLACK)
+            self.assertEqual(photo.call_count, 1)
+
+    def test_photo_topic_switch_wins_over_previous_layout(self):
+        with patch.object(advisory, 'model_json', side_effect=[READING, {'summary':SHORT}]):
+            self.send(QUESTION)
+        with patch('chat_images.answer', return_value='缺少比例尺。') as photo:
+            reply = self.send('这不是风水问题，我只是想看图里的家具尺寸', 'photo', image_jpeg=BLACK)
+        photo.assert_called_once()
+        self.assertEqual(reply['message']['content'], '缺少比例尺。')
+        self.assertNotIn('detail', reply['message'])
+
+    def test_declined_layout_still_uses_personal_chart_path(self):
+        for i, question in enumerate(('这不是风水问题，只想问八字喜用', '我不想听风水，只按八字说我喜什么五行')):
+            with patch.object(advisory, 'model_json', return_value={'route':'feng_shui'}) as model:
+                reply = self.send(question, str(i))['message']
+                self.assertIn('生辰资料', reply['content'])
+                self.assertNotIn('detail', reply)
+                self.assertEqual(model.call_count, 1)
+
+    def test_short_answer_never_introduces_a_new_decision(self):
+        for altered in ('过道窄，先装屏风。', '过道窄，先别装屏风。', SHORT + '再挂一面镜子。',
+                        '没有直风才试试阳台的帘子。', '《宅经》说装屏风能发财。'):
+            with self.subTest(altered=altered):
+                with patch.object(advisory, 'model_json', return_value={'summary':altered}):
+                    self.assertEqual(feng_shui.summarize(DETAIL), SHORT)
+        with patch.object(advisory, 'model_json', return_value={'summary':'先放左边。'}):
+            text = '先放左边。\n但如果挡门，就放右边。'
+            self.assertEqual(feng_shui.summarize(text), '先放左边。但如果挡门，就放右边。')
+            self.assertIn('详细分析', feng_shui.summarize(text.replace('挡门','挡门'*60)))
+
+    def test_new_subject_is_not_ellipsis_or_a_refusal(self):
+        for question in ('接着分析我的八字', '继续说我明年的事业', '刚才说的先放一放，我想看下流年',
+                         '别讲风水吧', '我想不谈风水，看看我的事业', '能不能不聊风水'):
+            self.assertFalse(feng_shui.select(question, READING), question)
+        for question in ('我现在装修房子，想看看风水', '风水不用罗盘也能看吗', '风水不需要看方位吗',
+                         '你说的门冲具体怎么改'):
+            self.assertTrue(feng_shui.select(question, READING), question)
+
+    def test_layout_refusal_respects_chart_subject(self):
+        with patch.object(advisory, 'model_json', side_effect=[
+                {'route':'feng_shui'}, {'answer':'想聊什么？', 'source_ids':[]},
+                {'route':'feng_shui', 'chart_request':'self'}]):
+            first = self.send('不聊风水，别分析我的喜用神，想问别的事')['message']
+            self.assertEqual(first['content'], '想聊什么？')
+            second = self.send('不聊风水，按我的八字看下事业', 'two')['message']
+            self.assertIn('生辰资料', second['content'])
+
+    def test_wrapped_condition_is_part_of_the_verdict(self):
+        with patch.object(advisory, 'model_json', return_value={'summary':'先把镜子移到左边。'}):
+            text = '建议放屏风。\n\n过道窄就别放，挡路比直冲更麻烦。'
+            self.assertEqual(feng_shui.summarize(text), text.replace('\n', ''))
+            text = '先把镜子移到左边。\n门打不开就留在原位。\n\n通行最重要。'
+            self.assertEqual(feng_shui.summarize(text), '先把镜子移到左边。门打不开就留在原位。')
+            text = '先放在窗边。\n\n如果有眩光，就挪回原位。\n\n这样可以减少干扰。'
+            self.assertEqual(feng_shui.summarize(text), '先放在窗边。如果有眩光，就挪回原位。')
+
+    def test_only_checked_short_answer_is_streamed_and_saved(self):
+        with patch.object(advisory, 'model_json', side_effect=[READING, {'summary':'立刻装屏风。'}]):
+            stream = Mock(spec=server.TurnStream)
+            reply = self.send(QUESTION, stream=stream)['message']
+        self.assertEqual((reply['content'],reply['detail']), (SHORT,DETAIL))
+        self.assertEqual([d['text'] for (kind,d),_ in stream.event.call_args_list if kind=='delta'], [SHORT])
+        self.assertEqual(storage.as_message(storage.turn_messages(self.db,'c')[-1]), reply)
+
     def test_plain_summary_and_conditional_limit(self):
         for n in (50,51,99,100):
             original = '字' * (n-1) + '。'
             with patch.object(advisory, 'model_json', return_value={'summary':original}):
-                self.assertEqual(feng_shui.summarize(DETAIL), original)
+                self.assertEqual(feng_shui.summarize(original + '\n\n判断依据。'), original)
         with patch.object(advisory, 'model_json', return_value={'summary':'先试靠墙；仍晃眼就换。'}):
-            self.assertEqual(feng_shui.summarize(DETAIL), '先试靠墙。仍晃眼就换。')
+            self.assertEqual(feng_shui.summarize('先试靠墙；仍晃眼就换。'), '先试靠墙。仍晃眼就换。')
 
     def test_limit_and_summary_failure_never_discard_detail(self):
         for response in ({'summary':'字'*101}, {'summary':' '}, storage.Fault(502,'model_response','中断')):

@@ -86,6 +86,19 @@ class LabStoreTest(unittest.TestCase):
             self.assertIsNone(self.send('new','新问题')['detail'])
             select.assert_called_once_with('新问题',None)
 
+    def test_layout_decline_beats_adjacent_detail_and_model(self):
+        detail = '先别移动工位。\n\n靠墙但反光，可先试转屏幕。'
+        with patch('streaming.model_text', return_value='好，先不聊了。'), patch.object(
+                advisory, 'model_json', side_effect=[
+                {'detail': detail, 'source_ids':['seat']}, {'summary':'立刻移动工位。'},
+                {'route':'feng_shui'}]):
+            first = lab.send_turn(self.con,'a',self.sid,dict(client_id='1',content='按风水看我的工位？'))
+            self.assertEqual(first['assistant'], '先别移动工位。')
+            self.assertEqual(first['detail'], detail)
+            second = lab.send_turn(self.con,'a',self.sid,dict(client_id='2',content='别再讲风水了'))
+            self.assertIsNone(second['detail'])
+            self.assertEqual(second['assistant'], '好，先不聊了。')
+
     def test_model_context_is_scoped_and_snapshot_is_immutable(self):
         with self.con:
             self.con.execute("INSERT INTO conversations VALUES('app','a','App only','t','t')")

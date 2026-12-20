@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
+import feng_shui
 import reading_context
 import shape_knowledge
 from advisory_prompts import ROUTING
@@ -222,6 +223,8 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
         saved_pillars = (profile or {}).get('pillars') or {}
         available = [k for k in ('year','month','day','hour') if reading_context.valid_pillar(saved_pillars.get(k))]
         routing = ROUTING
+        if feng_shui.spatial_question(question):
+            routing += '\n' + feng_shui.SPACE_GUIDE
         if test_chart == 'selected':
             routing += ('\n这里是测试会话，四柱已由测试者在页面上选定。说“这个八字”“他”“她”并请求解盘时，'
                         '默认指选定的盘，按 personal、self 路由。明确另一个人、翻译、代写、通用术语除外。'
@@ -245,7 +248,7 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
                     'catalog':[{'id':r['id'],'chapter':r['chapter'],'scope':r['scope']} for r in catalog]},'routing')
     route=routes.get('route')
     subject = routes.get('chart_request')
-    text_task = (subject == 'text_task' or shape_knowledge.text_task(question)
+    text_task = (subject == 'text_task' or shape_knowledge.text_task(feng_shui.active_request(question))
                  or (route == 'chat' and bool(routes.get('delivery_language'))))
     return routes, factual, text_task
 

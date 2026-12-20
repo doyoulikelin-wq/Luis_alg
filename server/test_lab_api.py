@@ -123,7 +123,7 @@ class LabHTTP(unittest.TestCase):
         self.ok('PUT', path+'/chart', tester, {'pillars':edited})
         self.assertEqual(self.http('GET', server.PREFIX+'/profile', bearer=app)[2]['profile'], profile)
         quote = '既辨门时更辨路，内路外路须兼顾'
-        analysis = '《阳宅指南》“' + quote + '”说的是门内外的通路。'
+        analysis = '原文😀与出处。\n\n《阳宅指南》“' + quote + '”说的是门内外的通路。'
         sources = [dict(book='阳宅指南',chapter='第五开门引路诀',source_kind='classic',quote=quote),
                    dict(book='癸癸风水规则',chapter='入口与通行',source_kind='rule')]
         with patch('advisory.model_json', side_effect=[

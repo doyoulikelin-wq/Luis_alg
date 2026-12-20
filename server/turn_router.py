@@ -13,7 +13,7 @@ import storage as db
 
 @dataclass(frozen=True)
 class Route:
-    kind: Literal['feng_shui', 'image', 'ripple', 'chat', 'shape', 'mechanism']
+    kind: Literal['feng_shui', 'image', 'image_intent', 'ripple', 'chat', 'shape', 'mechanism']
     selected: dict | None = None
     reading: ripple_chat.Reading | None = None
     topic: str | None = None
@@ -40,6 +40,8 @@ def select(con, thread, question, profile, revision, missing, body, shape, captu
     if 'image_jpeg' in body:
         if layout or (previous_layout and question == chat_images.DEFAULT_QUESTION):
             return Route('feng_shui')
+        if feng_shui.check_photo(question, previous_layout):
+            return Route('image_intent', selected=shape)
         return Route('image', selected=shape)
     reading = None if layout else ripple_chat.select(
         con, thread, question, profile, revision, missing, body.get('observation_context'), shape,
@@ -75,6 +77,9 @@ def generate(route, question, profile, body, options):
     context = options['lookup'](question)
     delta = options.get('on_delta')
     missing = options['missing_birth']
+    if route.kind == 'image_intent':
+        route = (Route('feng_shui') if feng_shui.photo_layout(question, context)
+                 else Route('image', selected=route.selected))
     if route.kind == 'image':
         text = chat_images.answer(question, body['image_jpeg'], context, profile, route.selected, delta)
         return route, text, [], None

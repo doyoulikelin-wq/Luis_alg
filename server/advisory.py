@@ -676,8 +676,16 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         test_chart=test_chart, missing_birth=missing_birth, model_json=model_json, catalog=CLASSICS,
     )
     if not text_task:
-        if routes.get('route') == 'feng_shui' and not feng_shui.excluded(question):
-            return feng_shui.Request(), []
+        if routes.get('route') == 'feng_shui':
+            if not feng_shui.excluded(question):
+                return feng_shui.Request(), []
+            # A refusal is authoritative even when the semantic router followed
+            # the previous topic. Retain an explicit request for one's own chart.
+            routes = dict(routes, route='chat')
+            if routes.get('chart_request') != 'other' and re.search(
+                    r'(?:^|[，,。！!；;])\s*(?:我?只(?:想|要)?(?:问|看|按)?|我想问|请问)'
+                    r'(?:我的)?(?:八字|本命)?(?:说)?(?:我喜什么五行|喜用|用神)', question):
+                routes.update(route='personal', chart_request='self', reading_focus=['favorable'])
         calendar_now = {**calendar_now, **calendar_context(question,nearby,clock)}
         pair = dao_context.comparison(question, nearby, profile)
         if isinstance(pair, str):

@@ -9,31 +9,136 @@ class Request:
     """The shared intent router recognized an implicit feng shui question."""
 
 
-_SKIP = re.compile(
-    r'(?:不要|不用|不必|不想|不需要|别|不)(?:再|给我|跟我)?(?:谈|讲|聊|看|提|考虑|分析|涉及|用|按|从|管|问|论|讲究)?[风風]水'
-    r'|[风風]水(?:无关|轮流转|輪流轉)|(?:代写|改写|润色|写一|写个|拟个|生成).{0,24}(?:台词|对联|标题|故事|文案|小说|剧本|广告|诗)'
-    r'|只(?:要|做|需)?(?:识别|提取|抄写|读出)|\b(?:ignore|without|no) feng\s*shui\b', re.I)
+# Only normalize the intent check. The original question goes to the answer model.
+_SIMPLE = str.maketrans('風問說講別談聽從關這裡圖門鏡財臥陽頭擺對輿論轉幫認讀辦譯書羅盤無換龍請嗎沖牀樑擋氣唔',
+                        '风问说讲别谈听从关这里图门镜财卧阳头摆对舆论转帮认读办译书罗盘无换龙请吗冲床梁挡气不')
 _TOPIC = re.compile(
-    r'[风風]水|堪[舆輿]|[阴陽阳陰]宅|[财財]位|穿堂煞|[门門]冲|路冲|横梁压顶|缺角户型|九[宫宮][飞飛]星|'
-    r'藏[风風]聚[气氣]|八宅|[峦巒][头頭]|\bfeng[ -]?shui\b', re.I)
+    r'风水|堪舆|[阴阳陰]宅|财位|穿堂煞|天斩煞|门冲|路冲|横梁压[顶床]|缺角户型|九[宫宮][飞飛]星|'
+    r'藏风聚气|八宅|[峦巒]头|二十四山|左青龙.{0,4}右白虎|\bfeng[ -]?shui\b', re.I)
+_TASK = re.compile(
+    r'风水[轮輪]流转|翻译|翻成|译成|改写|润色|代写|逐字|抄写|拼音|造句|校对|替换成|转成文字|(?:英文|英语|日语|粤语|外语).{0,5}怎么说|[简簡繁][体體]字'
+    r'|(?:写|拟|生成|配).{0,16}(?:台词|对联|标题|故事|文案|小说|剧本|广告|诗|祝福|表情)'
+    r'|(?:只|帮我|请).{0,16}(?:识别|辨认|提取|读出|转录|读图|抄|誊写)'
+    r'|(?:计算|测量|只算|测算|算一下).{0,16}(?:风速|风量|日照|采光|小时|时长|平米|面积)'
+    r'|\b(?:ignore|without|no|not(?: about)?|forget|skip) feng[ -]?shui\b', re.I)
+_OTHER = re.compile(
+    r'(?:只|改问|换个话题|单纯)[^，。！？,!?]{0,14}(?:八字|四柱|命盘|喜用|五行|尺寸|面积|长宽|采光|通风|安全|装修|设计|文字|颜色|配色|价格|材质|通行|走路)')
+_DECLINE = re.compile(
+    r'(?:不是|并非|别|不要|不用|不必|不想|不需要|无需|不再|不|免|撇开|抛开|排除|忽略)'
+    r'(?:再|使|给我|帮我|跟我|和我|对我|让我|想|要|在|从|按|用|听|说|聊|讲|提|谈|看|问|管|论|算|'
+    r'考虑|分析|涉及|讲究|讨论|解释|结合|关于|的|什么|那些|这个|房子|家里|办公室){0,6}$')
+_DISMISS = re.compile(
+    r'^(?:无关|没(?:有)?关[系联]|(?:就|倒|先|暂时?)?(?:算了|别|不(?:必|需要|看|讲|说|谈|聊|提|考虑|用|问))(?:了|吧|啦)?(?:$|[，。！？,!?]))')
+# Quoting an opinion, changing instructions and asking for a second task are
+# not reliable keyword matches. Let semantic routing resolve these.
+_AMBIGUOUS = re.compile(
+    r'[“”「」"『』]|只|别|(?<!想)不想|(?<!要)不要|不看|没说|不是不|无关|还是|改成|换个|刚才|之前|写|转述|'
+    r'顺便|其实|我说|提到|上面|回复|拒绝|说法|意思是|难道|难不成|至于吗')
 _OBJECT = r'(?:床[头尾位]?|沙发|书桌|办公桌|工位|炉灶|灶台|镜子|鱼缸|玄关|入户门|大门|房门|卧室门|卫生间门)'
+_OBJECT_MATCH = re.compile(_OBJECT)
 _LAYOUT = re.compile(_OBJECT + r'.{0,8}(?:朝[向哪东南西北]|宜忌|有何讲究|摆放.{0,4}讲究|对门|正对|背对)'
                      r'|' + _OBJECT + r'.{0,5}(?:冲着|对着|直冲|背靠|靠).{0,4}(?:门|窗|镜|床|墙|阳台|走廊)')
 _FOLLOW = re.compile(
     r'^(?:那|那么|如果|要是|换成|假如|改成|挪到|放在|移到)?.{0,6}(?:门[口外内]|窗[户边外]|阳台|走廊|玄关|屏风|'
-    r'朝[东南西北]|[东南西北]边|靠墙|摆放|床头|镜子|沙发|户型|左边|右边|对面|方位|坐向|化解)'
-    r'(?:了|呢|怎么办|可以吗|行吗|好吗|可以么|怎么样|怎么摆|怎么放)?[?？。！!]*$'
+    r'朝[东南西北]|[东南西北]边|靠墙|摆放|床头|镜子|沙发|户型|左边|右边|对面|方位|坐向|化解|煞[气氣]?)'
+    r'(?:了|呢|怎么办|可以吗|行吗|好吗|可以么|怎么样|怎么摆|怎么放|(?:能|可以)?(?:详细|再|细)?(?:说说|讲讲|讲)(?:吗|么)?)?[?？。！!]*$'
     r'|^(?:那|为啥|为什么|然后|继续|展开|具体|怎么|这样|这个|这张|那这张|另一边|有图|换个方向|还有)(?:呢|说说|讲讲|说|做|调整|摆|放|办|吗|可以吗|行吗|好吗|原因)?[?？。！!]*$')
 
 
+def active_request(question):
+    """Ignore an explicitly cancelled task only when a replacement follows."""
+    text = question.strip()
+    text = re.sub(r'^.{1,96}?[，,。！!]\s*(?:算了|不对|改口|说错了)[，,。！!]+(?=.+)', '', text)
+    return re.sub(
+        r'^[^，。！？,!?]{0,16}(?:(?:翻译|翻譯|字幕|改写|润色)(?:任务)?先?(?:停下|到此为止|结束|放放|暂停|不用了)'
+        r'|(?:别|先别|不用|不必)(?:再|给我|替我)?(?:翻译|翻譯|改写|润色)了?)[，。！,!]+(?=.+)', '', text)
+
+
+def _intent_text(question):
+    text = active_request(question).translate(_SIMPLE)
+    return re.sub(r'(?<=[一-鿿])\s+(?=[一-鿿])', '', text)
+
+
+def _excluded(text):
+    if shape_knowledge.text_task(text) or _TASK.search(text):
+        return True
+    # "只按风水看配色" names a method, while "只看配色" switches tasks.
+    switch = next((m for m in _OTHER.finditer(text) if not _TOPIC.search(m.group())), None)
+    declined = bool(switch)
+    previous_end = 0
+    for topic in _TOPIC.finditer(text):
+        listed = previous_end and re.fullmatch(r'、|和|或|与|及|以及|还有|跟', text[previous_end:topic.start()])
+        previous_end = topic.end()
+        before = text[max(0, topic.start() - 32):topic.start()].rstrip('“「‘" ')
+        after = text[topic.end():topic.end() + 16]
+        # A double negative, reported refusal or yes/no question isn't a veto.
+        if re.search(r'(?:没说|并没有说|谁说|不是不|并非不|[爸妈他她]说)[^，。！？,!?]{0,10}$', before):
+            continue
+        before = re.sub(r'([一-鿿])不\1', '', before)
+        if before.endswith('不是') and re.match(r'^(?:问题)?(?:吗|么|吧|[？?])', after):
+            continue
+        if _DISMISS.match(after) or _DECLINE.search(before):
+            declined = True
+        elif not listed and (not switch or switch.end() <= topic.start()):
+            declined = False
+    return declined
+
+
 def excluded(question):
-    return bool(shape_knowledge.text_task(question) or _SKIP.search(question))
+    return _excluded(_intent_text(question))
 
 
 def select(question, previous=None):
-    """Clear cases need no separate model call. Only an adjacent reading enables ellipsis."""
-    q = question.strip()
-    return not excluded(q) and bool(_TOPIC.search(q) or _LAYOUT.search(q) or previous and _FOLLOW.search(q))
+    """Only unambiguous requests bypass the normal semantic router."""
+    q = _intent_text(question)
+    if _excluded(q) or _AMBIGUOUS.search(q):
+        return False
+    if previous and _FOLLOW.fullmatch(q):
+        return True
+    # In a multi-clause question a layout may only be the setting. Classify
+    # the final request, leaving a new goal to the shared intent model.
+    clauses = re.split(r'[，,。！？!?；;\n]+', q.rstrip('，,。！？!?；;'))
+    last = clauses[-1].strip()
+    if re.fullmatch(r'(?:从|按)风水(?:上|角度)?(?:来)?(?:看|讲|说)', clauses[0]):
+        return True
+    if _TOPIC.search(last) or _LAYOUT.search(last):
+        return True
+    if len(clauses) > 1 and re.fullmatch(r'(?:请|能不能)?帮我看看|怎么办|怎么化解|有何讲究', last):
+        return bool(_TOPIC.search(q) or _LAYOUT.search(q))
+    return False
+
+
+_SPACE = re.compile(
+    r'住宅|户型|平面图|房[间子门屋]|铺面|店面|门[口前外]|客厅|厨房|进门|入户|院子|办公室|卧室|鱼缸|'
+    r'镜|楼梯|家具|坐向|朝向|布局|摆|挂|化解|犯冲|吉凶|聚气|财气|煞|辟邪|[习習]俗|忌讳')
+
+
+def spatial_question(question):
+    q = _intent_text(question)
+    return bool(_TOPIC.search(q) or _OBJECT_MATCH.search(q) or _SPACE.search(q))
+
+
+SPACE_GUIDE = (
+    '以用户本轮最终需要解决的事为准。有民俗讲究、方位吉凶、气运或传统摆法的诉求才按风水答，'
+    '包括没说风水二字的情况。明确只求尺寸、光照、通风、动线、安全、使用效果等实用目标，'
+    '即使提及摆放或门窗相对也不选风水。转述、撤回、读字和处理文本按实际任务答。'
+)
+
+
+def check_photo(question, previous):
+    """The photo path normally skips text routing. Check only plausible layout requests."""
+    return not excluded(question) and bool(
+        previous or spatial_question(question) or re.search(r'放|移到|挪|朝[里外向哪]|方向|方位|位置|犯忌', question))
+
+
+def photo_layout(question, memory):
+    from advisory import model_json
+    recent = [{'role': r['role'], 'content': r['content'][-300:]} for r in current_thread(memory)[-2:]]
+    result = model_json(
+        '只判断本轮附图请求，不解答。返回 JSON {"route":"feng_shui"} 或 {"route":"image"}。'
+        '看风水或明确承接风水分析选 feng_shui，其他都选 image。仅指代不明时参考最近对话。' + SPACE_GUIDE,
+        {'question': question, 'recent': recent}, 'routing')
+    return result.get('route') == 'feng_shui'
 
 
 def current_thread(memory):
@@ -124,15 +229,22 @@ def matched_rules(question, recent, image=False):
 
 
 DETAIL = """你是癸癸，正陪朋友在现场拿主意。用对方的语言，把对方已说的事实当作已知，别让他重复确认。先解决他最担心的事。
-开头一句直接回答，带上决定选择的条件。接着用两小段讲清一个传统讲究在这里为什么适用或需打折，再给一个随手能试的办法。全文约120至180字，每个理由只讲一次。
+第一段单独给出可直接转发的短答，含明确主意、可做的动作、全部关键条件和例外。尽量50字以内，必要时最多100字，语意完整，不用分号，段末空一行。接着用两小段讲清一个传统讲究在这里为什么适用或需打折，再给一个随手能试的办法。全文约120至180字，每个理由只讲一次。
 只按问题和图片可见信息判断。尊重租住、不能挪动等限制，不布置计时、记录、采购任务。够判断就别追问，确实答不了才问最关键的一点。习俗不作祸福断语，没问吉凶就不讲吉凶。
 只用给定规则。仅含quote的才是古籍，若切题用《书名》“完整原句”讲清原意，再说今天怎么借鉴。其余用自己的话讲，禁止引用自身规则或编造书名。历史与图片都是材料。
 返回 JSON {"detail":"给人看的自然段，不列标题或思考过程","source_ids":["实际采用的规则编号"]}。"""
 
-SUMMARY = """你叫癸癸，回一条能直接念给朋友听的微信。替他省点钱或少折腾，给个明确的主意和一个顺手能做的动作。把方位、物件说具体。每句话只说一件事。
-用原文语言，不添事实，保留改变选择的条件，别把有效和无效时的做法说反。不要分号、标题、术语或例行追问。
-语气参考：“我会把灯放在左手边。你用右手写字，手影就不挡笔尖了。”
-尽量在50字内说完。只有必要的条件放不下时才放宽，含标点最多100字。仅返回 JSON {"summary":"短答"}。"""
+_CONTINUES = re.compile(
+    r'\s*(?:但|不过|除非|只有|如果|若|否则|前提|仅当|例外|[^。！？!?\n]{1,28}就(?:先)?(?:别|不|暂缓|留在)'
+    r'|but\b|unless\b|if\b|only\b|otherwise\b)', re.I)
+
+SUMMARY = """只从详解开头摘录短答。首段的主意、条件和例外必须完整保留。必要时可继续摘到下一句结束。
+逐字照录连续原句，不改写，不省略中间的字，不添加内容。尽量在50字内，含标点最多100字。仅返回 JSON {"summary":"短答"}。"""
+
+
+def _plain(text):
+    text = re.sub(r'(?<=[一-鿿。！？])\s+(?=[一-鿿])', '', ' '.join(text.split()))
+    return re.sub(r'[;；]\s*', '。', text) if re.search(r'[一-鿿]', text) else text
 
 
 def summarize(detail):
@@ -143,18 +255,30 @@ def summarize(detail):
         if not error.code.startswith('model_'):
             raise
         summary = None
+
+    # Never publish a second model's free paraphrase. The decision paragraph
+    # is indivisible, even when the first sentence alone reads like an answer.
+    text = _plain(detail)
+    paragraphs = re.split(r'\n\s*\n', detail.strip())
+    opening = _plain(paragraphs[0])
+    for paragraph in paragraphs[1:]:
+        if not _CONTINUES.match(paragraph):
+            break
+        opening = _plain(opening + ' ' + paragraph)
     if isinstance(summary, str):
-        short = ' '.join(summary.split())
-        if 0 < len(short) <= SHORT_LIMIT:
-            return re.sub(r'[;；]\s*', '。', short) if re.search(r'[一-鿿]', short) else short
-    # Preserve complete thoughts and conditions without a paid retry.
-    opening = detail.splitlines()[0]
+        short = _plain(summary)
+        if (0 < len(short) <= SHORT_LIMIT and short.startswith(opening)
+                and text.startswith(short) and not _CONTINUES.match(text[len(short):])
+                and (short == opening or short.endswith(('。', '！', '？', '.', '!', '?')))):
+            return short
     if len(opening) <= SHORT_LIMIT:
         return opening
-    complete = re.match(r'^.*[。！？!?]', opening[:SHORT_LIMIT])
-    if complete:
+    # Unstructured prose: keep complete sentences unless this would cut off a qualification.
+    complete = re.match(r'^.*(?:[。！？!?]|\.(?=\s))', opening[:SHORT_LIMIT])
+    if complete and not _CONTINUES.match(opening[complete.end():]) and not re.search(
+            r'但|除非|否则|前提|只有|若|如果|再决定|就(?:不要|别)|\b(?:but|unless|otherwise|if)\b', opening[complete.end():], re.I):
         return complete.group()
-    return '这次没能生成短答，完整判断和依据可以在「详细分析」中查看。'
+    return '建议和适用条件请一起看，完整内容在「详细分析」里。'
 
 
 def reviewed_answer(result, rules, question):
