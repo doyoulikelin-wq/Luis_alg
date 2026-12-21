@@ -29,6 +29,7 @@ class AnswerModeTests(unittest.TestCase):
                                '我不是在问星图算法，我在问怎么劝朋友', '不要讲命理和风水，我只想聊人际',
                                '不看风水，先停一下。', '不看风水，别再算我的八字', '不看风水，先陪我聊聊',
                                '今天十二时辰宜忌，不对，我只想找人聊聊', '换个话题，我想聊聊工作压力',
+                               '今天运势怎么样？算了，陪我聊会儿吧。', '今天运势怎么样？今天先聊到这里吧。',
                                '星图算法是怎么回事，算了，安慰我就好', '请翻译“我的命盘怎么看”')):
             with self.subTest(q=q):
                 self.model.side_effect = [stale, {'answer':'我在。'}]
@@ -48,6 +49,20 @@ class AnswerModeTests(unittest.TestCase):
                                    '我今天运气真差，想吐槽一下', '他今天运气也太差了，陪我聊聊天吧',
                                    '今天运气真差，能不能听我说说？', '我今天运气真差',
                                    '我昨天运气真差，能陪我聊会儿吗？', '我前天运气不错，捡到了钱包',
+                                   '今天感觉运势不太好', '我今天运势真好，想跟你分享一下！',
+                                   '今天运势也太差了吧，真烦', '昨天运势真差，帮我分析一下我为什么会这么难过。',
+                                   '昨天运势真差，我想跟你说说。', '昨天运势真差，我不想让你分析。',
+                                   '朋友都说我昨天运势差，帮我分析下怎么跟她沟通。',
+                                   '昨天运势真差，怎么和同事沟通你能帮我分析一下吗？',
+                                   '帮我分析一下朋友说我昨天运势不好是不是在吓我？',
+                                   '帮我分析一下，朋友说我昨天运势不好是不是在吓我？',
+                                   '帮我分析下同事说我今天运势差，是在挖苦我吗？',
+                                   '帮我分析一下朋友跟我说昨天运势不好是不是在吓唬我？',
+                                   '帮我分析下我昨天运势不好这句话是什么意思？',
+                                   '我今天感觉运势不太好，能陪我聊会儿吗？', '我昨天运势真好，想和你分享一下。',
+                                   '我今天运势真差，怎么让自己开心起来？',
+                                   '昨天有人给我八字分析，说我明天运势差。',
+                                   '我昨天的运势一言难尽。', '难道这就能说明明天运势不好？',
                                    '今天真是好运气！', '昨天真是好运气呢！', '朋友说“昨天运气如何”，我该怎么回？',
                                    '我没问你昨天的运气怎么样', '他说昨天的运气怎么样？')):
                 with self.subTest(saved=saved, q=q):
@@ -69,10 +84,26 @@ class AnswerModeTests(unittest.TestCase):
                 ('昨天的运气怎么样？', ['2026-12-19']), ('明天的运气如何？', ['2026-12-21']),
                 ('那后天的运气呢？', ['2026-12-22']), ('2027年3月8日的运气怎么样？', ['2027-03-08']),
                 ('帮我算算昨天的运气', ['2026-12-19']), ('算一下2027年3月8日的运气', ['2027-03-08']),
+                ('为什么我昨天运势不好', ['2026-12-19']),
+                ('帮我分析一下为什么我昨天运势不好', ['2026-12-19']),
+                ('昨天运势真差，能帮我详细分析一下吗？', ['2026-12-19']),
+                ('昨天运势真差，能讲讲原因吗？', ['2026-12-19']),
+                ('昨天上午十点的运势不太好，帮我详细分析一下', ['2026-12-19']),
+                ('昨天运势差，明天上午十点呢？', ['2026-12-21']),
                 ('我想看看2027年3月8日的运气怎么样？', ['2027-03-08']),
                 ('能帮我查一下明天的运气吗？', ['2026-12-21']),
                 ('我昨天运气真差，明天的运气怎么样？', ['2026-12-21']),
                 ('我昨天运气真差，明天运势如何？', ['2026-12-21']),
+                ('今天感觉运势不太好，明天的运势如何？', ['2026-12-21']),
+                ('明天运势咋样', ['2026-12-21']),
+                ('请详细分析明天的运势', ['2026-12-21']),
+                ('明天上午十点的运势怎么样？', ['2026-12-21']),
+                ('明后天运势分别怎么样', ['2026-12-21','2026-12-22']),
+                ('明后天的运势和配饰建议', ['2026-12-21','2026-12-22']),
+                ('今天感觉运势不太好，请详细分析明后天的运势', ['2026-12-21','2026-12-22']),
+                ('昨天运势真差，看看今天的运势呢？', ['2026-12-20']),
+                ('昨天运势还不错，明天怎么样？', ['2026-12-21']),
+                ('昨天运势如何，明天的运势如何', ['2026-12-19','2026-12-21']),
                 ('我前天运气不错。明后天运气如何？', ['2026-12-21','2026-12-22']),
                 ('昨天，明天的运气怎么样？', ['2026-12-19','2026-12-21']),
                 ('昨天和明天运气如何？', ['2026-12-19','2026-12-21']),
@@ -89,10 +120,69 @@ class AnswerModeTests(unittest.TestCase):
                 self.assertEqual(data['question'], q)
                 day = data['chart_reading']['periods']['day']
                 self.assertEqual([w['requested_period'] for w in day.get('windows', [day])], dates)
+                if '上午十点' in q:
+                    self.assertTrue(data['chart_reading']['periods']['hour']['requested_period'].startswith(dates[0]+'T10:00'))
         self.model.side_effect = [chat, {'answer':'真为你高兴。'}]
         reply = self.send('我这两天运气真好，想跟你分享一下！', 'share')['message']
         self.assertEqual((reply['answer_mode'], reply['content']), ('renli', '真为你高兴。'))
         self.assertNotIn('chart_reading', self.model.call_args.args[1])
+
+    def test_explicit_daily_outlook_requests_survive_a_chat_classification(self):
+        with self.db as db:
+            db.execute("UPDATE accounts SET profile=? WHERE id='a'", (json.dumps(orbit.PROFILE),))
+        for i, q in enumerate(('今天运势是不是不太好？', '今天运势', '帮我分析一下今天的运势',
+                               '为什么今天运势不太好', '今天运势真好，能帮我分析一下吗？',
+                               '帮我分析一下我今天的运势是不是不太好？',
+                               '今天运势真的很差吗？', '为什么说今天运势差？',
+                               '今天感觉运势不太好，帮我分析一下', '先别安慰我，帮我看看今天的运势')):
+            with self.subTest(q=q):
+                self.model.side_effect = [{'route':'chat','chart_request':'none'}, {'answer':'流日解读。'}]
+                reply = self.send(q, str(i))['message']
+                data = self.model.call_args.args[1]
+                self.assertEqual((reply['answer_mode'], data['question']), ('tianji', q))
+                self.assertIn('day', data['chart_reading']['periods'])
+
+    def test_reading_method_can_precede_or_follow_the_request(self):
+        self.enterContext(patch.object(advisory, 'datetime', CalendarClock))
+        with self.db as db:
+            db.execute("UPDATE accounts SET profile=? WHERE id='a'", (json.dumps(orbit.PROFILE),))
+        for route in ({'route':'chat','chart_request':'none'},
+                      {'route':'personal','chart_request':'self','reading_focus':['chart']}):
+            for i, q in enumerate(('昨天运势真差，能帮我结合八字分析一下吗？',
+                                   '昨天运势真差，能结合八字帮我分析一下吗？',
+                                   '昨天运势真差，能请你结合命盘再帮我分析一下吗？',
+                                   '昨天运势真差，结合我的八字给我详细分析一下。')):
+                with self.subTest(route=route['route'], q=q):
+                    self.model.side_effect = [route, {'answer':'流日解读。'}]
+                    reply = self.send(q, route['route']+str(i))['message']
+                    data = self.model.call_args.args[1]
+                    self.assertEqual((reply['answer_mode'], data['question']), ('tianji', q))
+                    day = data['chart_reading']['periods']['day']
+                    self.assertEqual(day['requested_period'], '2026-12-19')
+
+    def test_outlook_mentions_only_start_a_reading_when_requested(self):
+        self.enterContext(patch.object(advisory, 'datetime', CalendarClock))
+        with self.db as db:
+            db.execute("UPDATE accounts SET profile=? WHERE id='a'", (json.dumps(orbit.PROFILE),))
+        for i, (q, mode) in enumerate((
+                ('今天这运势啊，真是一言难尽。', 'renli'),
+                ('等了很久还是白跑一趟。朋友说我昨天运势差。', 'renli'),
+                ('迟到也得怪昨天的运势吗？', 'renli'),
+                ('不过我真想看看，按我的八字分析今天的运势。', 'tianji'),
+                ('那明天呢？', 'tianji'),
+                ('算了，先不看了。我就是心疼那俩小时。', 'renli'),
+                ('好啦，晚安。', 'renli'))):
+            with self.subTest(q=q):
+                self.model.side_effect = [{'route':'chat','chart_request':'none'}, {'answer':'收到。'}]
+                reply = self.send(q, str(i))['message']
+                data = self.model.call_args.args[1]
+                self.assertEqual((reply['answer_mode'], data['question']), (mode, q))
+                if mode == 'renli':
+                    self.assertNotIn('chart_reading', data)
+                else:
+                    day = data['chart_reading']['periods']['day']
+                    if q == '那明天呢？':
+                        self.assertEqual(day['requested_period'], '2026-12-21')
 
     def test_negated_or_reported_comfort_does_not_cancel_a_reading(self):
         with self.db as db:

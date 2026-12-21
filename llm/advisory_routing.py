@@ -161,8 +161,8 @@ def active_task(question, route):
 # turn a question about a reading into a request for comfort.
 _SUPPORT_REQUEST = re.compile(
     r'(?:我|你|请|先|只|就|想|要|需要|希望|让|被|可以|能不能|能|麻烦)*'
-    r'(?:安慰(?:一下|安慰)?我?|陪陪?我(?:聊聊?天?|说说话)?|听我(?:说说?|讲讲?|吐槽)?|吐槽)'
-    r'(?:一下|一会儿?)?(?:就好|就行|好不好|好吗)?[吧吗呀啊呗~～]*')
+    r'(?:安慰(?:一下|安慰)?我?|陪[陪伴]?我(?:聊聊?天?|说说话)?|陪伴|听我(?:说说?|讲讲?|吐槽)?|吐槽)'
+    r'(?:一下|一?会儿?)?(?:就好|就行|好不好|好吗)?[吧吗呀啊呗~～]*')
 
 
 def ordinary_request(question, *, photo=False):
@@ -170,7 +170,7 @@ def ordinary_request(question, *, photo=False):
     if shape_knowledge.text_task(question) or re.search(r'转录|转成文字|逐字抄|只(?:要|需)?(?:识别|提取|读出)', question):
         return True
     final = re.split(r'[，,。！？!?；;\n]', question.rstrip().rstrip('，,。！？!?；;'))[-1].strip()
-    if re.fullmatch(r'(?:请|先|就)*(?:停(?:止|下|一下)?|算了|到此为止|别说了)吧?', final):
+    if re.fullmatch(r'(?:今天)?(?:请|先|就)*(?:停(?:止|下|一下)?|算了|到此为止|别说了|聊?到这[里儿]?)吧?', final):
         return True
     if photo and re.search(r'抄写|誊写|读出|提取|(?:什么|哪)(?:[一二两三四几]个?)?字', final):
         return True
@@ -216,7 +216,7 @@ def chat_mode(question, previous_mode, *, ordinary=False, other_route=None, imag
 def requested_flow_day(question, recent, routes):
     """Resolve the day being discussed from user turns, never from an assistant's denial."""
     def names_day(text):
-        text = advisory_days.active_text(text)
+        text = advisory_days.day_request(advisory_days.active_text(text))
         return (_DAY_ANCHOR.search(text) and (_DAY_TERMS.search(text) or advisory_days.asks_luck(text))
                 and not advisory_days.OTHER_PERSON.search(text) and not shape_knowledge.text_task(text)
                 and not re.search(r'(?:出生|本命)(?:时|那天)?的?日柱|日主|日元', text))

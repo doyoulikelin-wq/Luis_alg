@@ -58,12 +58,26 @@ _FOLLOW = re.compile(
     r'(?:那|这|那天|这天|这两天|那两天|这几天|那几天|再|我|问的是|的|看看|帮我|请|也|说说|具体|分别|和|与|到|至|'
     r'解读|分析|一下|怎么样|如何|怎样|好不好|为什么|为啥|怎么说|呢|呀|啊|吧|吗|么|[。，,、？?！!])*')
 # Match the request in parts so “我想看看” and “能帮我查一下” keep their dates.
-ASK_READING = (r'(?:我|的|想问?|请问?|你(?=帮|能|可以)|能不能|能否|可以|能|麻烦你?|帮我|帮忙|给我|知道|听听|说说|'
+ASK_READING = (r'(?:我|的|想问?|请[问你]?|再|你(?=帮|能|可以)|能不能|能否|可以|能|麻烦你?|帮我|帮忙|给我|知道|听听|说说|'
                r'[看算查](?:一下|下)?|\s)*')
 OUTLOOK = r'(?:怎么样|怎样|如何|好不好|好吗|吗|呢|吧)?[？！!?。～~\s]*'
 _LUCK_REQUEST = re.compile(ASK_READING + r'(?:整体|个人)?运气' + OUTLOOK)
-_LUCK_REMARK = re.compile(r'(?:[好坏]运气|运气(?:真|很|太|还|也太|有点|挺|不太)?(?:不错|差|糟|背|不?好|一般))[了啊呀呢！!～~]*$')
+_LUCK_REMARK = re.compile(
+    r'(?:[好坏]运气|运[气势](?:感觉|觉得)?(?:真是?|很|太|还|也太|有点|挺|不太)?'
+    r'(?:不错|差|糟|背|不?[好顺]|一般|一言难尽))[了啊呀呢吧！!～~]*$')
+# Match the verb and its object together. A reported forecast inside a
+# question about the speaker is not itself a request for a reading.
+_READ_VERB = r'(?:分析|解读|看看|算算|(?:讲讲|说说)(?=原因))(?:一下|下)?'
+_INTERPRET = re.compile(
+    ASK_READING + rf'(?:(?:按|从|结合)(?:我的?)?(?:八字|命盘)上?{ASK_READING})?'
+    r'(?:(?:很|更)?(?:详细|深入|具体|认真|仔细|好好)地?)?'
+    rf'(?:(?:{_READ_VERB})?(?:为什么|为啥|怎么|为何)说?|{_READ_VERB})'
+    rf'(?:我?的?(?:整体|个人)?(?:{_LUCK_REMARK.pattern}|运势[啊呀]+)|'
+    r'(?:我?的?(?:命盘|八字)|原因|是?怎么回事|为什么(?:会这样)?)?' + OUTLOOK + r')')
 _OTHER_SUBJECT = re.compile(r'(?:朋友|同事|同学|他|她|别人|孩子|老婆|老公|对象|父母|爸爸|妈妈|儿子|女儿)(?:本人)?的?')
+_OUTLOOK_MENTION = re.compile(
+    rf'(?:(?:{_OTHER_SUBJECT.pattern}|有人|听|据)(?:还|也|都|就)?(?:[跟对给]我)?说|怪|归因于|难道).*运势'
+    rf'|说.*运势.*的{_OTHER_SUBJECT.pattern}|运势(?:[啊呀]+$|.*这句?话)')
 OTHER_PERSON = re.compile(
     _OTHER_SUBJECT.pattern + r'(?:问|明天|明日|今天|后天|运势|财运|八字|盘|命盘|日柱)')
 _EXCLUDE = re.compile(
@@ -163,6 +177,11 @@ def _without_dates(text):
     return _DATE.sub('', _SPAN.sub('', text)).removeprefix('从')
 
 
+def _without_period(text):
+    from dao_dialogue import _HOUR, _SPOKEN_CLOCK
+    return _HOUR.sub('', _SPOKEN_CLOCK.sub('', _without_dates(text))).strip()
+
+
 def asks_luck(text, *, other=False):
     """Match a request, not a story about luck or a reported question."""
     if other:
@@ -175,17 +194,46 @@ def asks_luck(text, *, other=False):
     return bool(_LUCK_REQUEST.fullmatch(core) or _FOLLOW.fullmatch(core.replace('运气', '')))
 
 
+def day_request(text, *, classified=False):
+    """Keep a feeling out of both day lookups unless the user asks to interpret it."""
+    if '运势' not in text and '运气' not in text:
+        return text
+    # Only set aside incidental mentions. Keep the original date parser for
+    # actual requests, including comparisons, time of day and accessory advice.
+    clauses = re.findall(r'[^，,。！!；;？?]+[？?]*', text)
+    start = 0
+    for i, clause in enumerate(clauses):
+        remark = _LUCK_REMARK.search(clause) or (not classified and _OUTLOOK_MENTION.search(clause))
+        if remark and not _TOPIC.search(clause[:remark.start()]) and not _INTERPRET.fullmatch(_without_period(clause)):
+            start = i + 1
+        elif _TOPIC.search(clause) or asks_luck(clause):
+            if not start:
+                return text
+            tail = '，'.join(clauses[start:])
+            return tail if _DATE.search(tail) or _SPAN.search(tail) or _POINT.search(tail) else text
+    if not start:
+        return text
+    if start == len(clauses):
+        return text if classified else ''
+    tail = '，'.join(clauses[start:])
+    core = _without_period(tail)
+    dated = _DATE.search(tail)
+    follow = dated and re.fullmatch(r'那?会?' + OUTLOOK, core)
+    if not (classified or follow or _INTERPRET.fullmatch(core) or _FOLLOW.fullmatch(tail)):
+        return ''
+    # Inherit the subject, replacing both the old date and its time.
+    return _without_period(clauses[start - 1]) + '，' + tail if dated else text
+
+
 def _resolve(text, clock, prior, classified=False):
     if not text or _EXCLUDE.search(text) or OTHER_PERSON.search(text) or shape_knowledge.text_task(text):
         return None
     if '北京时间' in text:
         clock = clock.astimezone(ZoneInfo('Asia/Shanghai'))
-    # Ignore a dated anecdote only when a separate dated reading follows.
-    if '运气' in text:
-        lead, *rest = re.split(r'[，,。！!；;]', text, maxsplit=1)
-        if (rest and _LUCK_REMARK.search(lead) and _DATE.search(lead) and not _TOPIC.search(lead)
-                and _DATE.search(rest[0]) and (_TOPIC.search(rest[0]) or asks_luck(rest[0]))):
-            text = rest[0]
+    original = text
+    text = day_request(text, classified=classified)
+    if not text:
+        return None
     recheck = bool(_RECHECK.search(text))
     short = _FOLLOW.fullmatch(_without_dates(text))
     dated_span = short and text.startswith('从') and _SPAN.search(text) and _DATE.search(text)
@@ -223,7 +271,8 @@ def _resolve(text, clock, prior, classified=False):
     if len(dates) > 31 or any(not 1901 <= d.year <= 2100 for d in dates):
         raise ValueError
     personal = bool(_PERSONAL.search(text) or (short and classified) or (follow and prior.personal))
-    return Request(dates, clock, personal, recheck, hour)
+    return Request(dates, clock, personal, recheck, hour,
+                   dated_origin=text != original and other_date_mentioned(original))
 
 
 def resolve(question, recent, clock, *, classified=False):
