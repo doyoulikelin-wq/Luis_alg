@@ -5,6 +5,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 import advisory
+import advisory_routing
 import chat_images
 import city_reading
 import feng_shui
@@ -21,6 +22,8 @@ class Route:
     reading: ripple_chat.Reading | None = None
     topic: str | None = None
     city: tuple[str, ZoneInfo] | None = None
+    ordinary: bool = False
+    translation: str | None = None
 
     @property
     def local(self):
@@ -37,12 +40,22 @@ def validate_attachment(requested, profile, revision):
     return shape_context.validate(requested, profile, revision), None
 
 
-def select(con, thread, question, profile, revision, missing, body, shape, captured):
+def select(con, thread, question, profile, revision, missing, body, shape, captured, *, recent=()):
     """Read history in the same snapshot as the profile, before inserting this turn."""
     city = city_reading.location(body.get('current_city'))
+    photo = 'image_jpeg' in body
+    translation = advisory_routing.ongoing_translation(question, db.translation_requests(con, thread, recent))
+    if translation:
+        # Text still gets its usual semantic pass (including target language and explicit exits).
+        # A photo already goes straight to the vision writer with this conversation's instructions.
+        return Route('image' if photo else 'chat', selected=None if photo else shape, city=city,
+                     ordinary=photo, translation=translation)
+    question = feng_shui.active_request(question)
+    if advisory_routing.ordinary_request(question, photo=photo):
+        return Route('image' if photo else 'chat', selected=shape, city=city, ordinary=True)
     previous_layout = db.last_feng_shui(con, thread)
-    layout = feng_shui.select(question, previous_layout)
-    if 'image_jpeg' in body:
+    layout = feng_shui.select(question, previous_layout, photo=photo)
+    if photo:
         if layout or (previous_layout and question == chat_images.DEFAULT_QUESTION):
             return Route('feng_shui')
         if feng_shui.check_photo(question, previous_layout):
@@ -50,6 +63,13 @@ def select(con, thread, question, profile, revision, missing, body, shape, captu
         return Route('image', selected=shape)
     if city_reading.request(question):
         return Route('city', city=city)
+    # Resolve a generic “that picture” against the most recent actual attachment before
+    # looking up an older orbit. Let the ordinary semantic pass decide a changed task.
+    latest_photo = next((row['photo'] for row in recent if row['photo'] or row['shape']), False)
+    if (latest_photo and not layout and (not shape or shape['mode'] != 'explicit')
+            and re.search(r'图[上中里]|[这那][张幅个]图|照片', question)
+            and not re.search(r'星图|生辰核|命的形状', question)):
+        return Route('chat', city=city)
     reading = None if layout else ripple_chat.select(
         con, thread, question, profile, revision, missing, body.get('observation_context'), shape,
         captured, removed='shape_context' in body and shape is None)
@@ -152,13 +172,19 @@ def generate(route, question, profile, body, options):
             options['on_delta'](text)
         return route, text, [], detail
     context = options['lookup'](question)
+    if route.translation:
+        current = feng_shui.current_thread(context)
+        context = {'current_thread': advisory_routing.task_window(question, current, 10, route.translation)}
     delta = options.get('on_delta')
     missing = options['missing_birth']
     if route.kind == 'image_intent':
         route = (Route('feng_shui') if feng_shui.photo_layout(question, context)
                  else Route('image', selected=route.selected))
     if route.kind == 'image':
-        text = chat_images.answer(question, body['image_jpeg'], context, profile, route.selected, delta)
+        mode = advisory_routing.chat_mode(question, options.get('previous_mode'), ordinary=route.ordinary, image=True)
+        options['on_mode'](mode)
+        text = chat_images.answer(question, body['image_jpeg'], context, None if route.translation else profile,
+                                  route.selected, delta, answer_mode=mode)
         return route, text, [], None
     delivery = ReadingDelivery(delta, options.get('on_progress'))
     if route.kind == 'ripple':
@@ -171,7 +197,8 @@ def generate(route, question, profile, body, options):
         native = None if missing else body.get('analysis_input')
         if route.city:
             options = dict(options, calendar_zone=route.city[1])
-        text, citations = advisory.answer(question, context, profile, native, on_reading=delivery.begin, **options)
+        text, citations = advisory.answer(question, context, profile, native, on_reading=delivery.begin,
+                                         ordinary=route.ordinary, **options)
         if route.kind == 'feng_shui':
             route = Route('chat', selected=route.selected)
     if isinstance(text, shape_knowledge.MechanismRequest):

@@ -196,7 +196,10 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     if profile.get('date_known') is False:
                         for key in ('calendar','year','month','day','leap_month'):profile.pop(key,None)
                 shape, captured = turn_router.validate_attachment(requested_shape, profile, revision)
-                route = turn_router.select(con, thread, question, profile, revision, missing, body, shape, captured)
+                recent = db.recent_answers(con, thread)
+                previous_mode = recent[0]['answer_mode'] if recent else None
+                route = turn_router.select(con, thread, question, profile, revision, missing, body, shape, captured,
+                                           recent=recent)
                 now=db.stamp();uid=prior[0]['id'] if prior else str(uuid.uuid4())
                 if not prior:
                     con.execute("INSERT INTO messages VALUES (?,?,?,'user',?,'[]',?)",(uid,thread,client,question,now))
@@ -214,16 +217,30 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 if db.archive_version(con,acct)!=archive_version:
                     raise Fault(409,'memory_changed','会话记忆刚刚更新，请重新发送。')
                 if fresh['profile']!=account['profile']:raise Fault(409,'profile_changed','资料刚刚更新，请重新发送。')
+            # Local readings and specialist paths can finish without calling the chat writer.
+            answer_mode = 'tianji'
+            def on_mode(mode):
+                nonlocal answer_mode
+                answer_mode = mode
             options={'username':account['username'], 'lookup': lambda terms: db.memory(con,acct,thread,terms,uid),
+                     'on_mode': on_mode, 'previous_mode': previous_mode,
                      'observation_context': body.get('observation_context'), 'missing_birth': missing}
             if not missing and 'daily_fortune' in body and body.get('profile_revision') == revision:
                 options['daily_fortune'] = current_daily_fortune(
                     body['daily_fortune'], body.get('observation_context'), advisory.instant(started_at))
             if stream is not None:
                 stream.start(client)
+                sent_mode = False
+                def emit_delta(chunk):
+                    nonlocal sent_mode
+                    data = {'text': chunk}
+                    if not sent_mode and chunk.strip():
+                        data['answer_mode'] = answer_mode
+                        sent_mode = True
+                    stream.event('delta', data)
                 def publish(chunk):
                     check_snapshot()
-                    stream.event('delta', {'text': chunk})
+                    emit_delta(chunk)
                 def progress(phase, sources=None):
                     check_snapshot()
                     data = {'phase': phase}
@@ -253,6 +270,7 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     text, detail = turn_router.local_display(text)
                     citations = []
                 now=db.stamp();aid=str(uuid.uuid4());con.execute("INSERT INTO messages VALUES (?,?,?,'assistant',?,?,?)",(aid,thread,client,text,json.dumps(citations,ensure_ascii=False),now))
+                con.execute('INSERT INTO answer_modes(answer,answer_mode) VALUES(?,?)', (aid, answer_mode))
                 ripple_chat.remember(con,aid,revision,route.reading)
                 db.save_detail(con, aid, detail, kind='feng_shui' if route.kind == 'feng_shui' else 'professional')
                 con.execute('UPDATE conversations SET updated_at=? WHERE id=? AND account=?',(now,thread,acct))
@@ -267,7 +285,7 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
             if stream is not None and (route.local or detail):
                 # The quota and answer are now durable; a retry replays this exact result.
                 attempt=None
-                stream.event('delta',{'text':text})
+                emit_delta(text)
             return {'user_message':db.as_message(both[0]),'message':db.as_message(both[1])}
         except Exception as exc:
             if attempt is not None:
@@ -649,7 +667,8 @@ class Handler(BaseHTTPRequestHandler):
         if (verb,path)==('GET','/memory/search'):
             query=parse_qs(parts.query).get('q',[''])[0].strip()[:250]
             if not query:return {'messages':[]}
-            rows = con.execute('SELECT m.*,d.detail FROM messages m JOIN conversations c ON m.conversation=c.id '
+            rows = con.execute('SELECT m.*,d.detail,a.answer_mode FROM messages m JOIN conversations c ON m.conversation=c.id '
+                               'LEFT JOIN answer_modes a ON a.answer=m.id '
                                'LEFT JOIN feng_shui_details d ON d.answer=m.id WHERE c.account=? AND '
                                '(instr(lower(m.content),lower(?))>0 OR instr(lower(d.detail),lower(?))>0) '
                                'ORDER BY m.rowid DESC',(acct,query,query))

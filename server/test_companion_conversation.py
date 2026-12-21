@@ -3,6 +3,7 @@ import unittest
 from copy import deepcopy
 from unittest.mock import patch
 import advisory as chat
+from advisory_prompts import RENLI, PROFESSIONAL, JSON_REPLY, TEXT_REPLY
 import streaming
 from storage import Fault
 
@@ -15,6 +16,87 @@ def upstream(parts):
             on_delta(part)
         return ''.join(parts)
     return respond
+
+
+class AppVoiceTests(unittest.TestCase):
+    def test_current_turn_correction_and_memory_reach_the_writer_once(self):
+        question = '怕吵的是我妹，我喜欢热闹。'
+        archive = [record('user', '我妹妹不喜欢去音乐节。', current=False),
+                   record('assistant', '换个安静地方？'), record('user', '你记错了。'),
+                   record('assistant', '先缓缓，先去河边散步？'),
+                   record('assistant', '别的会话。', current=False)]
+        modes, seen = [], []
+        parts = ['我记反了。', '河边那条建议划掉。']
+        with (patch.object(chat, 'model_json', return_value={'route':'chat'}) as router,
+              patch.object(streaming, 'model_text', side_effect=upstream(parts)) as writer):
+            result = chat.answer(question, {'archive':archive}, {'birthplace':'北京'}, None,
+                                 on_delta=seen.append, on_mode=modes.append, previous_mode='tianji')
+        router.assert_called_once()
+        writer.assert_called_once()
+        self.assertEqual((modes, seen, result), (['renli'], parts, (''.join(parts), [])))
+        system, data, *_ = writer.call_args.args
+        self.assertTrue(system.startswith(RENLI))
+        self.assertIn('重复的铺垫词', system)
+        self.assertIn('连问两轮', system)
+        self.assertNotIn('河边', system)
+        self.assertNotIn(chat.PERSONA, system)
+        self.assertEqual(data['question'], question)
+        self.assertEqual(data['memory']['archive'], archive)
+        self.assertEqual(data['saved_profile'], {'birthplace':'北京'})
+        self.assertEqual(data['evidence'], {})
+
+    def test_declining_a_reading_can_still_recall_a_preference_from_a_long_archive(self):
+        question = '先别看风水了，我上次说最喜欢喝什么来着？'
+        prior = {'current_thread':[], 'past_excerpts':[]}
+        preference = record('user', '我平时喝无糖冰美式。', current=False)
+        route = {'route':'chat', 'memory_terms':['冰美式']}
+        modes = []
+        def lookup(query):
+            self.assertIn('冰美式', query)
+            return dict(prior, past_excerpts=[preference])
+        with patch.object(chat, 'model_json', side_effect=[route, {'answer':'无糖冰美式。'}]) as model:
+            chat.answer(question, prior, None, None, lookup=lookup, on_mode=modes.append,
+                        previous_mode='tianji', ordinary=True)
+        self.assertEqual(modes, ['renli'])
+        self.assertEqual(model.call_args.args[1]['memory']['past_excerpts'], [preference])
+
+    def test_unrelated_archive_cannot_change_voice_or_trigger_rewrite(self):
+        archive = [record('assistant', '先走一点，先试一下？', current=False),
+                   record('assistant', '几点吃饭？')]
+        text = '先加一点水，再加一点盐。'
+        with patch.object(chat, 'model_json', side_effect=[{'route':'chat'}, {'answer':text}]) as model:
+            answer = chat.answer('汤怎么调味？', {'archive':archive}, None, None, on_mode=lambda _:None)
+        self.assertEqual([call.args[2] for call in model.call_args_list], ['routing','answer'])
+        self.assertEqual(model.call_args.args[0], RENLI + JSON_REPLY)
+        self.assertEqual(answer, (text, []))
+
+    def test_ongoing_translation_keeps_target_and_quoted_question(self):
+        memory = {'current_thread':[record('user','接下来都翻译成英文，只要译文。'),
+                                    record('assistant','Shall we go?'), record('assistant','Where to?')]}
+        route = {'route':'chat', 'chart_request':'text_task', 'delivery_language':'en'}
+        modes = []
+        with (patch.object(chat, 'model_json', return_value=route),
+              patch.object(streaming, 'model_text', side_effect=upstream(['What is my chart?'])) as writer):
+            chat.answer('我的八字是什么？', memory, {'birthplace':'北京'}, None, on_delta=lambda _:None,
+                        on_mode=modes.append, previous_mode='tianji')
+        system, data, *_ = writer.call_args.args
+        self.assertEqual(modes, ['renli'])
+        self.assertIn(RENLI, system)
+        self.assertIn('BCP 47）为 en', system)
+        self.assertNotIn('连问两轮', system)
+        self.assertNotIn('saved_profile', data)
+        self.assertEqual(data['question'], '我的八字是什么？')
+
+    def test_tianji_preserves_professional_instructions_after_companionship(self):
+        with (patch.object(chat, 'model_json', return_value={'route':'theory'}),
+              patch.object(streaming, 'model_text', side_effect=upstream(['日主是出生日的天干。'])) as writer):
+            chat.answer('什么叫日主？', {'current_thread':[]}, None, None, on_delta=lambda _:None,
+                        on_mode=self.fail, previous_mode='renli')
+        system, data, *_ = writer.call_args.args
+        self.assertEqual(data['route'], 'theory')
+        self.assertIn(chat.PERSONA + PROFESSIONAL, system)
+        self.assertIn(TEXT_REPLY, system)
+        self.assertNotIn(RENLI, system)
 
 
 class CompanionConversationTests(unittest.TestCase):

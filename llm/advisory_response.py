@@ -5,7 +5,7 @@ import re
 import classics_search
 import shape_knowledge
 from advisory_citations import CitedProse, quotation_to_verify, quote_options
-from advisory_prompts import PERSONA, PROFESSIONAL, JSON_REPLY, TEXT_REPLY, _LANGUAGE_DELIVERY
+from advisory_prompts import PERSONA, RENLI, PROFESSIONAL, JSON_REPLY, TEXT_REPLY, _LANGUAGE_DELIVERY
 from storage import Fault
 
 _SETUP_PATH = '右上角设置图标 → 生辰资料'
@@ -113,11 +113,34 @@ def limited_reply(data, on_delta, *, compose):
     return ('只看这个时辰，还不能说你个人喜哪一行。' if data['same_limit_discussed'] else '没有本人的命盘，个人喜用还定不下来。'),[]
 
 
+def _renli_instructions(data):
+    """Use the form of recent replies without copying any archived text into system."""
+    if data.get('text_task') or data.get('delivery_language'):
+        return RENLI
+    memory = data.get('memory', {})
+    recent = memory.get('current_thread', memory.get('archive', []))
+    answers = []
+    for row in reversed(recent):
+        if row['role'] == 'assistant' and row.get('is_current', True):
+            answers.append(row['content'].strip())
+            if len(answers) == 2:
+                break
+    if not answers:
+        return RENLI
+    system = RENLI
+    if answers[0].count('先') >= 2 or len(re.findall('一下|一点', answers[0])) >= 2:
+        system += '\n上次回复里有重复的铺垫词。这次从具体动作或感受说起，能省的修饰就省掉。数量、原话和必要的顺序照留。'
+    if len(answers) == 2 and all(text.endswith(('？', '?')) for text in answers):
+        system += '\n已经连问两轮。除非对方要你提问或确实缺必要信息，这次说完就停。'
+    return system
+
+
 def answer_instructions(data):
     language = data.get('delivery_language')
     professional = data['route'] in ('theory','personal') and 'chart_limit' not in data
-    system = PERSONA + (PROFESSIONAL if professional else '')
-    if data['route'] == 'chat' and not language:
+    renli = data.get('answer_mode') == 'renli' and data['route'] == 'chat'
+    system = _renli_instructions(data) if renli else PERSONA + (PROFESSIONAL if professional else '')
+    if data['route'] == 'chat' and not renli and not language:
         system += ('\n日常问题直接给可执行的简短回答，先检查用户的限制和必要条件。'
                    '数量、用具和步骤要前后一致。避免引入未说明的特殊材质，盛过食物的用具仍要洗，别让生熟食混用。')
     if professional and not language:

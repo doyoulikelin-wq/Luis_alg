@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, account TEXT NOT 
 CREATE INDEX IF NOT EXISTS threads_account ON conversations(account,updated_at);
 CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, client_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, citations TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(conversation,client_id,role));
 CREATE INDEX IF NOT EXISTS archive_conversation ON messages(conversation);
+CREATE TABLE IF NOT EXISTS answer_modes (
+ answer TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ answer_mode TEXT NOT NULL CHECK(answer_mode IN ('renli','tianji')));
 CREATE TABLE IF NOT EXISTS chat_images (
  user_message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
  digest TEXT NOT NULL, jpeg BLOB NOT NULL);
@@ -163,11 +166,17 @@ def as_message(row):
         result['shape_context'] = json.loads(row['shape_json'])
     if 'detail' in row.keys() and row['detail']:
         result['detail'] = row['detail']
+    # A history refresh can recover a committed turn without resubmitting a cancelled request.
+    if row['role'] == 'assistant' and 'client_id' in row.keys():
+        result['client_id'] = row['client_id']
+    if 'answer_mode' in row.keys() and row['answer_mode']:
+        result['answer_mode'] = row['answer_mode']
     return result
 
 
 def turn_messages(con, thread, client=None):
-    query = ('SELECT m.*, s.shape_json, i.digest AS image_digest, d.detail FROM messages m '
+    query = ('SELECT m.*, s.shape_json, i.digest AS image_digest, d.detail, a.answer_mode FROM messages m '
+             'LEFT JOIN answer_modes a ON a.answer=m.id '
              'LEFT JOIN shape_turns s ON s.user_message=m.id '
              'LEFT JOIN chat_images i ON i.user_message=m.id '
              'LEFT JOIN feng_shui_details d ON d.answer=m.id '
@@ -177,6 +186,38 @@ def turn_messages(con, thread, client=None):
         query += ' AND m.client_id=?'
         args += (client,)
     return con.execute(query+' ORDER BY m.rowid', args).fetchall()
+
+
+_RECENT_TURNS = 6
+
+
+def recent_answers(con, thread):
+    """The same six completed exchanges used for resolving ellipses, newest first."""
+    return con.execute("""SELECT a.answer_mode, u.content AS question,
+        i.user_message IS NOT NULL AS photo, s.shape_json <> 'null' AS shape
+        FROM messages m LEFT JOIN answer_modes a ON a.answer=m.id
+        LEFT JOIN messages u ON u.conversation=m.conversation AND u.client_id=m.client_id AND u.role='user'
+        LEFT JOIN chat_images i ON i.user_message=u.id
+        LEFT JOIN shape_turns s ON s.user_message=u.id
+        WHERE m.conversation=? AND m.role='assistant' ORDER BY m.rowid DESC LIMIT ?""",
+        (thread, _RECENT_TURNS)).fetchall()
+
+
+def translation_requests(con, thread, recent):
+    """Only completed requests in this conversation can establish a standing instruction."""
+    for row in recent:
+        if row['answer_mode'] == 'tianji':
+            return
+        yield row['question']
+    if len(recent) == _RECENT_TURNS:
+        for mode, question in con.execute("""SELECT a.answer_mode, u.content FROM messages m
+                JOIN messages u ON u.conversation=m.conversation AND u.client_id=m.client_id AND u.role='user'
+                LEFT JOIN answer_modes a ON a.answer=m.id
+                WHERE m.conversation=? AND m.role='assistant' ORDER BY m.rowid DESC LIMIT -1 OFFSET ?""",
+                (thread, _RECENT_TURNS)):
+            if mode == 'tianji':
+                break
+            yield question
 
 
 def save_detail(con, aid, detail, *, kind='feng_shui'):

@@ -406,7 +406,8 @@ def chart_answer(question, memory, profile, native, observation, focus, routes, 
     return compose(data,sources,on_delta,on_progress)
 
 
-def _theory_answer(question, memory, nearby, profile, calendar_now, routes, knowledge_terms, on_delta, on_progress, on_reading=None):
+def _theory_answer(question, memory, nearby, profile, calendar_now, routes, knowledge_terms, on_delta, on_progress,
+                   on_reading=None, *, original_question):
     sources, public, instructions = {}, {}, ''
     ids = routes.get('ids')
     catalog_ids = [i for i in ids[:4] if isinstance(i,str) and i in BOOKS] if isinstance(ids,list) else []
@@ -450,7 +451,7 @@ def _theory_answer(question, memory, nearby, profile, calendar_now, routes, know
                 instructions = '本轮没有找到直接支持所问说法的篇章。结合问题说明还不能据此核实哪一层；不能给出未经核对的特定命理规则、个人断语、书章或原话。'
         else:
             instructions = '问术语区别先按 native.definitions 核对定义。围绕问题从 evidence 选择相符的篇章、条件及例外。原句与解释相互对应。追问承接近邻对话，但以本轮 evidence 核对依据。'
-    data = dict(question=question, memory=memory, calendar_now=calendar_now, evidence=sources,
+    data = dict(question=original_question, memory=memory, calendar_now=calendar_now, evidence=sources,
                 native=public, instruction=instructions, route='theory', profile_saved=bool(profile))
     if on_reading and (public or sources or 'month' in calendar_now):
         on_delta = on_reading()
@@ -664,7 +665,8 @@ class _PersonalReading:
 
 
 def answer(question, memory, profile, native, lookup=None, observation_context=None, on_delta=None, on_progress=None,
-           *, username=None, daily_fortune=None, missing_birth=(), test_chart=None, on_reading=None, calendar_zone=None):
+           *, username=None, daily_fortune=None, missing_birth=(), test_chart=None, on_reading=None, calendar_zone=None,
+           on_mode=None, previous_mode=None, ordinary=False):
     def reading_delta():
         return on_reading() if on_reading else on_delta
 
@@ -677,30 +679,47 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     calendar_now = {'at':clock.isoformat(), 'timezone':clock.tzinfo.key, 'date':clock.date().isoformat(),
                     'timezone_basis':'device_observation' if device_zone else 'beijing_fallback'}
     original_question = question
-    nearby = recent[-12:]
+    nearby = advisory_routing.task_window(question, recent, 12)
     card_time = instant(daily_fortune['observed_at']) if daily_fortune else None
-    question, resumed, acknowledgement = advisory_routing.resume_question(question, recent)
+    question, resumed, acknowledgement = advisory_routing.resume_question(question, recent, previous_mode=previous_mode)
     if acknowledgement and not recent:
+        if on_mode:
+            on_mode('renli')
         return ('你保存的资料我看到了。' if profile else '收到。我的档案里目前还没有保存记录。'), []
     routes, factual, text_task = advisory_routing.classify(
         question, nearby, profile, calendar_now, daily_fortune, card_time, resumed=resumed,
         test_chart=test_chart, missing_birth=missing_birth, model_json=model_json, catalog=CLASSICS,
+        previous_mode=previous_mode,
     )
-    if not text_task and not test_chart:
-        active = advisory_days.active_text(question)
-        if (advisory_days.accessory_for_other(active)
-                or (advisory_days.other_date_mentioned(question) and advisory_days.OTHER_PERSON.search(active))):
-            routes = dict(routes, chart_request='other')
+
+    def recalled_memory():
+        terms = routes.get('memory_terms')
+        if lookup and 'archive' not in memory and isinstance(terms, list):
+            expanded = [term for term in terms[:6] if isinstance(term, str) and 1 < len(term) <= 16]
+            if expanded:
+                return local_memory(lookup(question + ' ' + ' '.join(expanded)), clock.tzinfo)
+        return memory
+
+    task = advisory_routing.active_task(question, routes.get('route')) if on_mode and not text_task else question
+    if task != question:
+        ordinary = advisory_routing.ordinary_request(task)
+    if on_mode and (ordinary or text_task or (previous_mode == 'renli' and advisory_routing.continues_topic(question))):
+        # A correction must precede local calendar/reading fallbacks and missing-profile prompts.
+        on_mode('renli')
+        if not text_task:
+            memory = recalled_memory()
+        return _chat_answer(question, memory, profile, calendar_now, routes, missing_birth, text_task,
+                            on_delta, on_progress, renli=True)
     # A dated lookup is independent of the homepage card, live GX sample and
     # the classifier's estimate of which calendar layers are available.
     if (not text_task and routes.get('chart_request') != 'other' and not routes.get('delivery_language')
             and test_chart != 'different' and not dao_context.DECLINE_CHART.search(question)):
         day_clock = clock.astimezone(calendar_zone) if calendar_zone else clock
-        text = None if missing_birth else chart_questions.relative_day_answer(question, profile, day_clock)
+        text = None if missing_birth else chart_questions.relative_day_answer(task, profile, day_clock)
         if not text:
             focus = routes.get('reading_focus')
             classified = routes.get('route') == 'personal' and isinstance(focus, list) and 'day' in focus
-            dated = advisory_days.resolve(question, nearby, day_clock, classified=classified)
+            dated = advisory_days.resolve(task, nearby, day_clock, classified=classified)
             if dated:
                 text = advisory_days.answer(
                     question, dated, None if missing_birth else profile, compose=compose,
@@ -712,14 +731,15 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                 delta(text)
             return text, []
     if not text_task:
-        if routes.get('route') == 'feng_shui':
-            if not feng_shui.excluded(question):
-                return feng_shui.Request(), []
+        if routes.get('route') == 'feng_shui' and not feng_shui.excluded(question):
+            return feng_shui.Request(), []
+        if routes.get('route') == 'feng_shui' or (on_mode and '风水' in question and feng_shui.excluded(question)):
             # A refusal is authoritative even when the semantic router followed
             # the previous topic. Retain an explicit request for one's own chart.
-            routes = dict(routes, route='chat')
+            if routes.get('route') == 'feng_shui':
+                routes = dict(routes, route='chat')
             if routes.get('chart_request') != 'other' and re.search(
-                    r'(?:^|[，,。！!；;])\s*(?:我?只(?:想|要)?(?:问|看|按)?|我想问|请问)'
+                    r'(?:^|[，,。！!；;]|风水)\s*(?:我?只(?:想|要)?(?:问|看|按)?|我想问|请问)'
                     r'(?:我的)?(?:八字|本命)?(?:说)?(?:我喜什么五行|喜用|用神)', question):
                 routes.update(route='personal', chart_request='self', reading_focus=['favorable'])
         calendar_now = {**calendar_now, **calendar_context(question,nearby,clock)}
@@ -741,6 +761,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         routes, question = advisory_routing.select_chart(question, nearby, routes, test_chart)
         if routes is None:
             return question, []
+        task = question
     route=routes.get('route')
     subject = routes.get('chart_request')
     card = None
@@ -754,7 +775,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         route, subject = 'personal', 'self'
         observation_context = observation_context or {'timezone': card['timezone']}
     intent = advisory_routing.reading_intent(
-        question, nearby, routes, route, subject, text_task, factual, observation_context,
+        task, nearby, routes, route, subject, text_task, factual, observation_context,
     )
     if intent.mechanism is not None:
         return shape_knowledge.MechanismRequest(intent.mechanism), []
@@ -770,16 +791,16 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         return compose(data,{},reading_delta(),on_progress)
     if (not text_task and subject != 'other' and test_chart != 'different'
             and not routes.get('delivery_language') and not missing_birth):
-        direct = (chart_questions.direct_answer(question,profile)
-                  or chart_questions.annual_group_answer(question,profile,clock)
-                  or chart_questions.current_month_answer(question,profile,clock))
+        direct = (chart_questions.direct_answer(task,profile)
+                  or chart_questions.annual_group_answer(task,profile,clock)
+                  or chart_questions.current_month_answer(task,profile,clock))
         if direct:
             delta = on_reading(local=True) if on_reading else on_delta
             if delta:
                 delta(direct)
             return direct,[]
-        if profile and ((route == 'profile' and chart_questions.is_derived(question))
-                        or (route in ('theory','chat') and chart_questions.personal_claim(question))):
+        if profile and ((route == 'profile' and chart_questions.is_derived(task))
+                        or (route in ('theory','chat') and chart_questions.personal_claim(task))):
             route = 'personal'
             routes = dict(routes,route=route,chart_request='self')
     if missing_birth:
@@ -789,7 +810,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
             return chart_answer(question,memory,None,None,observation_context,['day'],routes,[],on_delta,
                                 recent=nearby,clock=clock,calendar_now=calendar_now,on_progress=on_progress,period_question=intent.period_question)
         fields = routes.get('fields') if isinstance(routes.get('fields'),list) else []
-        asks_chart = route=='profile' and ('pillars' in fields or 'day_master' in fields or re.search(r'日主|日元|日干',question))
+        asks_chart = route=='profile' and ('pillars' in fields or 'day_master' in fields or re.search(r'日主|日元|日干',task))
         if route=='personal' or asks_chart:
             notice = birth_notice(missing_birth)
             if routes.get('setup_requested') is True:
@@ -797,16 +818,18 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
             if on_delta:
                 on_delta(notice)
             return notice,[]
-    if route=='profile':return profile_answer(profile,routes.get('fields'),question,username),[]
-    terms=routes.get('memory_terms')
-    if lookup and 'archive' not in memory and isinstance(terms,list):
-        expanded=[term for term in terms[:6] if isinstance(term,str) and 1<len(term)<=16]
-        if expanded:memory=local_memory(lookup(question+' '+' '.join(expanded)),clock.tzinfo)
+    if route=='profile':
+        fields = routes.get('fields') if isinstance(routes.get('fields'), list) else []
+        if on_mode and not (any(k in ('pillars','day_master','all') for k in fields)
+                            or re.search(r'时辰|四柱|日主|日干|日元',task)):
+            on_mode('renli')
+        return profile_answer(profile,fields,task,username),[]
+    memory = recalled_memory()
     proposed_terms = routes.get('knowledge_terms')
     knowledge_terms = [t.strip() for t in proposed_terms[:6] if isinstance(t,str) and 1 < len(t.strip()) <= 32] if isinstance(proposed_terms,list) else []
     if route == 'theory':
-        return _theory_answer(question, memory, nearby, profile, calendar_now, routes, knowledge_terms,
-                              on_delta, on_progress, on_reading)
+        return _theory_answer(task, memory, nearby, profile, calendar_now, routes, knowledge_terms,
+                              on_delta, on_progress, on_reading, original_question=question)
     if route == 'personal':
         return _PersonalReading(
             question=question, original_question=original_question, resumed=resumed,
@@ -814,13 +837,28 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
             routes=routes, clock=clock, calendar_now=calendar_now, knowledge_terms=knowledge_terms,
             card=card, on_delta=on_delta, on_progress=on_progress, on_reading=on_reading,
         ).answer(intent)
+    renli = False
+    if on_mode:
+        mode = advisory_routing.chat_mode(question, previous_mode,
+                                          other_route=routes.get('route') if subject == 'other' else None)
+        on_mode(mode)
+        renli = mode == 'renli'
+    return _chat_answer(question, memory, profile, calendar_now, routes, missing_birth, text_task,
+                        on_delta, on_progress, renli=renli)
+
+
+def _chat_answer(question, memory, profile, calendar_now, routes, missing_birth, text_task,
+                 on_delta, on_progress, *, renli):
+    subject = routes.get('chart_request')
     data = dict(question=question, memory=memory, calendar_now=calendar_now, evidence={}, native={},
                 instruction='', route='chat', profile_saved=bool(profile))
+    if renli:
+        data['answer_mode'] = 'renli'
     if not text_task and subject != 'other':
         data['saved_profile'] = model_profile(profile)
     if text_task:
         data['text_task'] = True
-    if missing_birth and not text_task and subject != 'other':
+    if missing_birth and not renli and not text_task and subject != 'other':
         data['instruction'] = ('当前生辰未确认的项目为' + '、'.join(missing_birth) +
                                '。不要从旧聊天补齐排盘。只有在询问个人命盘或运势时说明相关缺项，其他话题正常回答。')
     language=routes.get('delivery_language')

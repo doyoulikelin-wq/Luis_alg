@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -348,13 +349,15 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(wire_event(result), ('progress',{'phase':'understanding'}))
         self.assertEqual(wire_event(result), ('progress',{'phase':'composing'}))
         # Upstream is still blocked; neither later content nor a committed assistant exists yet.
-        self.assertEqual(wire_event(result), ('delta',{'text':'嗨，'}))
+        self.assertEqual(wire_event(result), ('delta',{'text':'嗨，','answer_mode':'renli'}))
         self.assertEqual(self.saved(), [('user',self.payload['content'])])
         self.release.set()
         self.assertEqual(wire_event(result), ('delta',{'text':' 我在。'}))
         kind, reply = wire_event(result)
         self.assertEqual(kind, 'done')
         self.assertEqual(reply['message']['content'], '嗨， 我在。')
+        self.assertEqual(reply['message']['answer_mode'], 'renli')
+        self.assertNotIn('answer_mode', reply['user_message'])
         self.assertEqual(reply['message']['citations'], [])
         self.assertEqual(self.saved()[-1], ('assistant','嗨， 我在。'))
         replay = self.request()
@@ -362,6 +365,11 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(wire_event(replay), ('done',reply))
         json_replay = self.request(stream=False)
         self.assertEqual(json.loads(json_replay.read()), reply)
+        with contextlib.closing(http.client.HTTPConnection(*self.api, timeout=5)) as conn:
+            conn.request('GET', server.PREFIX+'/memory/search?q='+urllib.parse.quote('我在'),
+                         headers={'Authorization':'Bearer '+self.token})
+            search = json.load(conn.getresponse())['messages']
+        self.assertEqual(search, [dict(reply['message'], conversation_id=self.cid)])
         self.assertEqual(len(self.upstream_requests), 1)
         self.assertIs(self.upstream_requests[0]['stream'], True)
         self.assertEqual(self.upstream_requests[0]['thinking'], {'type': 'enabled'})
@@ -371,7 +379,7 @@ class StreamingTests(unittest.TestCase):
         self.responses = lambda: iter([packet('未完成'),packet('', 'stop')])
         response = self.request()
         self.assertEqual(event(response)[0], 'start')
-        self.assertEqual(event(response), ('delta',{'text':'未完成'}))
+        self.assertEqual(event(response), ('delta',{'text':'未完成','answer_mode':'renli'}))
         kind, err = event(response)
         self.assertEqual((kind,err['status'],err['error']['code']),('error',502,'model_stream_incomplete'))
         self.assertEqual(self.saved(), [('user',self.payload['content'])])
@@ -386,6 +394,7 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(response.status, 200)
         reply = json.loads(response.read())
         self.assertEqual(reply['message']['content'], '旧版可见正文。')
+        self.assertEqual(reply['message']['answer_mode'], 'renli')
         self.assertEqual(self.saved()[-1], ('assistant', '旧版可见正文。'))
         self.assertEqual(self.upstream_requests[0]['thinking'], {'type': 'enabled'})
         self.assertEqual(self.upstream_requests[0]['reasoning_effort'], 'high')
@@ -434,7 +443,7 @@ class StreamingTests(unittest.TestCase):
         self.responses = lambda: iter([packet('重试成功','stop'),'data: [DONE]\n\n'])
         retry = self.request()
         self.assertEqual(event(retry)[0], 'start')
-        self.assertEqual(event(retry), ('delta',{'text':'重试成功'}))
+        self.assertEqual(event(retry), ('delta',{'text':'重试成功','answer_mode':'renli'}))
         self.assertEqual(event(retry)[1]['message']['content'],'重试成功')
         self.assertEqual(self.saved(),[('user',self.payload['content']),('assistant','重试成功')])
         self.release.set()
@@ -444,7 +453,7 @@ class StreamingTests(unittest.TestCase):
         self.responses = self.normal
         response = self.request()
         self.assertEqual(event(response)[0], 'start')
-        self.assertEqual(event(response), ('delta', {'text':'嗨，'}))
+        self.assertEqual(event(response), ('delta', {'text':'嗨，','answer_mode':'renli'}))
         return response
 
     def wait_for_attempt(self):
@@ -556,6 +565,7 @@ class StreamingTests(unittest.TestCase):
             self.assertNotIn(b'event: done', live.read())
         self.assertEqual(self.wait_for_attempt(), ('disconnected', 'cancelled'))
         self.assertEqual(self.saved(), [('user',self.payload['content'])])
+        self.assertIsNone(self.archive.execute('SELECT 1 FROM answer_modes').fetchone())
 
     def test_slow_peer_has_bounded_socket_writes(self):
         with contextlib.ExitStack() as stack:
@@ -584,7 +594,7 @@ class StreamingTests(unittest.TestCase):
             self.assertEqual(wire_event(result),('progress',{'phase':'understanding'}))
             # Catalogue-only guidance contains no verified passage to display.
             self.assertEqual(wire_event(result),('progress',{'phase':'composing'}))
-            self.assertEqual(wire_event(result),('delta',{'text':'这段讲的是印。'}))
+            self.assertEqual(wire_event(result),('delta',{'text':'这段讲的是印。','answer_mode':'tianji'}))
             self.assertEqual(event(result),('delta',{'text':'再看条件。'}))
             kind,body=event(result)
             self.assertEqual(kind,'done')
@@ -611,10 +621,11 @@ class StreamingTests(unittest.TestCase):
             first = {'book':'穷通宝鉴','chapter':'三冬戊土'}
             self.assertEqual(wire_event(result), ('progress', {'phase':'reading','sources':[
                 first, {'book':'三命通会','chapter':'卷一'}]}))
-            self.assertEqual(wire_event(result), ('delta', {'text':'这段讲的是取法。'}))
+            self.assertEqual(wire_event(result), ('delta', {'text':'这段讲的是取法。','answer_mode':'tianji'}))
             kind, done = wire_event(result)
             self.assertEqual(kind, 'done')
             self.assertEqual(done['message']['citations'], [first])
+            self.assertEqual(done['message']['answer_mode'], 'tianji')
             self.assertEqual(self.saved()[-1], ('assistant','这段讲的是取法。'))
 
     def test_chart_progress_requires_saved_pillars(self):

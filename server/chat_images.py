@@ -4,6 +4,7 @@ import binascii
 import re
 
 import advisory
+from advisory_prompts import RENLI
 import streaming
 from storage import Fault
 
@@ -67,7 +68,7 @@ VISION = """
 """
 
 
-def answer(question, image, memory, profile, shape, on_delta):
+def answer(question, image, memory, profile, shape, on_delta, *, answer_mode='tianji'):
     recent = memory.get('current_thread')
     if recent is None:
         recent = [m for m in memory.get('archive', ()) if m.get('is_current')]
@@ -76,7 +77,10 @@ def answer(question, image, memory, profile, shape, on_delta):
         payload['shape_context'] = shape
     if profile and profile.get('pillars') and re.search('我的八字|我的命盘|我的生辰|我的档案|结合我|与我合盘|和我合盘', question):
         payload['account_pillars'] = profile['pillars']
-    system = advisory.PERSONA + VISION
+    if answer_mode == 'renli':
+        system = RENLI + VISION
+    else:
+        system = advisory.PERSONA + VISION
     if on_delta:
         return streaming.model_text(system + advisory.TEXT_REPLY, payload, 'answer', on_delta)
     result = advisory.model_json(system + '\n返回 JSON 对象，message 字段为完整回答正文。', payload, 'answer')

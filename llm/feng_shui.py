@@ -10,8 +10,8 @@ class Request:
 
 
 # Only normalize the intent check. The original question goes to the answer model.
-_SIMPLE = str.maketrans('風問說講別談聽從關這裡圖門鏡財臥陽頭擺對輿論轉幫認讀辦譯書羅盤無換龍請嗎沖牀樑擋氣唔',
-                        '风问说讲别谈听从关这里图门镜财卧阳头摆对舆论转帮认读办译书罗盘无换龙请吗冲床梁挡气不')
+_SIMPLE = str.maketrans('風問說講別談聽從關這裡圖門鏡財臥陽頭擺對輿論轉幫認讀辦譯書羅盤無換龍請嗎沖牀樑擋氣唔慮諱',
+                        '风问说讲别谈听从关这里图门镜财卧阳头摆对舆论转帮认读办译书罗盘无换龙请吗冲床梁挡气不虑讳')
 _TOPIC = re.compile(
     r'风水|堪舆|[阴阳陰]宅|财位|穿堂煞|天斩煞|门冲|路冲|横梁压[顶床]|缺角户型|九[宫宮][飞飛]星|'
     r'藏风聚气|八宅|[峦巒]头|二十四山|左青龙.{0,4}右白虎|\bfeng[ -]?shui\b', re.I)
@@ -24,22 +24,23 @@ _TASK = re.compile(
 _OTHER = re.compile(
     r'(?:只|改问|换个话题|单纯)[^，。！？,!?]{0,14}(?:八字|四柱|命盘|喜用|五行|尺寸|面积|长宽|采光|通风|安全|装修|设计|文字|颜色|配色|价格|材质|通行|走路)')
 _DECLINE = re.compile(
-    r'(?:不是|并非|别|不要|不用|不必|不想|不需要|无需|不再|不|免|撇开|抛开|排除|忽略)'
-    r'(?:再|使|给我|帮我|跟我|和我|对我|让我|想|要|在|从|按|用|听|说|聊|讲|提|谈|看|问|管|论|算|'
-    r'考虑|分析|涉及|讲究|讨论|解释|结合|关于|的|什么|那些|这个|房子|家里|办公室){0,6}$')
+    r'(?:没让你|不是在|不是|并非|别|不要|不用|不必|不想|不需要|无需|不再|不|免|撇开|抛开|排除|忽略)'
+    r'(?:再|使|给我|帮我|跟我|和我|对我|让我|让你|我|你|想|要|在|从|按|用|听|说|聊|讲|提|谈|看|问|管|论|算|'
+    r'考虑|分析|解读|涉及|讲究|讨论|解释|结合|关于|的|什么|那些|这张|这个|房子|家里|办公室){0,6}$')
 _DISMISS = re.compile(
     r'^(?:无关|没(?:有)?关[系联]|(?:就|倒|先|暂时?)?(?:算了|别|不(?:必|需要|看|讲|说|谈|聊|提|考虑|用|问))(?:了|吧|啦)?(?:$|[，。！？,!?]))')
 # Quoting an opinion, changing instructions and asking for a second task are
 # not reliable keyword matches. Let semantic routing resolve these.
 _AMBIGUOUS = re.compile(
     r'[“”「」"『』]|只|别|(?<!想)不想|(?<!要)不要|不看|没说|不是不|无关|还是|改成|换个|刚才|之前|写|转述|'
-    r'顺便|其实|我说|提到|上面|回复|拒绝|说法|意思是|难道|难不成|至于吗')
+    r'顺便|其实|我说|提到|上面|回复|拒绝|说法|意思是|难道|难不成|至于吗|吓|害怕|担心|听说|有人说')
 _OBJECT = r'(?:床[头尾位]?|沙发|书桌|办公桌|工位|炉灶|灶台|镜子|鱼缸|玄关|入户门|大门|房门|卧室门|卫生间门)'
 _OBJECT_MATCH = re.compile(_OBJECT)
-_LAYOUT = re.compile(_OBJECT + r'.{0,8}(?:朝[向哪东南西北]|宜忌|有何讲究|摆放.{0,4}讲究|对门|正对|背对)'
-                     r'|' + _OBJECT + r'.{0,5}(?:冲着|对着|直冲|背靠|靠).{0,4}(?:门|窗|镜|床|墙|阳台|走廊)')
+# Prefer the complete relation, so the remaining text is the purpose of the question.
+_LAYOUT = re.compile(_OBJECT + r'.{0,5}(?:正对|背对|冲着|对着?|直冲|背靠|靠).{0,4}(?:门|窗|镜子?|床|墙|阳台|走廊|电梯门?)'
+                     r'|' + _OBJECT + r'.{0,8}(?:朝[向哪东南西北]|宜忌|有何讲究|摆放.{0,4}讲究|对门|正对|背对)')
 _FOLLOW = re.compile(
-    r'^(?:那|那么|如果|要是|换成|假如|改成|挪到|放在|移到)?.{0,6}(?:门[口外内]|窗[户边外]|阳台|走廊|玄关|屏风|'
+    r'^(?:那么?|如果|要是|换成|假如|改成|挪到|放在|移到)?(?:门[口外内]是|我家|这个|那个|我的|靠近|在)?(?:门[口外内]|窗[户边外]|阳台|走廊|玄关|屏风|'
     r'朝[东南西北]|[东南西北]边|靠墙|摆放|床头|镜子|沙发|户型|左边|右边|对面|方位|坐向|化解|煞[气氣]?)'
     r'(?:了|呢|怎么办|可以吗|行吗|好吗|可以么|怎么样|怎么摆|怎么放|(?:能|可以)?(?:详细|再|细)?(?:说说|讲讲|讲)(?:吗|么)?)?[?？。！!]*$'
     r'|^(?:那|为啥|为什么|然后|继续|展开|具体|怎么|这样|这个|这张|那这张|另一边|有图|换个方向|还有)(?:呢|说说|讲讲|说|做|调整|摆|放|办|吗|可以吗|行吗|好吗|原因)?[?？。！!]*$')
@@ -62,11 +63,37 @@ def _intent_text(question):
 def _excluded(text):
     if shape_knowledge.text_task(text) or _TASK.search(text):
         return True
+    # A reported scare or a practical problem is not a request for layout advice.
+    scare = re.search(r'(?:拿|用)风水.{0,3}(?:吓|威胁)', text)
+    if (scare and not spatial_question(text[scare.end():])) or (
+            not _TOPIC.search(text) and re.search(r'晒醒|反光|眩光|隔音|减噪|太亮|会晒', text)):
+        return True
     # "只按风水看配色" names a method, while "只看配色" switches tasks.
-    switch = next((m for m in _OTHER.finditer(text) if not _TOPIC.search(m.group())), None)
+    switch = next((m for m in _OTHER.finditer(text) if not _TOPIC.search(m.group())
+                   and not re.search(r'传统|讲究|吉凶|吉利', m.group())), None)
+    return _declined(text, _TOPIC, switch)
+
+
+def declines_reading(question, other_topics):
+    topics = re.compile(_TOPIC.pattern + '|' + other_topics.pattern, re.I)
+    return _declined(_intent_text(question), topics)
+
+
+def declined_subject(clause, chart_topics):
+    """Identify a refusal confined to one domain, leaving mixed lists intact."""
+    text = _intent_text(clause)
+    if not chart_topics.search(text) and _declined(text, _TOPIC):
+        return 'feng_shui'
+    if not _TOPIC.search(text) and _declined(text, chart_topics):
+        return 'personal'
+    return None
+
+
+def _declined(text, topics, switch=None):
+    """Use the final mention, preserving lists, reported speech and double negatives."""
     declined = bool(switch)
     previous_end = 0
-    for topic in _TOPIC.finditer(text):
+    for topic in topics.finditer(text):
         listed = previous_end and re.fullmatch(r'、|和|或|与|及|以及|还有|跟', text[previous_end:topic.start()])
         previous_end = topic.end()
         before = text[max(0, topic.start() - 32):topic.start()].rstrip('“「‘" ')
@@ -88,12 +115,14 @@ def excluded(question):
     return _excluded(_intent_text(question))
 
 
-def select(question, previous=None):
+def select(question, previous=None, *, photo=False):
     """Only unambiguous requests bypass the normal semantic router."""
     q = _intent_text(question)
     if _excluded(q) or _AMBIGUOUS.search(q):
         return False
     if previous and _FOLLOW.fullmatch(q):
+        return True
+    if photo and re.search(r'(?:进屋|进门|入户|穿堂).{0,16}漏财', q):
         return True
     # In a multi-clause question a layout may only be the setting. Classify
     # the final request, leaving a new goal to the shared intent model.
@@ -101,16 +130,26 @@ def select(question, previous=None):
     last = clauses[-1].strip()
     if re.fullmatch(r'(?:从|按)风水(?:上|角度)?(?:来)?(?:看|讲|说)', clauses[0]):
         return True
-    if _TOPIC.search(last) or _LAYOUT.search(last):
+    # Layout alone is context. A purpose following it (privacy, ventilation, etc.)
+    # needs the semantic pass; keep only a standalone suitability question here.
+    layout = _LAYOUT.search(last)
+    if _TOPIC.search(last) or (layout and last.endswith(('好吗','好不好','合适吗'))):
+        return True
+    if (layout or _TOPIC.search(q)) and re.search(r'(?:忌讳|忌什么|讲究)(?:吗|呢|呀)?$', last):
+        return True
+    if layout and re.fullmatch(r'(?:要|应该)?(?:怎么|如何)化解[吗呢]?', last[layout.end():]):
         return True
     if len(clauses) > 1 and re.fullmatch(r'(?:请|能不能)?帮我看看|怎么办|怎么化解|有何讲究', last):
-        return bool(_TOPIC.search(q) or _LAYOUT.search(q))
+        # A practical concern between the layout and the question changes its object.
+        prior = clauses[-2].strip()
+        relation = _LAYOUT.search(prior)
+        return bool(_TOPIC.search(prior) or (relation and relation.end() == len(prior)))
     return False
 
 
 _SPACE = re.compile(
     r'住宅|户型|平面图|房[间子门屋]|铺面|店面|门[口前外]|客厅|厨房|进门|入户|院子|办公室|卧室|鱼缸|'
-    r'镜|楼梯|家具|坐向|朝向|布局|摆|挂|化解|犯冲|吉凶|聚气|财气|煞|辟邪|[习習]俗|忌讳')
+    r'镜|楼梯|家具|坐向|朝向|布局|摆|挂|化解|犯冲|吉凶|聚气|财气|招财|煞|辟邪|[习習]俗|忌讳')
 
 
 def spatial_question(question):
@@ -119,9 +158,8 @@ def spatial_question(question):
 
 
 SPACE_GUIDE = (
-    '以用户本轮最终需要解决的事为准。有民俗讲究、方位吉凶、气运或传统摆法的诉求才按风水答，'
-    '包括没说风水二字的情况。明确只求尺寸、光照、通风、动线、安全、使用效果等实用目标，'
-    '即使提及摆放或门窗相对也不选风水。转述、撤回、读字和处理文本按实际任务答。'
+    '按本轮希望解决的问题判断。要按传统观念判断图中物件、方位或布局是否合宜，或问民俗寓意和做法，选风水。'
+    '只想解决实际使用问题，如隐私、采光、动线、安装限制，空间关系只是背景。只读字、看配色、描述图片、代写沟通也不选风水。'
 )
 
 

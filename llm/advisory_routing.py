@@ -88,30 +88,136 @@ def reading_period(question, proposed, context, now):
 
 
 _CHART = re.compile(r'八字|命[盘理格局]|四柱|喜用|用神|喜神|五行|生辰|日主|时柱|日柱|本命|原局|流盘|流年|大运|十神|算命|运势|财运|桃花运|事业运|命里|命中|命数|旺衰')
+_READING_TOPICS = re.compile(_CHART.pattern + r'|排盘|看盘|解盘|星图|时辰|命的形状')
 _TERM = re.compile(r'是什么|什么是|什么叫|指什么|什么意思|是啥|怎么理解|解释|区别')
+_TEN_GOD_NAMES = '|'.join(name for pair in reading_context._TEN_GODS for name in pair)
+_CONCEPT = rf'(?:{_CHART.pattern}|喜用神|{_TEN_GOD_NAMES})'
+_TERM_SUBJECT = rf'{_CONCEPT}(?:(?:[里中]的?|的|和|与|跟|、){_CONCEPT})?'
+_TERM_QUESTION = re.compile(
+    rf'(?:请问|请|我想知道)?(?:(?:什么是|什么叫|怎么理解|解释一下){_TERM_SUBJECT}|'
+    rf'{_TERM_SUBJECT}(?:{_TERM.pattern}|怎么看|有(?:什么|何)?区别|是什么意思))[呢吗？?！!。\s]*')
 _MONTH_FOLLOW = re.compile(r'(?:那|再|看|请|说说|的|运势|呢|流月|每个?月|各月|逐月|(?:1[0-2]|0?[1-9]|十[一二]?|[一二三四五六七八九])月份?|[？?！!。\s])+')
 _ANNUAL_QUERY = re.compile(
     r'(?:请|帮我|给我|想|我|的|再|看|一下|分析|讲讲|算|测算|说说|那|\s)*'
     r'(?:[12]\d{3}\s*年|今年|明年|去年|后年)(?:\d{1,2}月)?(?:的|我|个人|整体|全年|每个?月|各月|每个?流月|\s)*'
     r'(?:运势|运程|流年|流月|财运|事业运|感情运|年运)(?:如何|怎么样|呢|吧|吗)?[？?！!。\s]*')
 _READING_FOCUSES = {'chart','favorable', *_NARRATIVE_PERIODS}
+_ASK_READING = advisory_days.ASK_READING
+_OUTLOOK = advisory_days.OUTLOOK
 _DAILY_READING = re.compile(
-    r'(?:请问|请|帮我|看看|看一下|算算|算一下|说说|我想知道|我想看|我|的|\s)*'
+    _ASK_READING +
     r'(?:今天|今日|明天|明日|昨天|昨日)(?:我|我的|的)?(?:整体|个人)?(?:运势|运气|财运|事业运|感情运)'
-    r'(?:怎么样|怎样|如何|好不好|好吗|呢|吧)?[？！!?。～~\s]*')
+    + _OUTLOOK)
+_FORTUNE_REQUEST = re.compile(
+    _ASK_READING +
+    rf'(?:(?:最近|近期|(?:未来|接下来)(?:一|几|\d+)个月|{_MONTH_WORD.pattern})的?)?'
+    r'(?:我的?)?(?:整体|个人)?(?:运势|财运|事业运|感情运|桃花运)' + _OUTLOOK)
 _FLOW_QUESTIONED = re.compile(
     r'(?:只有|只[有能]?看[到见]?|只拿到|没(?:有|拿到|看到|读到)|缺[了少]?).{0,8}(?:本命|原局|流盘|流日|流时)'
     r'|(?:信息|资料).{0,6}(?:不够|不全|不完[善整]|缺少)')
 _DAY_ANCHOR = re.compile(r'今日|今天|本日|明天|明日|昨天|昨日')
-_DAY_SUBJECT = re.compile(r'流日|日柱|干支|运势|运气|财运|事业运|感情运')
+_DAY_TERMS = re.compile(r'流日|日柱|干支|运势|财运|事业运|感情运')
+_DAY_SUBJECT = re.compile(_DAY_TERMS.pattern + r'|运气')
 _DAY_LOOKUP = re.compile(r'干支|流日|日柱')
+
+
+def ongoing_translation(question, previous):
+    """A standing subtitle instruction differs from a single translation request."""
+    stop = r'(?:别|不|不要|不用|不必|停止|暂停|结束)(?:再)?(?:翻译|字幕)|(?:翻译|字幕)(?:任务)?(?:到此|结束|停止|暂停|不用了)'
+    if re.search(stop, question):
+        return None
+    for text in previous:
+        if not text or not re.search(r'翻译|译文|字幕|翻成|译成|translate', text, re.I):
+            continue
+        if re.search(stop, text):
+            break
+        if re.search(r'每一?[句条]|从现在|(?:接下来|下面|后面|之后|以后)(?:的?话|.{0,12}都)|一直|全都', text):
+            return text
+    return None
+
+
+def task_window(question, recent, size, agreement=None):
+    # Carry just the active instruction into the bounded routing or vision window.
+    turns = recent[-size:]
+    if not agreement and len(recent) > size:
+        agreement = ongoing_translation(question, (r['content'] for r in reversed(recent) if r['role'] == 'user'))
+    if agreement and not any(r['role'] == 'user' and r['content'] == agreement for r in turns):
+        return [{'role':'user', 'content':agreement}, *turns[-(size - 2):]]
+    return turns
+
+
+def active_task(question, route):
+    """Scope a refusal to its domain without changing the model's original input."""
+    parts = re.split(r'[，,。！？!?；;\n]+', question, maxsplit=1)
+    if len(parts) < 2 or not parts[1].strip():
+        return question
+    declined = feng_shui.declined_subject(parts[0], _READING_TOPICS)
+    if not declined or declined == route or (declined == 'personal' and route == 'chat'):
+        return question
+    return parts[1].strip()
+
+
+# Match the whole request, so a negation, quotation or reported wish cannot
+# turn a question about a reading into a request for comfort.
+_SUPPORT_REQUEST = re.compile(
+    r'(?:我|你|请|先|只|就|想|要|需要|希望|让|被|可以|能不能|能|麻烦)*'
+    r'(?:安慰(?:一下|安慰)?我?|陪陪?我(?:聊聊?天?|说说话)?|听我(?:说说?|讲讲?|吐槽)?|吐槽)'
+    r'(?:一下|一会儿?)?(?:就好|就行|好不好|好吗)?[吧吗呀啊呗~～]*')
+
+
+def ordinary_request(question, *, photo=False):
+    """Only explicit refusals or a replacement task can veto an App reading."""
+    if shape_knowledge.text_task(question) or re.search(r'转录|转成文字|逐字抄|只(?:要|需)?(?:识别|提取|读出)', question):
+        return True
+    final = re.split(r'[，,。！？!?；;\n]', question.rstrip().rstrip('，,。！？!?；;'))[-1].strip()
+    if re.fullmatch(r'(?:请|先|就)*(?:停(?:止|下|一下)?|算了|到此为止|别说了)吧?', final):
+        return True
+    if photo and re.search(r'抄写|誊写|读出|提取|(?:什么|哪)(?:[一二两三四几]个?)?字', final):
+        return True
+    if _SUPPORT_REQUEST.fullmatch(final):
+        return True
+    # A new layout request after declining a chart needs its own semantic decision.
+    if not _READING_TOPICS.search(final):
+        if feng_shui.spatial_question(final):
+            return feng_shui.excluded(question)
+        if (re.search(r'(?:只想|就想|我想).{0,4}聊聊', final)
+                and not (_DAY_SUBJECT.search(final) or re.search(_CONCEPT, final))):
+            return True
+    if _READING_TOPICS.search(question):
+        # Declining one method still permits an explicit request for the other.
+        return feng_shui.declines_reading(question, _READING_TOPICS)
+    return feng_shui.excluded(question)
+
+
+def continues_topic(question):
+    period = re.sub(r'^那么?|呢$', '', question.rstrip('？?。'))
+    return bool(shape_knowledge.FOLLOWUP.fullmatch(question) or shape_knowledge.MORE_DETAIL.fullmatch(question)
+                or _MONTH_WORD.fullmatch(period) or _YEAR_WORD.fullmatch(period)
+                or re.fullmatch(r'(?:那|那这个|那我|还有|然后|所以|那感情|那事业)呢[？?。]*', question))
+
+
+def chat_mode(question, previous_mode, *, ordinary=False, other_route=None, image=False):
+    """Resolve remaining chat/image cases after the specialized paths have had priority."""
+    if ordinary:
+        return 'renli'
+    question = feng_shui.active_request(question)
+    # 'other' protects the account chart. It does not by itself request a reading.
+    if (other_route == 'personal' or (image and _READING_TOPICS.search(question))
+            or (other_route and (re.search(rf'(?:{_READING_TOPICS.pattern}|{_DAY_TERMS.pattern}){_OUTLOOK}$', question)
+                                 or advisory_days.asks_luck(advisory_days.active_text(question), other=True)))
+            or re.fullmatch(r'(?:请|帮我|我想|给我|麻烦你|再)*(?:看看?|解读|分析|按|结合|算算|问)'
+                            r'(?:我的?|本人|一下|这个|这张)*(?:八字|命盘|四柱|运势|喜用|时辰)' + _OUTLOOK, question)):
+        return 'tianji'
+    if previous_mode and continues_topic(question):
+        return previous_mode
+    return 'renli'
 
 
 def requested_flow_day(question, recent, routes):
     """Resolve the day being discussed from user turns, never from an assistant's denial."""
     def names_day(text):
         text = advisory_days.active_text(text)
-        return (_DAY_ANCHOR.search(text) and _DAY_SUBJECT.search(text)
+        return (_DAY_ANCHOR.search(text) and (_DAY_TERMS.search(text) or advisory_days.asks_luck(text))
                 and not advisory_days.OTHER_PERSON.search(text) and not shape_knowledge.text_task(text)
                 and not re.search(r'(?:出生|本命)(?:时|那天)?的?日柱|日主|日元', text))
 
@@ -203,11 +309,14 @@ def result_followup(question, routes, recent):
     return None
 
 
-def resume_question(question, recent):
+def resume_question(question, recent, *, previous_mode=None):
     acknowledgement = bool(_ACK.fullmatch(question.strip()))
     resumed = False
     if acknowledgement and len(recent)>=2 and recent[-1]['role']=='assistant' and recent[-2]['role']=='user':
         previous=recent[-2]['content']
+        if (previous_mode == 'renli' or shape_knowledge.text_task(feng_shui.active_request(previous))
+                or ongoing_translation(question, (r['content'] for r in reversed(recent) if r['role']=='user'))):
+            return question, False, True
         prior_reading=_PERSONAL_RESULT.search(previous) and not _EXPLANATORY.search(previous)
         if prior_reading or _BIRTH_REQUEST.search(recent[-1]['content']):
             question=previous
@@ -217,7 +326,7 @@ def resume_question(question, recent):
 
 
 def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, *,
-             resumed, test_chart, missing_birth, model_json, catalog):
+             resumed, test_chart, missing_birth, model_json, catalog, previous_mode=None):
     # Direct personal result requests need no model paraphrase. Other questions retain semantic routing.
     factual = direct_reading_question(question)
     if (resumed or not nearby) and factual:
@@ -226,6 +335,11 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
         saved_pillars = (profile or {}).get('pillars') or {}
         available = [k for k in ('year','month','day','hour') if reading_context.valid_pillar(saved_pillars.get(k))]
         routing = ROUTING
+        if previous_mode:
+            domain = '命理等专业解读' if previous_mode == 'tianji' else '普通对话'
+            routing += ('\n本会话上一次完成的是' + domain + '，仅在省略式追问时参考。'
+                        '优先听本轮最后有效的诉求。纠正误会、拒绝解读、只求安慰或改问生活问题时选 chat，'
+                        '不要沿用前文的命盘、风水或简报任务。')
         if feng_shui.spatial_question(question):
             routing += '\n' + feng_shui.SPACE_GUIDE
         if test_chart == 'selected':
@@ -253,6 +367,15 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
     subject = routes.get('chart_request')
     text_task = (subject == 'text_task' or shape_knowledge.text_task(feng_shui.active_request(question))
                  or (route == 'chat' and bool(routes.get('delivery_language'))))
+    if route == 'chat' and not text_task:
+        text_task = bool(ongoing_translation(question, (r['content'] for r in reversed(nearby) if r['role'] == 'user')))
+    # Apply the account boundary before any early return to the ordinary writer.
+    if not text_task and not test_chart:
+        active = advisory_days.active_text(question)
+        if (advisory_days.accessory_for_other(active)
+                or (advisory_days.OTHER_PERSON.search(active) and
+                    (route == 'chat' or advisory_days.other_date_mentioned(question)))):
+            routes = dict(routes, chart_request='other')
     return routes, factual, text_task
 
 
@@ -322,6 +445,12 @@ def reading_intent(question, nearby, routes, route, subject, text_task, factual,
                     or _DAILY_READING.fullmatch(question.strip()) or day_target))
     if own_reading:
         route = 'personal'
+    elif route == 'chat' and not text_task and subject != 'other':
+        # Rescue only whole questions, never a term embedded in a quote or personal story.
+        text = question.strip()
+        theory = _TERM_QUESTION.fullmatch(text)
+        if theory or _FORTUNE_REQUEST.fullmatch(text):
+            route = 'theory' if theory else 'personal'
     elif route in ('personal','profile') and (text_task or subject == 'other'):
         route = 'chat'
     mechanism = None

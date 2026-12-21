@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import advisory
+import advisory_prompts
 import server
 import storage
 import streaming
@@ -82,7 +83,7 @@ class ChatImageTests(unittest.TestCase):
             self.assertIn(response.status, status if isinstance(status, tuple) else (status,))
             if stream:
                 self.assertEqual(event(response)[0], 'start')
-                self.assertEqual(event(response), ('delta', {'text': '黑色。'}))
+                self.assertEqual(event(response), ('delta', {'text': '黑色。', 'answer_mode': 'renli'}))
                 name, result = event(response)
                 self.assertEqual(name, 'done')
                 return result
@@ -119,6 +120,8 @@ class ChatImageTests(unittest.TestCase):
     def test_stream_and_retry(self):
         body = dict(client_id='photo', content='这是什么颜色？', image_jpeg=BLACK)
         result = self.request('POST', self.messages, body, stream=True)
+        self.assertEqual(result['message']['answer_mode'], 'renli')
+        self.assertTrue(self.requests[-1]['messages'][0]['content'].startswith(advisory_prompts.RENLI))
         self.check_image(body['content'])
         count = len(self.requests)
         self.assertEqual(self.request('POST', self.messages, body), result)
@@ -126,6 +129,15 @@ class ChatImageTests(unittest.TestCase):
         self.request('POST', self.messages, dict(client_id='photo', content=body['content']), status=409)
         self.assertEqual(len(self.requests), count)
         self.assertEqual(len(self.request('GET', self.messages)['messages']), 2)
+
+    def test_transcription_and_chart_keep_separate_image_instructions(self):
+        for key, question, mode, system in (('copy','请把图中八字转录成文字','renli',advisory_prompts.RENLI),
+                                             ('read','请按图里的八字解盘','tianji',advisory.PERSONA)):
+            reply = self.request('POST', self.messages, dict(client_id=key, content=question, image_jpeg=BLACK))
+            self.assertEqual(reply['message']['answer_mode'], mode)
+            self.assertTrue(self.requests[-1]['messages'][0]['content'].startswith(system))
+            self.check_image(question)
+        self.assertEqual(len(self.requests), 2)
 
     def test_text_only(self):
         body = dict(client_id='plain', content='说一句简短的话。')
