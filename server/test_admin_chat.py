@@ -3,6 +3,7 @@ import base64
 import contextlib
 import http.client
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -254,3 +255,65 @@ class AdminChatTest(unittest.TestCase):
         self.assertEqual(self.page('/admin/logins', account='missing')['logins'],[])
         for bad in ('limit=999','cursor=-1','limit=1&limit=2','from=not-a-date','account=x&password=x'):
             self.assertEqual(self.http('GET','/admin/turns?'+bad,self.admin)[0],400)
+
+    def test_report_accounts_and_image_turns(self):
+        first, second = self.new_conversation(), self.new_conversation()
+        with contextlib.closing(storage.conn()) as con, con:
+            def report(**filters):
+                return admin_chat.read_report(con, urlencode(filters))[0]
+
+            self.assertEqual(report(), dict(accounts=[], totals=dict(accounts=0, questions=0, images=0),
+                                            next_cursor=None))
+            latest = '2026-12-05T15:59:59Z'
+            earlier = '2026-12-04T15:59:59Z'
+            con.execute("INSERT INTO conversations SELECT 'other',id,'test',?,? FROM accounts WHERE username=?",
+                        (latest, latest, self.admin_username))
+            for mid, cid, role, at in [('photo', first, 'user', latest), ('other-user', 'other', 'user', latest),
+                                       ('reply', first, 'assistant', latest), ('text', second, 'user', earlier)]:
+                con.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?)',
+                            (mid, cid, 'pair', role, 'private text', '[]', at))
+            con.execute('INSERT INTO chat_images VALUES(?,?,?)', ('photo', 'private digest', b'private jpeg'))
+            for _ in range(2):
+                admin_chat.begin_attempt(con, 'photo', self.app_token, self.login_ip, latest, {})
+
+            # Deny reads of private fields even if the query were to discard them later.
+            def authorize(action, table, column, *_):
+                if action == sqlite3.SQLITE_READ and (table in ('chat_attempts', 'chat_logins')
+                        or column in ('content', 'title', 'digest', 'jpeg')):
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+            con.set_authorizer(authorize)
+            one = report(limit=1)
+            self.assertTrue(one['next_cursor'])
+            two = report(limit=1, cursor=one['next_cursor'])
+            self.assertIsNone(two['next_cursor'])
+            for page in (one, two):
+                self.assertEqual(page['totals'], dict(accounts=2, questions=3, images=1))
+            self.assertEqual({p['accounts'][0]['account'] for p in (one, two)}, {self.username, self.admin_username})
+            pictured = report(images=1)
+            self.assertEqual(pictured['accounts'], [dict(account=self.username, questions=2,
+                              conversations=2, images=1, latest=latest)])
+            self.assertEqual(pictured['totals'], dict(accounts=1, questions=2, images=1))
+            self.assertEqual(report(q='试账'), pictured)
+            self.assertEqual(report(q='%')['accounts'], [])
+            day = report(q='测试', **{'from':'2026-12-05', 'to':'2026-12-05'})
+            self.assertEqual(day['totals'], dict(accounts=1, questions=1, images=1))
+            self.assertEqual(report(to='2026-12-04', images=1)['accounts'], [])
+            con.set_authorizer(None)
+
+            detail = report(account=self.username, limit=1)
+            turn = detail['turns'][0]
+            self.assertEqual(turn['user']['image_id'], 'photo')
+            self.assertEqual(len(turn['attempts']), 2)
+            self.assertNotIn('private jpeg', str(detail))
+            self.assertNotIn('private digest', str(detail))
+            older = report(account=self.username, cursor=detail['next_cursor'])
+            self.assertEqual(older['turns'][0]['conversation_id'], second)
+            self.assertNotIn('image_id', older['turns'][0]['user'])
+            self.assertEqual(report(account=self.username, images=1)['turns'], [turn])
+            self.assertEqual(report(conversation_id=first, images=1)['turns'], [turn])
+            self.assertEqual(report(account=self.admin_username, images=1)['turns'], [])
+            legacy, _ = admin_chat.read_page(con, 'turns', 'conversation_id=' + first)
+            self.assertEqual(legacy['turns'][0]['user'], dict(at=latest, content='private text'))
+            with self.assertRaises(storage.Fault):
+                report(images=2)

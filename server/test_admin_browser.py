@@ -1,11 +1,14 @@
 """Exercise the administrator's browser entry point with a local server and synthetic accounts."""
+import base64
 import contextlib
+import hashlib
 import http.client
 import json
 import tempfile
 import threading
 import time
 import unittest
+import uuid
 from html.parser import HTMLParser
 from http.cookies import SimpleCookie
 from http.server import ThreadingHTTPServer
@@ -13,9 +16,11 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlencode, urlsplit
 
+import admin_chat
 import identity
 import server
 import storage
+from test_chat_images import BLACK
 
 
 REPORTS = ('/admin/chat', '/admin/chat/logins')
@@ -84,7 +89,10 @@ class AdminBrowserTest(unittest.TestCase):
         try:
             conn.request(method, server.PREFIX + path, body, headers)
             response = conn.getresponse()
-            return response.status, response.headers, response.read().decode('utf-8')
+            payload = response.read()
+            if response.headers.get_content_type() != 'image/jpeg':
+                payload = payload.decode('utf-8')
+            return response.status, response.headers, payload
         finally:
             conn.close()
 
@@ -195,6 +203,68 @@ class AdminBrowserTest(unittest.TestCase):
         for path in REPORTS:
             self.assertEqual(self.request('GET', path, bearer=self.owner_token)[0], 200)
             self.assertEqual(self.request('GET', path, cookie=cookie, bearer=self.member_token)[0], 403)
+
+    def image_turn(self):
+        status, _, body = self.request('POST', '/conversations', bearer=self.member_token, json_body={})
+        self.assertEqual(status, 200)
+        thread = json.loads(body)['conversation']['id']
+        message = str(uuid.uuid4())
+        jpeg = base64.b64decode(BLACK)
+        at = '2026-12-05T17:00:01Z'
+        with contextlib.closing(storage.conn()) as con, con:
+            con.executemany('INSERT INTO messages VALUES(?,?,?,?,?,?,?)', [
+                (str(uuid.uuid4()), thread, 'first', 'user', '上一条纯文字', '[]', '2026-12-05T16:00:01Z'),
+                (message, thread, 'photo', 'user', '这张图是什么颜色？', '[]', at),
+                (str(uuid.uuid4()), thread, 'photo', 'assistant', '图片是黑色。', '[]', at)])
+            con.execute('INSERT INTO chat_images VALUES(?,?,?)', (message, hashlib.sha256(jpeg).hexdigest(), jpeg))
+            admin_chat.begin_attempt(con, message, self.member_token, '192.0.2.53', at, {})
+        return thread, '/admin/chat/images/' + message
+
+    def test_account_list_and_image_turn_details(self):
+        _, path = self.image_turn()
+        cookie = self.sign_in().OutputString(attrs=[])
+        status, _, summary = self.request('GET', '/admin/chat', cookie=cookie)
+        self.assertEqual(status, 200)
+        account = '/admin/chat?account=' + self.member['username']
+        for item in ('<table', self.member['username'], account, '最近活跃'):
+            self.assertIn(item, summary)
+        self.assertIn('datetime="2026-12-05T17:00:01Z"', summary)
+        self.assertRegex(summary, r'>2(?: 条)?<')
+        for private in ('上一条纯文字', '这张图是什么颜色？', '图片是黑色。', '/admin/chat/images/', BLACK, '192.0.2.53'):
+            self.assertNotIn(private, summary)
+        status, _, detail = self.request('GET', account, cookie=cookie)
+        self.assertEqual(status, 200)
+        for item in ('这张图是什么颜色？', '图片是黑色。'):
+            self.assertIn(item, detail)
+        self.assertLess(detail.index('这张图是什么颜色？'), detail.index('上一条纯文字'))
+        self.assertRegex(detail, f'<img[^>]*src="{server.PREFIX + path}"')
+        self.assertNotIn(BLACK, detail)
+        self.assertRegex(detail, r'(?s)<details(?![^>]*\bopen\b)[^>]*>\s*<summary[^>]*>'
+                         r'(?:(?!</summary>).)*请求(?:(?!</details>).)*192\.0\.2\.53')
+
+    def test_image_permissions_audit_logout_and_deletion(self):
+        thread, path = self.image_turn()
+        value = self.sign_in()
+        cookie = value.OutputString(attrs=[])
+        self.assertEqual(self.request('GET', path)[0], 401)
+        self.assertEqual(self.request('GET', path, bearer=value.value)[0], 401)
+        self.assertEqual(self.request('GET', path, bearer=self.member_token)[0], 403)
+        self.assertEqual(self.request('GET', path, cookie=cookie, bearer=self.member_token)[0], 403)
+        unknown = '/admin/chat/images/' + str(uuid.uuid4())
+        self.assertEqual(self.request('GET', unknown, cookie=cookie)[0], 404)
+        for count, credentials in enumerate((dict(cookie=cookie), dict(bearer=self.owner_token)), 1):
+            status, headers, image = self.request('GET', path, **credentials)
+            self.assertEqual((status, headers.get_content_type()), (200, 'image/jpeg'))
+            self.assertIn('no-store', headers['Cache-Control'])
+            self.assertEqual(image, base64.b64decode(BLACK))
+            with contextlib.closing(storage.conn()) as con:
+                reads = con.execute("SELECT count(*) FROM identity_audit WHERE actor=? AND action='read_chat_image'",
+                                    (self.owner_id,)).fetchone()[0]
+            self.assertEqual(reads, count)
+        self.assertEqual(self.request('POST', '/admin/logout', cookie=cookie, form={}, origin=ORIGIN)[0], 303)
+        self.assertIn(self.request('GET', path, cookie=cookie)[0], (401, 403))
+        self.assertEqual(self.request('DELETE', '/conversations/' + thread, bearer=self.member_token)[0], 200)
+        self.assertEqual(self.request('GET', path, bearer=self.owner_token)[0], 404)
 
     def test_invalid_credentials_and_cross_site_login(self):
         trials = ((dict(self.owner, password='incorrect-password'), ORIGIN),

@@ -456,7 +456,7 @@ class Handler(BaseHTTPRequestHandler):
             'Cache-Control':'no-store','Referrer-Policy':'same-origin' if browser else 'no-referrer',
             'X-Content-Type-Options':'nosniff',
             'X-Frame-Options':'DENY',
-            'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+            'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
         }.items():
             self.send_header(key,value)
         self.end_headers()
@@ -520,6 +520,29 @@ class Handler(BaseHTTPRequestHandler):
     def admin_read(self, con, path, query):
         if path in ('/admin/login', '/admin/logout'):
             return self.report_access(con, path, query)
+        photo = re.fullmatch(r'/admin/chat/images/(' + ID + r')', path)
+        if photo:
+            with con:
+                con.execute('BEGIN IMMEDIATE')
+                if 'Authorization' in self.headers:
+                    actor = identity.require_admin(con, session_token(self.headers))
+                else:
+                    token = self.cookie_token(REPORT_COOKIE)
+                    if not token:
+                        raise Fault(401, 'session_required', '请先登录。')
+                    actor = identity.require_admin(con, token, scope='report')
+                if self.command != 'GET':
+                    raise Fault(405, 'read_only', '该管理接口仅支持 GET。')
+                image = con.execute(
+                    "SELECT i.jpeg,c.account FROM chat_images i JOIN messages m ON m.id=i.user_message "
+                    "JOIN conversations c ON c.id=m.conversation WHERE i.user_message=? AND m.role='user'",
+                    (photo[1],)).fetchone()
+                if image is None:
+                    raise Fault(404, 'not_found', '图片不存在。')
+                identity.audit(con, actor, image['account'], 'read_chat_image')
+            return lab_api.Response(image['jpeg'], 'image/jpeg', headers={
+                'Cross-Origin-Resource-Policy': 'same-origin',
+                'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'"})
         routes={'/admin/chat':('turns',admin_view.render),'/admin/chat/logins':('logins',admin_view.render_logins),
                 '/admin/turns':('turns',None),'/admin/logins':('logins',None)}
         if path not in routes:
@@ -549,7 +572,10 @@ class Handler(BaseHTTPRequestHandler):
                 actor=identity.require_admin(con,token)
             if self.command != 'GET':
                 raise Fault(405,'read_only','该管理接口仅支持 GET。')
-            page,filters=admin_chat.read_page(con,kind,query)
+            if path == '/admin/chat':
+                page, filters = admin_chat.read_report(con, query)
+            else:
+                page, filters = admin_chat.read_page(con, kind, query)
             identity.audit(con,actor,None,'read_'+kind)
         if browser:
             return ReportPage(render(page, filters, browser_session=True))
