@@ -59,7 +59,47 @@ restart_and_check() {
     done
 }
 
+# The installed unit selects the provider. A fresh installation writes its own
+# drop-in only when the operator explicitly selects OpenAI.
+fresh=no
+key_override=
+if test "$mode" = code || systemctl cat guigui.service >/dev/null 2>&1; then
+    unit_env=$(systemctl show guigui.service -p Environment --value)
+    settings=$(printf '%s' "$unit_env" | "$python" -I -B -c '
+import shlex,sys
+env=dict(item.split("=",1) for item in shlex.split(sys.stdin.read()) if "=" in item)
+provider=env.get("GUIGUI_MODEL_PROVIDER","deepseek")
+key="GUIGUI_OPENAI_KEY" if provider=="openai" else "GUIGUI_MODEL_KEY"
+if key in env and not env[key].startswith("/"):
+    sys.exit("The configured credential must be an absolute file path")
+print(provider,env.get(key,""),sep="\t")')
+    unset unit_env
+    IFS=$'\t' read -r provider key_override <<< "$settings"
+else
+    provider=${GUIGUI_MODEL_PROVIDER-deepseek}
+    fresh=yes
+fi
+case "$provider" in
+    deepseek) key_file=/etc/example-app/provider.key; secret=model.secret ;;
+    openai) key_file=/etc/example-app/openai.key; secret=openai.secret ;;
+    *) echo 'Invalid GUIGUI_MODEL_PROVIDER' >&2; exit 1 ;;
+esac
+if test -n "$key_override"; then key_file=$key_override; fi
+# Match the server's file decoding and whitespace handling. Never print the key.
+key_check='from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+sys.exit(not (path.is_file() and path.read_text().strip()))'
+
+check_service_key() {
+    if ! runuser -u guigui -- "$python" -I -B -c "$key_check" "$key_file" 2>/dev/null; then
+        echo "Provision a readable $provider key and verify connectivity before updating." >&2
+        exit 1
+    fi
+}
+
 if test "$mode" = code; then
+    check_service_key
     systemctl is-active --quiet guigui.service
     # Do not deploy an exported placeholder over the private registration policy.
     owner=$(grep '^OWNER =' identity.py)
@@ -79,6 +119,13 @@ if test "$mode" = code; then
     exit 0
 fi
 
+if test -n "$key_override"; then
+    # Custom files belong to the operator and are never replaced on install.
+    check_service_key
+elif ! "$python" -I -B -c "$key_check" "$secret" 2>/dev/null; then
+    echo "Missing or invalid $provider key file $secret." >&2
+    exit 1
+fi
 if test ! -s dao.sha256; then
     echo "Stage both calculation packages with tools/prepare_dao.py first." >&2
     exit 1
@@ -110,6 +157,10 @@ fi
     --universal "$knowledge/universal_sources.json" "${corpus_args[@]}" --output classics.sqlite3
 install -o root -g guigui -m 0640 classics.sqlite3 /etc/example-app/.classics.next
 mv -f /etc/example-app/.classics.next /etc/example-app/classics.sqlite3
+if test -z "$key_override"; then
+    install -o root -g guigui -m 0640 "$secret" "$key_file"
+fi
+check_service_key
 install_code
 install -m 0644 "${data[@]}" "$app/"
 while read -r digest item; do
@@ -120,7 +171,6 @@ if test -s voice-deps.tar; then
     bash ./install-asr.sh
 fi
 for unit in guigui-island.service guigui-island.timer; do install -m 0644 "$unit" "/etc/systemd/system/$unit"; done
-install -o root -g guigui -m 0640 model.secret /etc/example-app/provider.key
 install -o root -g guigui -m 0640 /etc/example-gateway/access.token /etc/example-app/gateway.token
 runuser -u guigui -- /usr/bin/python3 -B /opt/example-app/storage.py initialize
 if test -d /var/lib/example-app-materials/current; then
@@ -130,6 +180,10 @@ if test -f owner-account.json; then
     runuser -u guigui -- /usr/bin/python3 -B /opt/example-app/identity.py set-owner < owner-account.json
 fi
 install -m 0644 guigui.service /etc/systemd/system/guigui.service
+if test "$fresh" = yes && test "$provider" = openai; then
+    install -d -m 0755 /etc/systemd/system/guigui.service.d
+    printf '%s\n' '[Service]' 'Environment=GUIGUI_MODEL_PROVIDER=openai' > /etc/systemd/system/guigui.service.d/provider.conf
+fi
 systemctl daemon-reload
 systemctl enable --now guigui-island.timer
 systemctl enable --now guigui.service

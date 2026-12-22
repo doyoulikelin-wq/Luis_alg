@@ -78,7 +78,74 @@ class ModelHTTPErrorTests(unittest.TestCase):
                     error.close()
 
 
+    @patch.object(advisory, 'private_file', return_value='fixture-token')
+    def test_openai_quota_is_distinct_from_rate_limiting(self, _key):
+        for module, request in ((streaming, streaming.model_text), (advisory, advisory.model_json)):
+            for code, expected in [('insufficient_quota', 'model_quota'), ('rate_limit_exceeded', 'model_busy')]:
+                body = io.BytesIO(json.dumps({'error': {'code': code}}).encode())
+                error = urllib.error.HTTPError('https://example.invalid', 429, 'private', {}, body)
+                with patch.object(module, 'open_upstream', side_effect=error), self.assertRaises(storage.Fault) as caught:
+                    request('model', {}, 'answer')
+                self.assertEqual(caught.exception.code, expected)
+                self.assertTrue(body.closed)
+
+
+@patch.object(streaming, 'PROVIDER', 'openai')
+class ReplyPolicyTests(unittest.TestCase):
+    def test_budget_is_shared_across_sse_json_and_not_spent_by_routing(self):
+        hard = {'route': 'personal', 'question': '请比较三层的关系',
+                'reading_focus': ['year', 'month', 'day']}
+        with patch.object(streaming, '_until_upgrade', 0):
+            for j in range(21):
+                streaming.chat_request('router', {}, 'routing')
+                streaming.chat_request('summary', {}, 'summary')
+                req = streaming.chat_request('writer', hard, 'answer')
+                self.assertEqual(req['model'], 'gpt-6.2-sol')
+                self.assertEqual(req['reasoning_effort'], 'medium' if j % 10 == 0 else 'low')
+
+    def test_cheap_text_does_not_take_over_translation_memory_and_images(self):
+        def route(question, **extra):
+            data = dict(route='chat', answer_mode='renli', question=question, **extra)
+            request = streaming.chat_request('writer', data, 'answer')
+            return request['model'], request['reasoning_effort']
+        self.assertEqual(route('早安'), ('gpt-6-luna', 'none'))
+        self.assertEqual(route('怎么量门宽？'), ('gpt-6.1-terra', 'none'))
+        for q, args in [('早安', dict(text_task=True, delivery_language='en')),
+                        ('改写刚才那句。', dict(text_task=True)),
+                        ('你好', dict(image_jpeg='fixture')), ('我好孤独', {}), ('我好想哭', {}), ('我有点难过。', {})]:
+            self.assertEqual(route(q, **args), ('gpt-6.2-sol', 'low'))
+
+
 class JSONModelTests(unittest.TestCase):
+    @patch.object(streaming, 'PROVIDER', 'deepseek')
+    def test_existing_provider_never_uses_openai_credentials_or_budget(self):
+        with (patch.object(advisory, 'private_file', return_value='fixture') as key,
+              patch.object(advisory, 'remote', return_value={'choices':[{
+                  'finish_reason':'stop','message':{'content':'{"route":"chat"}'}}]}) as upstream):
+            for purpose, size in [('routing',512), ('summary',160)]:
+                advisory.model_json('测试', {'provider':'openai'}, purpose)
+                self.assertEqual(key.call_args.args[0], 'GUIGUI_MODEL_KEY')
+                url, _, request = upstream.call_args.args[:3]
+                self.assertEqual(url, 'https://api.deepseek.com/chat/completions')
+                self.assertEqual((request['model'],request['thinking']['type'],request['max_tokens']),
+                                 ('deepseek-flash','disabled',size))
+                self.assertNotIn('reasoning_effort',request)
+            request = streaming.chat_request('测试', {'route':'personal'}, 'answer')
+            self.assertEqual((request['thinking']['type'],request['max_tokens']), ('enabled',12288))
+            self.assertNotIn('store', request)
+
+    @patch.object(streaming, 'PROVIDER', 'openai')
+    def test_openai_key_absent_never_falls_back(self):
+        with (patch.object(advisory, 'private_file', return_value='') as read,
+              patch.object(streaming, 'open_upstream', side_effect=AssertionError),
+              patch.object(advisory, 'open_upstream', side_effect=AssertionError)):
+            for fn in (advisory.model_json, streaming.model_text):
+                with self.assertRaises(storage.Fault) as err:
+                    fn('测试', {'provider':'deepseek'}, 'answer')
+                self.assertEqual(err.exception.code,'model_unconfigured')
+            self.assertEqual([c.args[0] for c in read.call_args_list], ['GUIGUI_OPENAI_KEY'] * 2)
+
+    @patch.object(streaming, 'PROVIDER', 'openai')
     def test_classification_and_final_answer_use_separate_reasoning_settings(self):
         choice = {'finish_reason': 'stop', 'message': {
             'reasoning_content': 'private deliberation',
@@ -87,13 +154,16 @@ class JSONModelTests(unittest.TestCase):
               patch.object(advisory, 'remote', return_value={'choices': [choice]}) as upstream):
             advisory.model_json('路由', {'question': '有什么出处？'}, 'routing')
             route_request = upstream.call_args.args[2]
-            self.assertEqual(route_request['thinking'], {'type': 'disabled'})
+            self.assertEqual((route_request['model'], route_request['reasoning_effort']), ('gpt-6-luna', 'none'))
             result = advisory.model_json('回答', {'route': 'theory'}, 'answer')
             final_request = upstream.call_args.args[2]
-        self.assertEqual(final_request['model'], 'deepseek-flash')
-        self.assertEqual(final_request['thinking'], {'type': 'enabled'})
-        self.assertEqual(final_request['reasoning_effort'], 'high')
-        self.assertGreater(final_request['max_tokens'], route_request['max_tokens'])
+        self.assertEqual(upstream.call_args.args[0], 'https://api.openai.com/v1/chat/completions')
+        self.assertEqual((final_request['model'], final_request['reasoning_effort']), ('gpt-6.2-sol', 'low'))
+        self.assertGreater(final_request['max_completion_tokens'], route_request['max_completion_tokens'])
+        for request in (route_request, final_request):
+            self.assertIs(request['store'], False)
+            self.assertEqual(request['response_format'], {'type': 'json_object'})
+            self.assertFalse({'thinking','temperature','max_tokens'} & request.keys())
         self.assertEqual(result, {'answer': '可见正文', 'source_ids': []})
 
     def test_completed_whitespace_json_uses_verified_text_stream_once(self):
@@ -179,8 +249,8 @@ class StreamingTests(unittest.TestCase):
         stack.enter_context(patch.object(advisory,'private_file',return_value='not-a-key'))
         # Only the TCP destination changes. Real urllib reads the fragmented SSE body.
         endpoint = 'http://%s:%s/completions' % upstream
-        stack.enter_context(patch.object(streaming,'MODEL_ENDPOINT',endpoint))
-        stack.enter_context(patch.object(advisory,'MODEL_ENDPOINT',endpoint))
+        stack.enter_context(patch.object(streaming,'model_endpoint',return_value=endpoint))
+        stack.enter_context(patch.object(advisory,'model_endpoint',return_value=endpoint))
         original_model_json = advisory.model_json
         def route_or_answer(system, payload, purpose):
             if purpose == 'routing':
@@ -339,6 +409,14 @@ class StreamingTests(unittest.TestCase):
         yield packet('', 'stop')
         yield 'data: [DONE]\n\n'
 
+    def check_chat_writer(self, request):
+        if streaming.PROVIDER == 'openai':
+            self.assertEqual((request['model'], request['reasoning_effort']), ('gpt-6.1-terra','none'))
+            self.assertIs(request['store'], False)
+        else:
+            self.assertEqual((request['model'], request['reasoning_effort']), ('deepseek-flash','high'))
+            self.assertNotIn('store', request)
+
     def test_real_eager_delta_and_durable_final_and_replay(self):
         self.responses = self.normal
         result = self.request()
@@ -372,8 +450,7 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(search, [dict(reply['message'], conversation_id=self.cid)])
         self.assertEqual(len(self.upstream_requests), 1)
         self.assertIs(self.upstream_requests[0]['stream'], True)
-        self.assertEqual(self.upstream_requests[0]['thinking'], {'type': 'enabled'})
-        self.assertEqual(self.upstream_requests[0]['reasoning_effort'], 'high')
+        self.check_chat_writer(self.upstream_requests[0])
 
     def test_truncated_and_retry_same_id(self):
         self.responses = lambda: iter([packet('未完成'),packet('', 'stop')])
@@ -389,15 +466,14 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual([event(retry)[0] for _ in range(4)], ['start','delta','delta','done'])
         self.assertEqual(len(self.saved()), 2)
 
-    def test_fresh_legacy_json_turn_uses_thinking_and_stores_only_visible_text(self):
+    def test_fresh_legacy_json_turn_uses_chat_model_and_stores_only_visible_text(self):
         response = self.request(stream=False)
         self.assertEqual(response.status, 200)
         reply = json.loads(response.read())
         self.assertEqual(reply['message']['content'], '旧版可见正文。')
         self.assertEqual(reply['message']['answer_mode'], 'renli')
         self.assertEqual(self.saved()[-1], ('assistant', '旧版可见正文。'))
-        self.assertEqual(self.upstream_requests[0]['thinking'], {'type': 'enabled'})
-        self.assertEqual(self.upstream_requests[0]['reasoning_effort'], 'high')
+        self.check_chat_writer(self.upstream_requests[0])
 
     def test_auth_profile_and_idempotency_conflicts_before_headers(self):
         for tok, body, status in [('invalid',self.payload,401),

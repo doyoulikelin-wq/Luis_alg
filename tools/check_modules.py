@@ -80,9 +80,9 @@ def extract(source, header, names):
 
 def dialogue(name, text):
     # 离线调用只能通过环境变量提供凭据文件和网关地址。
-    text, count = re.subn(r"private_file\('GUIGUI_MODEL_KEY', '[^']+'\)",
-                          "private_file('GUIGUI_MODEL_KEY')", text)
-    if count != 1:
+    text, count = re.subn(r"private_file\('(GUIGUI_(?:OPENAI|MODEL)_KEY)', '[^']+'\)",
+                          r"private_file('\1')", text)
+    if count != (2 if name == 'streaming.py' else 0):
         raise SystemExit(f'{name} 的模型凭据读取方式有变，请核对离线适配器。')
     if name == 'advisory.py':
         text = text.replace('import urllib.request\n', 'import urllib.request\nfrom urllib.parse import urlsplit\n')

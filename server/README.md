@@ -16,8 +16,8 @@ Python 3.11 标准库。公开版使用 `example.invalid`、`example-app` 示例
 - 地区保留 `birth_country`（ISO 两位大写国家码）、`birth_province`、`birth_city`、`birth_district`、`birthplace`（地区名称）、`birth_timezone`（IANA）、`birth_longitude`（东经正值、西经负值）和 `birth_address`。详细街道门牌单独保存，不随生辰字段发给模型。中国地区选到区县，海外选到省市。此前已保存地名、经度和时区的旧版档案可继续使用。
 - 允许保存未填完的档案。缺日期、时分、性别、地区、时区或经度时，服务拒绝个人分析、附图和新增灵动岛订阅，并忽略随消息带来的旧四柱、流盘和日运。个人解读请求列明缺项，日常聊天和一般知识问答继续可用。编辑档案会清除原有订阅。
 - `GET /conversations` 包含本人全部会话。`POST /conversations` 新建。`GET /conversations/{id}/messages` 返回整段对话。`POST /conversations/{id}/messages` 接收 `client_id`、`content` 及可选的 `analysis_input`、`profile_revision`、`observation_context`。后者携带观测地 IANA 时区 `timezone` 和排盘有效截止时间 `valid_until`。档案版本冲突时，客户端取最新档案重新排盘，以同一 `client_id` 重试。同会话同 `client_id` 的已完成回复会复用存档。消息的 `citations` 只含非空 `book` 和 `chapter`。
-- 八字、财运、流年流月、清与动静等专业解读沿用风水的消息格式。模型长答超过 100 字时先核对全文，再关思考提炼短答，只向客户端流出短答，全文随完成事件返回。若提炼失败或关键数值校验不通过，改用原文完整句或提示展开。较短的直接答复保留原文。本地命盘和历法结果直接用原文，不另调模型。日常聊天照常逐段输出。读回历史和重试沿用存档，只有风水详解可供下一轮风水场景识别。
-- 风水问题的 `message.content` 显示短答，优先在 50 字内说清，关键条件需要时可放宽至 100 字（含标点）。`message.citations` 保留 `book` 和 `chapter`，可选 `source_kind` 区分古籍（`classic`）和癸癸规则（`rule`）。古籍随附核过的 `quote`，规则单独署名。`message.detail` 是可展开的分析正文。先开思考生成分析，再关思考从核对后的详解开头摘录短答。若摘录改写了原意或漏掉首段条件，优先使用完整首段。条件太长、无法安全截取时提示展开详解。流式回复只将短答发给 `delta`。历史与同一 `client_id` 重试直接读回原答。普通消息不要求 `detail`。网页测试会话使用 `assistant`、`citations` 和 `detail`。
+- 八字、财运、流年流月、清与动静等专业解读沿用风水的消息格式。命盘、风水与有资料或定义的理论长答超过 100 字时先核对全文。纯讨论未命中资料或定义时沿用逐段回复。一般理论解释可直接复用合格的结论段，其余情况提炼短答，只向客户端流出短答，全文随完成事件返回。若提炼失败或关键数值校验不通过，改用原文完整句或提示展开。较短的直接答复保留原文。本地命盘和历法结果直接用原文，不另调模型。新会话仅询问已核验的首页分数及宜忌时直接读卡，明确的两个日主对同一个天干的十神比较直接按排盘表计算。日常聊天照常逐段输出。读回历史和重试沿用存档，只有风水详解可供下一轮风水场景识别。
+- 风水问题的 `message.content` 显示短答，优先在 50 字内说清，关键条件需要时可放宽至 100 字（含标点）。`message.citations` 保留 `book` 和 `chapter`，可选 `source_kind` 区分古籍（`classic`）和癸癸规则（`rule`）。古籍随附核过的 `quote`，规则单独署名。`message.detail` 是可展开的分析正文。先核对详解，首段连同跨段条件构成完整短答时直接摘取，其他情况再尝试模型摘录。若摘录改写了原意或漏掉首段条件，优先使用完整首段。条件太长、无法安全截取时提示展开详解。流式回复只将短答发给 `delta`。历史与同一 `client_id` 重试直接读回原答。普通消息不要求 `detail`。网页测试会话使用 `assistant`、`citations` 和 `detail`。
 - 可选的 `current_city` 只含 `country`、`province` 和 `city` 三个目录键。服务从地区表取当地时区，不改出生档案。问指定日期的历法或运势时优先使用该时区，明确指定北京时间时按北京计算。首页已显示的观测仍使用原采样时间与时区。十二时辰表每次排一天，子时从前一天 23 点起。方位与配饰是本命喜用对应的民俗搭配建议。
 - [流日查询](advisory_days.py)按用户指定的公历日期逐日排盘，支持 1901 至 2100 年，每次最多 31 天。以节气月支、日柱查[黄历索引](almanac.py)，交节和 23 点换日分段处理。个人提问先计算与本命的关系，再按日期匹配解读。缺少生辰时保留公共历法。
 - App 可在同一消息中携带本人首页已显示的 `daily_fortune` 和对应的 `profile_revision`。简报字段为 `day`（流日干支）、`timezone`（观察地 IANA 时区）、`score`（0–100 的整数）、`suitable` 与 `avoid`（各两个四字中文短语）。服务按收件时刻和当地 23:00 换日核对干支，同时核对消息中提供的观察时区。简报过期、无对应档案版本或格式无效时忽略该字段。资料齐全时才使用简报。只问首页分数、宜忌及其含义时，回答引用当轮页面内容；同时询问本命或流日关系时结合已有排盘查证。其他问答沿用原流程。
@@ -99,7 +99,13 @@ Python 3.11 标准库。公开版使用 `example.invalid`、`example-app` 示例
 
 部署时用 `classics_search.py` 从 GX 的 `evidence_seed.json`、`universal_sources.json` 构建检索库。三书私有工作录文目录通过 `GUIGUI_CLASSICS_CORPUS` 指定。在该目录下保持原来的 `02_AI可读原文` 和 `04_既有研究成果/sources/texts` 结构。构建时会对照来源清单核验散列并筛选可定位的正文。录文、清单与 SQLite 文件均保存在仓库外，服务账号只需读取生成的 SQLite 文件。
 
-模型只在服务端请求 `https://api.deepseek.com/chat/completions`，使用官方模型名 `deepseek-flash`。意图路由关闭思考，仅返回分类 JSON。生成答复时，流式和旧版 JSON 接口都显式启用 `thinking.type=enabled` 与 `reasoning_effort=high`。专业答复的推理与正文共用 12,288 token 上限，日常聊天和资料缺失说明共用 6,144 token 上限。App 和聊天记录只接收最终正文及核对过的章节。模型收到当前问题和该账号的相关消息。在本人聊天和读盘中，回复模型可读取该轮生辰设置，包括排运性别、历法与生日、时分、出生地、时区、经度和已知柱位。已填字段优先于旧答复里的猜测，仅在本题需要时提及。直接查档只返回所问项目，用户名可按需单独查询。用户档案、会话和消息长期保存于私有数据库。原生分析继续由 Blessed 按既有策略记录衍生四柱和审计结果。[DeepSeek 思考模式说明](https://api-docs.deepseek.com/guides/thinking_mode/)
+供应商只由服务进程启动时的配置决定，客户端无法指定模型地址。默认保留 DeepSeek，使用原有的独立凭据和协议。切换后 JSON、流式正文、图片、测试台和论道统一使用所选供应商。请求失败时不会将同一段对话发给第二家。
+
+OpenAI 模式只在服务端请求 `https://api.openai.com/v1/chat/completions`，设置 `store=false`。路由与摘要用 `gpt-6-luna`（`none`），输出上限分别为 1,024 和 384 token。人理与天机保留各自的提示词。寒暄和简短独立代写使用 Luna（`none`），普通日常问答使用 `gpt-6.1-terra`（`none`）。倾诉、记忆纠正、持续翻译、图片和专业问题优先使用 `gpt-6.2-sol`（`low`）。合盘、三层及以上联合解读或多项交叉论证才有机会使用 Sol 的 `medium`。每次升级后，同一服务进程须再处理九次非图片正文请求才能再次升级，重启后重新计数。分类、摘要和已完成消息的重放均不计入。专业答复的推理与正文共用 12,288 token 上限，日常聊天和资料缺失说明共用 6,144 token 上限。App 和聊天记录只接收最终正文及核对过的章节。模型收到当前问题和该账号的相关消息。在本人聊天和读盘中，回复模型可读取该轮生辰设置，包括排运性别、历法与生日、时分、出生地、时区、经度和已知柱位。已填字段优先于旧答复里的猜测，仅在本题需要时提及。直接查档只返回所问项目，用户名可按需单独查询。用户档案、会话和消息长期保存于私有数据库。原生分析继续由 Blessed 按既有策略记录衍生四柱和审计结果。[OpenAI 对话接口](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/)
+
+在 [OpenAI 支持的地区](https://developers.openai.com/api/docs/supported-countries/)提供和访问服务。先用服务账号核对三个模型的权限、JSON、流式输出与图片，再切换。已有部署通过 systemd 的服务级 `Environment=GUIGUI_MODEL_PROVIDER=openai` 选择，撤回该设置或指定 `deepseek` 可恢复原供应商。修改服务配置后重新加载 systemd 并重启服务。若部署环境要求出站代理，使用服务级环境配置并让内部算核、回环地址直连。代理只影响网络连接，使用地区仍须满足供应商条件。
+
+DeepSeek 的 `GUIGUI_MODEL_KEY` 默认指向 `/etc/example-app/provider.key`。OpenAI 的环境变量 `GUIGUI_OPENAI_KEY` 指向密钥文件，默认 `/etc/example-app/openai.key`。首次安装默认提供 `model.secret`，明确指定 `GUIGUI_MODEL_PROVIDER=openai` 时提供 `openai.secret`。已有部署从 systemd 的 Environment 读取供应商及自定义密钥文件的绝对路径，预检服务用户的读取权限。未覆盖路径时使用上述默认文件。更新代码不会替换凭据或更改供应商。不要把密钥放进 App 或源码。
 
 ### 时辰与清的成数
 

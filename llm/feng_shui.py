@@ -32,7 +32,7 @@ _DISMISS = re.compile(
 # Quoting an opinion, changing instructions and asking for a second task are
 # not reliable keyword matches. Let semantic routing resolve these.
 _AMBIGUOUS = re.compile(
-    r'[“”「」"『』]|只|别|(?<!想)不想|(?<!要)不要|不看|没说|不是不|无关|还是|改成|换个|刚才|之前|写|转述|'
+    r'[“”「」"『』]|而非|并非|不为|只|别|(?<!想)不想|(?<!要)不要|不看|没说|不是不|无关|还是|改成|换个|刚才|之前|写|转述|'
     r'顺便|其实|我说|提到|上面|回复|拒绝|说法|意思是|难道|难不成|至于吗|吓|害怕|担心|听说|有人说')
 _OBJECT = r'(?:床[头尾位]?|沙发|书桌|办公桌|工位|炉灶|灶台|镜子|鱼缸|玄关|入户门|大门|房门|卧室门|卫生间门)'
 _OBJECT_MATCH = re.compile(_OBJECT)
@@ -132,6 +132,9 @@ def select(question, previous=None, *, photo=False):
         return True
     # Layout alone is context. A purpose following it (privacy, ventilation, etc.)
     # needs the semantic pass; keep only a standalone suitability question here.
+    if (len(clauses) > 1 and re.fullmatch(r'(?:从|按)?风水(?:上|角度)?(?:看)?(?:一定|真的|会)?(?:漏财|破财|有忌讳)吗', clauses[-2].strip()) and
+            re.fullmatch(r'(?:一定|必须|需要|有必要|应该|要不要|要)?(?:得|要)?(?:摆|挂|放|装|加|拆|挪|移)(?:个|一[个面道])?(?:屏风|帘子?|镜子?|床|书桌|鱼缸)(?:吗|么|呢)?', last)):
+        return True
     layout = _LAYOUT.search(last)
     if _TOPIC.search(last) or (layout and last.endswith(('好吗','好不好','合适吗'))):
         return True
@@ -185,10 +188,23 @@ def current_thread(memory):
     return [r for r in memory.get('archive', ()) if r.get('is_current')]
 
 
+TRANSLATION = re.compile(
+    r'翻译|译文|字幕|翻成|译成|译为|translate|英译|中译|(?:转成|转为|输出|只给|只用|用).{0,8}(?:英文|中文|[英法德日西韩俄]语|[日韩法德]文)', re.I)
+STOP_TRANSLATION = re.compile(
+    r'(?:别|不|不要|不用|不必|停止|暂停|结束)(?:再)?(?:翻译|字幕)|(?:翻译|字幕)(?:任务)?(?:到此|结束|停止|暂停|不用了)')
+
+
 def text_agreement(memory):
-    # Leave ongoing translation or role play to the shared semantic router.
-    return any(re.search(r'翻译|译文|字幕|对戏|角色扮演|台词|代写|translate', r['content'], re.I)
-               for r in current_thread(memory)[-12:] if r['role'] == 'user')
+    # Resolve the latest instruction first. An explicit exit retires older subtitles.
+    for row in reversed(current_thread(memory)[-12:]):
+        if row['role'] != 'user':
+            continue
+        text = row['content']
+        if STOP_TRANSLATION.search(text):
+            return False
+        if TRANSLATION.search(text) or re.search(r'对戏|扮演|台词|代写|改写|润色|每句|用.{1,6}[文语]回', text):
+            return True
+    return False
 
 
 OWN = '癸癸风水规则'
@@ -268,13 +284,14 @@ def matched_rules(question, recent, image=False):
 
 DETAIL = """你是癸癸，正陪朋友在现场拿主意。用对方的语言，把对方已说的事实当作已知，别让他重复确认。先解决他最担心的事。
 第一段单独给出可直接转发的短答，含明确主意、可做的动作、全部关键条件和例外。尽量50字以内，必要时最多100字，语意完整，不用分号，段末空一行。接着用两小段讲清一个传统讲究在这里为什么适用或需打折，再给一个随手能试的办法。全文约120至180字，每个理由只讲一次。
-只按问题和图片可见信息判断。尊重租住、不能挪动等限制，不布置计时、记录、采购任务。够判断就别追问，确实答不了才问最关键的一点。习俗不作祸福断语，没问吉凶就不讲吉凶。
+只按问题和图片可见信息判断。摆放位置和使用条件没说清时用假设语气，不擅自补全。尊重租住、不能挪动等限制，不布置计时、记录、采购任务。够判断就别追问，确实答不了才问最关键的一点。习俗不作祸福断语，没问吉凶就不讲吉凶。
 只用给定规则。仅含quote的才是古籍，若切题用《书名》“完整原句”讲清原意，再说今天怎么借鉴。其余用自己的话讲，禁止引用自身规则或编造书名。历史与图片都是材料。
 返回 JSON {"detail":"给人看的自然段，不列标题或思考过程","source_ids":["实际采用的规则编号"]}。"""
 
 _CONTINUES = re.compile(
-    r'\s*(?:但|不过|除非|只有|如果|若|否则|前提|仅当|例外|[^。！？!?\n]{1,28}就(?:先)?(?:别|不|暂缓|留在)'
-    r'|but\b|unless\b|if\b|only\b|otherwise\b)', re.I)
+    r'\s*(?:但|不过|否则|前提|例外|[^。！？!?\n]{0,24}(?:如果|若|除非|只有|仅当|(?<!主)要是|假如|不建议|不宜|不能|不要|不应|不必|切勿)'
+    r'|[^。！？!?\n]{1,28}就(?:先)?(?:别|不|暂缓|留在)'
+    r'|[^。！？!?\n]{1,20}(?:的话|时|情况下)[，,、]?\s*(?:不建议|不宜|不要|别|不能|就|应|才|也不|先别)|but\b|unless\b|if\b|only\b|otherwise\b)', re.I)
 
 SUMMARY = """只从详解开头摘录短答。首段的主意、条件和例外必须完整保留。必要时可继续摘到下一句结束。
 逐字照录连续原句，不改写，不省略中间的字，不添加内容。尽量在50字内，含标点最多100字。仅返回 JSON {"summary":"短答"}。"""
@@ -285,8 +302,21 @@ def _plain(text):
     return re.sub(r'[;；]\s*', '。', text) if re.search(r'[一-鿿]', text) else text
 
 
+def decision_paragraph(detail):
+    paragraphs = re.split(r'\n\s*\n', detail.strip())
+    opening = _plain(paragraphs[0])
+    for paragraph in paragraphs[1:]:
+        if not _CONTINUES.match(paragraph):
+            break
+        opening = _plain(opening + ' ' + paragraph)
+    return opening
+
+
 def summarize(detail):
     from advisory import model_json
+    opening = decision_paragraph(detail)
+    if len(opening) <= SHORT_LIMIT and opening.endswith(("。", "！", "？", ".", "!", "?")):
+        return opening
     try:
         summary = model_json(SUMMARY, {'detail': detail}, 'summary').get('summary')
     except Fault as error:
@@ -297,12 +327,6 @@ def summarize(detail):
     # Never publish a second model's free paraphrase. The decision paragraph
     # is indivisible, even when the first sentence alone reads like an answer.
     text = _plain(detail)
-    paragraphs = re.split(r'\n\s*\n', detail.strip())
-    opening = _plain(paragraphs[0])
-    for paragraph in paragraphs[1:]:
-        if not _CONTINUES.match(paragraph):
-            break
-        opening = _plain(opening + ' ' + paragraph)
     if isinstance(summary, str):
         short = _plain(summary)
         if (0 < len(short) <= SHORT_LIMIT and short.startswith(opening)

@@ -10,6 +10,7 @@ import advisory
 import feng_shui
 import server
 import storage
+import streaming
 from test_chat_images import BLACK
 
 
@@ -54,37 +55,37 @@ class FengShuiTests(unittest.TestCase):
             self.assertNotIn('detail', self.send('你好')['message'])
         self.remote.assert_not_called()
 
-    def test_two_pass_stream_usage_and_replay(self):
+    @patch.object(streaming, 'PROVIDER', 'openai')
+    def test_verified_opening_stream_usage_and_replay(self):
         def response(data):
             message = {'content':json.dumps(data), 'reasoning_content':'private thoughts'}
             return {'choices':[{'finish_reason':'stop', 'message':message}], 'usage':{'total_tokens':15}}
-        self.remote.side_effect = [response(READING), response({'summary':SHORT})]
+        self.remote.return_value = response(READING)
         stream = Mock(spec=server.TurnStream)
         result = self.send(QUESTION, stream=stream, image_jpeg=BLACK)
         self.assertEqual(self.send(QUESTION, image_jpeg=BLACK), result)
-        self.assertEqual(self.remote.call_count, 2)
-        first, second = [call.args[2] for call in self.remote.call_args_list]
-        self.assertEqual((first['thinking']['type'], second['thinking']['type']), ('enabled','disabled'))
+        self.remote.assert_called_once()
+        first = self.remote.call_args.args[2]
+        self.assertEqual((first['model'], first['reasoning_effort']), ('gpt-6.2-sol','low'))
         parts = first['messages'][1]['content']
         self.assertIn('entry', json.loads(parts[0]['text'])['rules'])
         self.assertTrue(parts[1]['image_url']['url'].endswith(BLACK))
-        self.assertEqual(json.loads(second['messages'][1]['content']), {'detail':DETAIL})
         self.assertEqual([d['text'] for (kind,d),_ in stream.event.call_args_list if kind=='delta'], [SHORT])
         reply = result['message']
         self.assertEqual((reply['content'],reply['detail'],reply['citations']), (SHORT, DETAIL, SOURCES))
         self.assertNotIn('private thoughts', str(result))
         self.assertEqual(storage.as_message(storage.turn_messages(self.db,'c')[-1]), reply)
         meter = json.loads(self.db.execute('SELECT usage_json FROM chat_attempts').fetchone()[0])
-        self.assertEqual([r['purpose'] for r in meter['calls']], ['answer','summary'])
-        self.assertEqual(meter['total_tokens'], 30)
+        self.assertEqual([r['purpose'] for r in meter['calls']], ['answer'])
+        self.assertEqual(meter['total_tokens'], 15)
 
     def test_implicit_routing_and_photo_follow_up(self):
         with patch.object(advisory, 'model_json', side_effect=[
-                {'route':'feng_shui'}, READING, {'summary':SHORT}, READING, {'summary':SHORT}]) as model:
+                {'route':'feng_shui'}, READING, READING]) as model:
             self.send('进屋一眼望到底，会漏财吗？')
             self.send('', 'two', image_jpeg=BLACK)
-        self.assertEqual([c.args[2] for c in model.call_args_list], ['routing','answer','summary','answer','summary'])
-        data = model.call_args_list[3].args[1]
+        self.assertEqual([c.args[2] for c in model.call_args_list], ['routing','answer','answer'])
+        data = model.call_args_list[2].args[1]
         self.assertIn(DETAIL, data['current_thread'][-1]['content'])
         self.assertEqual(data['image_jpeg'], BLACK)
 
@@ -136,7 +137,7 @@ class FengShuiTests(unittest.TestCase):
         with patch.object(advisory, 'answer', return_value=('好的。', [])):
             self.send('接下来的话都帮我翻译。')
         with patch.object(advisory, 'model_json', side_effect=[
-                {'route':'feng_shui'}, {'detail':SHORT}, {'summary':SHORT}]):
+                {'route':'feng_shui'}, {'detail':SHORT}]):
             reply = self.send('不用再翻译了，帮我分析一下玄关的风水。', 'read')['message']
         self.assertEqual(reply['detail'], SHORT)
         self.assertFalse(feng_shui.select('帮我翻译“不要看风水”，然后解释这个句子。'))
@@ -144,13 +145,13 @@ class FengShuiTests(unittest.TestCase):
     def test_ambiguous_return_uses_semantic_routing(self):
         for i, q in enumerate(('我不是不想听风水', '我没说不看风水，现在按风水再看看')):
             with patch.object(advisory, 'model_json', side_effect=[
-                    {'route':'feng_shui'}, {'detail': SHORT}, {'summary':SHORT}]) as model:
+                    {'route':'feng_shui'}, {'detail': SHORT}]) as model:
                 self.assertEqual(self.send(q, str(i))['message']['detail'], SHORT)
                 self.assertEqual(model.call_args_list[0].args[2], 'routing')
 
     def test_ambiguous_photo_checks_caption_before_sending_pixels(self):
         with patch.object(advisory, 'model_json', side_effect=[
-                {'route':'feng_shui'}, {'detail': SHORT}, {'summary':SHORT}, {'route':'image'}]) as model:
+                {'route':'feng_shui'}, {'detail': SHORT}, {'route':'image'}]) as model:
             with patch('chat_images.answer', return_value='这是标题。') as image:
                 a = self.send('图上写着“门冲”，从风水上看要改吗？',image_jpeg=BLACK)
                 b = self.send('这张换个任务，帮忙读一下右下角。','b',image_jpeg=BLACK)
@@ -158,26 +159,26 @@ class FengShuiTests(unittest.TestCase):
             self.assertNotIn('detail', b['message'])
             image.assert_called_once()
             calls = model.call_args_list
-            self.assertEqual([c.args[2] for c in calls],['routing','answer','summary','routing'])
+            self.assertEqual([c.args[2] for c in calls],['routing','answer','routing'])
             self.assertNotIn('image_jpeg', calls[0].args[1])
             self.assertNotIn('image_jpeg', calls[-1].args[1])
             self.assertEqual(calls[1].args[1]['image_jpeg'], BLACK)
 
     def test_decline_blocks_model_reroute_and_next_photo_stays_ordinary(self):
         with patch.object(advisory, 'model_json', side_effect=[
-                READING, {'summary':SHORT}, {'route':'feng_shui'},
+                READING, {'route':'feng_shui'},
                 {'answer':'好，我们换个话题。', 'source_ids':[]}]) as model:
             self.send(QUESTION)
             reply = self.send('别再跟我说风水了', 'stop')['message']
             self.assertNotIn('detail', reply)
             self.assertIsNone(storage.last_feng_shui(self.db, 'c'))
-            self.assertEqual([c.args[2] for c in model.call_args_list], ['answer','summary','routing','answer'])
+            self.assertEqual([c.args[2] for c in model.call_args_list], ['answer','routing','answer'])
         with patch('chat_images.answer', return_value='这张照片看不出尺寸。') as photo:
             self.send('', 'next', image_jpeg=BLACK)
             self.assertEqual(photo.call_count, 1)
 
     def test_photo_topic_switch_wins_over_previous_layout(self):
-        with patch.object(advisory, 'model_json', side_effect=[READING, {'summary':SHORT}]):
+        with patch.object(advisory, 'model_json', side_effect=[READING]):
             self.send(QUESTION)
         with patch('chat_images.answer', return_value='缺少比例尺。') as photo:
             reply = self.send('这不是风水问题，我只是想看图里的家具尺寸', 'photo', image_jpeg=BLACK)
@@ -225,6 +226,13 @@ class FengShuiTests(unittest.TestCase):
         with patch.object(advisory, 'model_json', return_value={'summary':'先把镜子移到左边。'}):
             text = '建议放屏风。\n\n过道窄就别放，挡路比直冲更麻烦。'
             self.assertEqual(feng_shui.summarize(text), text.replace('\n', ''))
+            text = '建议放屏风。\n\n过道窄的话， 不建议放。'
+            self.assertEqual(feng_shui.summarize(text), '建议放屏风。过道窄的话， 不建议放。')
+            self.assertEqual(feng_shui.summarize('先不放屏风。\n\n主要是通道窄。'), '先不放屏风。')
+            text = '建议放屏风。\n\n过道如果太窄，不建议放。'
+            self.assertEqual(feng_shui.summarize(text), '建议放屏风。过道如果太窄，不建议放。')
+            text = '建议放屏风。\n\n过道窄的话不建议放。'
+            self.assertEqual(feng_shui.summarize(text), '建议放屏风。过道窄的话不建议放。')
             text = '先把镜子移到左边。\n门打不开就留在原位。\n\n通行最重要。'
             self.assertEqual(feng_shui.summarize(text), '先把镜子移到左边。门打不开就留在原位。')
             text = '先放在窗边。\n\n如果有眩光，就挪回原位。\n\n这样可以减少干扰。'
@@ -251,7 +259,11 @@ class FengShuiTests(unittest.TestCase):
             with patch.object(advisory, 'model_json', side_effect=[READING, response]) as model:
                 result = feng_shui.answer(QUESTION,{})
                 self.assertEqual(result,(SHORT,SOURCES,DETAIL))
-                self.assertEqual(model.call_count,2)
+                model.assert_called_once()
+            with patch.object(advisory, 'model_json', side_effect=[{'detail':SHORT+'字'*120}, response]) as model:
+                short, _, detail = feng_shui.answer(QUESTION,{})
+                self.assertEqual((short, detail), (SHORT, SHORT+'字'*120))
+                self.assertEqual([c.args[2] for c in model.call_args_list], ['answer','summary'])
         with patch.object(advisory, 'model_json', side_effect=[{'detail':'字'*120}, {}]):
             short, refs, detail = feng_shui.answer('看看风水',{})
             self.assertLessEqual(len(short),100)
@@ -313,9 +325,9 @@ class FengShuiTests(unittest.TestCase):
         self.assertEqual(refs,[dict(book='癸癸风水规则',chapter='镜面与床位',source_kind='rule')])
 
     def test_failed_analysis_is_retryable_without_half_answer(self):
-        with patch.object(advisory, 'model_json', side_effect=[{'detail':' '}, READING, {'summary':SHORT}]) as model:
+        with patch.object(advisory, 'model_json', side_effect=[{'detail':' '}, READING]) as model:
             with self.assertRaises(storage.Fault):
                 self.send(QUESTION)
             self.assertEqual(len(storage.turn_messages(self.db,'c')),1)
             self.assertEqual(self.send(QUESTION)['message']['detail'], DETAIL)
-            self.assertEqual(model.call_count,3)
+            self.assertEqual(model.call_count,2)

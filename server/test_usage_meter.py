@@ -28,6 +28,7 @@ def packet(content='', finish=None, usage=None):
 
 
 class UsageTests(unittest.TestCase):
+    @patch.object(streaming, 'PROVIDER', 'openai')
     def test_json_routing_plus_stream_finish_and_duplicate_usage(self):
         routing = {'choices': [{'message': {'content':'{"route":"chat"}'}, 'finish_reason':'stop'}],
                    'usage': {'prompt_tokens':15, 'completion_tokens':5, 'total_tokens':20}}
@@ -46,6 +47,8 @@ class UsageTests(unittest.TestCase):
         self.assertEqual((report['prompt_tokens'], report['completion_tokens'], report['total_tokens']), (46,12,58))
         self.assertEqual([c['purpose'] for c in report['calls']], ['routing', 'answer'])
         self.assertEqual((report['call_count'],report['reported_calls']), (2,2))
+        self.assertEqual(report['calls'][1]['reasoning_tokens'], 4)
+        self.assertEqual(report['calls'][0]['reasoning_effort'], 'none')
 
     def test_interruption_then_retry_counts_reports_and_unknowns(self):
         stats = {'prompt_tokens':13, 'completion_tokens':4}
@@ -62,6 +65,20 @@ class UsageTests(unittest.TestCase):
         self.assertEqual((report['status'], report['known_total_tokens']), ('partial', 17))
         self.assertIsNone(report['total_tokens'])
         self.assertEqual((report['call_count'], report['reported_calls']), (2,1))
+
+    def test_rejected_stream_counts_final_usage_without_publishing_terminal_text(self):
+        stats = {'prompt_tokens': 31, 'completion_tokens': 11, 'total_tokens': 42}
+        for reason in ('length', 'content_filter'):
+            visible = []
+            upstream = Response([packet('未完成', finish=reason), {'choices': [], 'usage': stats}])
+            with (self.subTest(reason=reason), capture_usage() as meter,
+                  patch.object(advisory, 'private_file', return_value='unused'),
+                  patch.object(streaming, 'open_upstream', return_value=upstream)):
+                with self.assertRaises(Fault) as caught:
+                    streaming.model_text('s', {}, 'answer', visible.append)
+                self.assertEqual(caught.exception.code, 'model_stream_incomplete')
+                self.assertEqual(visible, [])
+                self.assertEqual(meter.summary()['total_tokens'], 42)
 
     def test_measured_truncation_and_local_no_calls(self):
         raw = {'choices':[{'finish_reason':'length'}],

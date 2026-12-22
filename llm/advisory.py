@@ -1,4 +1,4 @@
-"""Bridge to the existing native evidence chain and DeepSeek. No client-selected hosts."""
+"""Bridge to the existing native evidence chain and the configured model. No client-selected hosts."""
 import json
 import os
 import re
@@ -18,7 +18,7 @@ from storage import Fault
 import usage_meter
 from advisory_prompts import (ROUTING, PERSONA, PROFESSIONAL, JSON_REPLY, TEXT_REPLY,
                               _LANGUAGE_DELIVERY, _NARRATIVE_READING)
-from streaming import ANSWER_DEADLINE, MODEL_ENDPOINT, chat_request, open_upstream, model_quota
+from streaming import ANSWER_DEADLINE, model_key, model_endpoint, chat_request, open_upstream, model_quota, quota_exhausted
 
 # The standalone llm example shares the production adapters in the same repository.
 if Path(__file__).parent.name == 'llm':
@@ -70,9 +70,9 @@ def remote(url, token, payload, timeout, upstream):
         with open_upstream(req,timeout) as res:
             return json.loads(res.read(16*1024*1024+1))
     except urllib.error.HTTPError as ex:
-        if upstream == 'model' and ex.code == 402:
-            ex.close()
+        if upstream == 'model' and quota_exhausted(ex):
             raise model_quota() from None
+        ex.close()
         if upstream=='analysis' and ex.code in (400,422):raise Fault(422,'invalid_chart','现有算核无法接收这组四柱与流盘，请核对资料。') from None
         if ex.code==429: raise Fault(429,upstream+'_busy','服务正在处理其他请求，请稍后重试。') from None
         raise Fault(502,upstream+'_unavailable','上游服务暂时无法完成请求，请稍后重试。') from None
@@ -83,9 +83,9 @@ def model_json(system, payload, purpose):
     request = chat_request(system, payload, purpose)
     request['response_format'] = {'type': 'json_object'}
     timeout = 35 if purpose == 'routing' else 20 if purpose == 'summary' else ANSWER_DEADLINE
-    key = private_file('GUIGUI_MODEL_KEY')
-    call = usage_meter.start_call(purpose, request['model']) if key else None
-    raw = remote(MODEL_ENDPOINT, key, request, timeout, 'model')
+    key = model_key()
+    call = usage_meter.start_call(purpose, request['model'], request.get('reasoning_effort')) if key else None
+    raw = remote(model_endpoint(), key, request, timeout, 'model')
     if isinstance(raw, dict):
         usage_meter.record_usage(call, raw.get('usage'))
     try:
@@ -417,6 +417,13 @@ def chart_answer(question, memory, profile, native, observation, focus, routes, 
 
 def _theory_answer(question, memory, nearby, profile, calendar_now, routes, knowledge_terms, on_delta, on_progress,
                    on_reading=None, *, original_question):
+    if on_reading and question == original_question:
+        comparison = chart_questions.stem_comparison(question)
+        if comparison:
+            emit = on_reading(local=True)
+            if emit:
+                emit(comparison)
+            return comparison, []
     sources, public, instructions = {}, {}, ''
     ids = routes.get('ids')
     catalog_ids = [i for i in ids[:4] if isinstance(i,str) and i in BOOKS] if isinstance(ids,list) else []
@@ -463,7 +470,7 @@ def _theory_answer(question, memory, nearby, profile, calendar_now, routes, know
     data = dict(question=original_question, memory=memory, calendar_now=calendar_now, evidence=sources,
                 native=public, instruction=instructions, route='theory', profile_saved=bool(profile))
     if on_reading and (public or sources or 'month' in calendar_now):
-        on_delta = on_reading()
+        on_delta = on_reading(theory=True)
     return compose(data, sources, on_delta, on_progress)
 
 
@@ -695,10 +702,18 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         if on_mode:
             on_mode('renli')
         return ('你保存的资料我看到了。' if profile else '收到。我的档案里目前还没有保存记录。'), []
+    if daily_fortune and on_mode and on_reading and not (resumed or nearby or test_chart):
+        readback = advisory_routing.card_readback(question, daily_fortune)
+        if readback:
+            emit = on_reading(local=True)
+            if emit:
+                emit(readback)
+            return readback, []
     routes, factual, text_task = advisory_routing.classify(
         question, nearby, profile, calendar_now, daily_fortune, card_time, resumed=resumed,
         test_chart=test_chart, missing_birth=missing_birth, model_json=model_json, catalog=CLASSICS,
         previous_mode=previous_mode,
+        app=bool(on_mode and on_reading),
     )
 
     def recalled_memory():

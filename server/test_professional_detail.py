@@ -46,6 +46,54 @@ class ProfessionalDetailTests(unittest.TestCase):
     def deltas(stream):
         return [data['text'] for (kind, data), _ in stream.event.call_args_list if kind == 'delta']
 
+    def test_self_contained_comparison_preserves_detail_without_remote_calls(self):
+        stream = Mock(spec=server.TurnStream)
+        answer = self.send('丙火和丁火日主遇到壬水，十神一样吗？为什么？', stream=stream)
+        self.assertEqual(answer['answer_mode'], 'tianji')
+        self.assertIn('对丙火是七杀，对丁火是正官', answer['content'])
+        self.assertIn('水克火', answer['detail'])
+        self.assertEqual(self.deltas(stream), [answer['content']])
+        self.assertEqual(self.send('丙火和丁火日主遇到壬水，十神一样吗？为什么？'), answer)
+        self.model.assert_not_called()
+
+    def test_translation_and_personal_claims_do_not_take_shortcuts(self):
+        import advisory_routing
+        history = [{'role':'user','content':'从现在开始，每句话都翻成英语。'}]
+        for q in ('你好', '甲木、乙木日主同见庚金，十神一样吗？'):
+            self.assertIsNone(advisory_routing.local_intent(q, history))
+        for agreement in ('把我接下来发的中文都转成英文，只输出英文。', '接下来我发中文对白，你只输出对应的英文，不要回答问题。'):
+            self.assertEqual(advisory_routing.ongoing_translation('你好', [agreement]), agreement)
+            history = [{'role':'user','content':agreement}]
+            self.assertIsNone(advisory_routing.local_intent('甲木和乙木日主遇到庚金，十神一样吗？', history))
+            history.append({'role':'user','content':'不用再翻译了。'})
+            self.assertEqual(advisory_routing.local_intent('你好',history), {'route':'chat'})
+        for q in ('我想测一下今年的工作运，我很焦虑', '我想请人测一下今天的工作，我很焦虑',
+                  '请核对甲木见庚金的十神，再结合已保存的命盘分析事业。',
+                  '有正官就一定会升职吗？能结合已保存的命盘看吗？',
+                  '请辨析庚金见乙木为正财，结合原局看对不对？',
+                  '那见到正官就一定会升职吗？结合我的命盘说。', '七杀就说明他一定很坏吗？',
+                  '给我算一下明年的事业，我很焦虑', '我想请你看看我的姻缘，好紧张', '我上次说过最爱喝什么？', '我上一句是台词，我好累', '那明天呢？',
+                  '不聊风水了，帮我查用户名。', '按我的命盘，我的日主见庚金是什么十神？',
+                  '我今天简报说不宜出门，我有点难过。', '怎么改我的生辰资料，别讲风水'):
+            self.assertIsNone(advisory_routing.local_intent(q, []), q)
+
+    def test_general_inference_keeps_theory_evidence_and_skips_classification(self):
+        text = '单凭偏财不能断定一定有意外之财。'
+        self.model.side_effect = [{'answer':text, 'source_ids':[]}]
+        reply = self.send('有偏财就一定能发横财吗？')
+        self.assertEqual((reply['answer_mode'],reply['content']), ('tianji',text))
+        self.assertEqual([c.args[2] for c in self.model.call_args_list], ['answer'])
+        self.assertIn('偏财', str(self.model.call_args.args[1]['native']['definitions']))
+
+    def test_theory_keeps_conditional_opening_and_full_analysis(self):
+        opening = '不能只看正官便断定今年肯定会升职。'
+        limit = '没有实际职位空缺时，不能据此断定能升职。'
+        text = opening + '\n\n' + limit + '\n\n' + DETAIL
+        self.model.side_effect = [{'answer':text, 'source_ids':[]}]
+        reply = self.send('有正官一定会升职吗？')
+        self.assertEqual((reply['content'],reply['detail']), (opening+limit,text))
+        self.assertEqual([c.args[2] for c in self.model.call_args_list], ['answer'])
+
     def test_personal_stream_and_followup_preserve_analysis_without_leaking_it(self):
         stream = Mock(spec=server.TurnStream)
         self.model.side_effect = [PERSONAL, {'summary': SHORT}, PERSONAL, {'summary': SHORT}]

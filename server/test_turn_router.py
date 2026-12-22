@@ -32,9 +32,12 @@ class AnswerModeTests(unittest.TestCase):
                                '今天运势怎么样？算了，陪我聊会儿吧。', '今天运势怎么样？今天先聊到这里吧。',
                                '星图算法是怎么回事，算了，安慰我就好', '请翻译“我的命盘怎么看”')):
             with self.subTest(q=q):
-                self.model.side_effect = [stale, {'answer':'我在。'}]
+                self.model.reset_mock()
+                direct = q == '不看风水，先陪我聊聊'
+                self.model.side_effect = ([] if direct else [stale]) + [{'answer':'我在。'}]
                 reply = self.send(q, str(i), answer_mode='tianji')['message']
                 self.assertEqual((reply['answer_mode'],reply['content']), ('renli','我在。'))
+                self.assertEqual([c.args[2] for c in self.model.call_args_list], ['answer'] if direct else ['routing','answer'])
                 data = self.model.call_args.args[1]
                 self.assertEqual((data['route'],data['answer_mode']), ('chat','renli'))
                 self.assertNotIn('生辰',data['instruction'])
@@ -335,11 +338,12 @@ class AnswerModeTests(unittest.TestCase):
                                '大门正对电梯怎么化解？')):
             with self.subTest(q=q):
                 self.model.reset_mock()
-                self.model.side_effect = [{'detail':layout.SHORT}, {'summary':layout.SHORT}]
+                self.model.side_effect = [{'detail':layout.SHORT}]
                 result = self.send(q, str(i))
                 self.assertEqual(result['message']['detail'], layout.SHORT)
                 self.assertEqual(self.send(q, str(i)), result)
-                self.assertEqual([c.args[2] for c in self.model.call_args_list], ['answer','summary'])
+                self.assertEqual(result['message']['content'],layout.SHORT)
+                self.assertEqual([c.args[2] for c in self.model.call_args_list], ['answer'])
 
     def test_ambiguous_layout_uses_one_semantic_pass_for_the_final_request(self):
         for i, (question, reading) in enumerate((
@@ -348,6 +352,7 @@ class AnswerModeTests(unittest.TestCase):
                 ('大门正对电梯，怎么隔音？', False),
                 ('床头对着门，怎么遮光？', False),
                 ('床头对着门，隐私问题怎么化解？', False),
+                ('为了隐私而非风水，需要装帘子吗？', False),
                 ('床头对着门，遮光有什么讲究？', False),
                 ('入户门正对阳台，屏风挡光，怎么化解？', False),
                 ('镜子正对床，换衣服时没有隐私，怎么化解？', False),
@@ -361,13 +366,13 @@ class AnswerModeTests(unittest.TestCase):
                 ('那一定要加屏风吗？', True), ('那要怎么化解？', True))):
             with self.subTest(question=question):
                 self.model.reset_mock()
-                self.model.side_effect = ([{'route':'feng_shui'}, {'detail':layout.SHORT}, {'summary':layout.SHORT}]
+                self.model.side_effect = ([{'route':'feng_shui'}, {'detail':layout.SHORT}]
                                           if reading else [{'route':'chat'}, {'answer':'普通回答'}])
                 reply = self.send(question,str(i))['message']
                 self.assertEqual(reply['answer_mode'], 'tianji' if reading else 'renli')
                 self.assertEqual('detail' in reply, reading)
-                self.assertEqual([c.args[2] for c in self.model.call_args_list],
-                                 ['routing','answer','summary'] if reading else ['routing','answer'])
+                self.assertEqual(reply['content'], layout.SHORT if reading else '普通回答')
+                self.assertEqual([c.args[2] for c in self.model.call_args_list], ['routing','answer'])
 
     def test_photo_task_and_reference(self):
         with patch('chat_images.answer', return_value='图片回答') as photo:
@@ -383,7 +388,7 @@ class AnswerModeTests(unittest.TestCase):
         self.model.side_effect = [layout.READING, {'summary':layout.SHORT}]
         reply = self.send('进屋一眼望到底会漏财吗','fs',image_jpeg=BLACK)['message']
         self.assertEqual(reply['answer_mode'], 'tianji')
-        self.assertEqual(self.model.call_args_list[-2].args[1]['image_jpeg'], BLACK)
+        self.assertEqual(self.model.call_args.args[1]['image_jpeg'], BLACK)
 
     def test_reading_characters_and_practical_photo_use(self):
         with patch('chat_images.answer', return_value='图片回答') as image:
@@ -452,7 +457,11 @@ class AnswerModeTests(unittest.TestCase):
                     suitable=['整理思路','稳步推进'], avoid=['仓促决定','重复确认'])
         self.model.side_effect = [{'route':'chat','asks_daily_fortune':True}, {'answer':'今天是72分。'}]
         with patch.object(storage,'stamp',return_value='2026-12-12T14:59:59Z'):
-            reply = self.send('今天首页的分数是多少？',daily_fortune=card,
+            direct = self.send('今天首页的分数是多少？', 'score', daily_fortune=card,
+                               profile_revision=server.profile_revision(profile))['message']
+            self.assertEqual((direct['answer_mode'], direct['content']), ('tianji','今天首页显示 72 分。'))
+            self.model.assert_not_called()
+            reply = self.send('今天首页的分数是什么意思？',daily_fortune=card,
                               profile_revision=server.profile_revision(profile))['message']
         self.assertEqual(reply['answer_mode'], 'tianji')
         writer = self.model.call_args.args[1]

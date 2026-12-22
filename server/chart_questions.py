@@ -6,6 +6,45 @@ from zoneinfo import ZoneInfo
 import reading_context
 from luck_periods import BRANCHES, CYCLE
 
+# Pure two-way comparisons use the same polarity and generation table as natal readings.
+_NAMED_STEM = '|'.join(stem + reading_context._ELEMENTS[i // 2] + '?' for i, stem in enumerate(reading_context._STEMS))
+_COMPARE_STEMS = re.compile(
+    rf'(?:请问)?({_NAMED_STEM})[和与、跟]({_NAMED_STEM})(?:日主|日元)?[，,]?(?:同|都|分别)?(?:遇到|见|遇)({_NAMED_STEM})'
+    r'[，,]?(?:各是(?:什么|哪个)十神|十神(?:一样吗|相同吗|有什么区别|有何区别))[？?。！!]*(?:为什么|怎么区分)?[？?。！!]*')
+
+
+def stem_comparison(question):
+    match = _COMPARE_STEMS.fullmatch(question)
+    if not match:
+        return None
+    left, right, target = (word[0] for word in match.groups())
+    if left == right:
+        return None
+    subject = reading_context._stem(target, target)
+    other = target + subject['element']
+    results, reasons, polarities = [], [], []
+    for master in (left, right):
+        ref = reading_context._stem(master, master)
+        relation = reading_context._stem(target, master)
+        role = relation['ten_god']
+        name = master + ref['element']
+        same = '同' if ref['polarity'] == subject['polarity'] else '异'
+        results.append(f'对{name}是{role}')
+        polarities.append(same)
+        source, dest = ref['element'], subject['element']
+        delta = (reading_context._ELEMENTS.index(dest) - reading_context._ELEMENTS.index(source)) % 5
+        action = ('五行相同', f'{source}生{dest}', f'{source}克{dest}', f'{dest}克{source}', f'{dest}生{source}')[delta]
+        reasons.append(f"{name}为{ref['polarity']}，{action}，两干阴阳相{same}，所以{target}为{role}。")
+    # For a fixed target the ten stems map to ten distinct roles.
+    if polarities[0] == polarities[1]:
+        reason = '这两个日主五行不同，和' + other + '的生克关系也不同。'
+    else:
+        reason = f"{other}与{left}阴阳相{polarities[0]}，与{right}阴阳相{polarities[1]}。"
+    short = f"不一样。{other}{results[0]}，{results[1]}。" + reason
+    method = f"判断十神，先看五行之间的生克关系，再看两个天干的阴阳同异。这里比较的都是{other}，属{subject['polarity']}。"
+    return short + '\n\n' + method + '\n' + '\n'.join(reasons)
+
+
 _ANIMALS = '鼠牛虎兔龙蛇马羊猴鸡狗猪'
 _ANIMAL = f'[{_ANIMALS}]'
 _CHART = r'(?:我(?:的)?|这[个张份]?|当前|本)(?:命盘|盘|八字|四柱|年柱)'

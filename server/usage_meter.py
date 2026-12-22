@@ -46,11 +46,13 @@ def capture_usage():
         _current.reset(marker)
 
 
-def start_call(purpose, model):
+def start_call(purpose, model, effort=None):
     meter = _current.get()
     if meter is None:
         return None
     call = {'purpose': purpose, 'model': model, **dict.fromkeys(_FIELDS)}
+    if effort:
+        call['reasoning_effort'] = effort
     meter.calls.append(call)
     return call
 
@@ -64,3 +66,12 @@ def record_usage(call, usage):
         value = usage.get(field)
         if type(value) is int and value >= 0:
             call[field] = value
+    # These are subsets of the reported totals, never additional tokens.
+    for group, fields in (('prompt_tokens_details', ('cached_tokens', 'cache_write_tokens')),
+                          ('completion_tokens_details', ('reasoning_tokens',))):
+        details = usage.get(group)
+        if isinstance(details, dict):
+            for field in fields:
+                value = details.get(field)
+                if type(value) is int and value >= 0:
+                    call[field] = value

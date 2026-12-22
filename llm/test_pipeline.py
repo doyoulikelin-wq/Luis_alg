@@ -192,12 +192,13 @@ class ChatPipelineTest(unittest.TestCase):
         rows = lab_context.test_memory(con, 's', 2, 5)['archive']
         self.assertEqual([row['content'] for row in rows], ['新盘', '新答'])
 
+    @patch.object(streaming, 'PROVIDER', 'openai')
     def test_request_budgets(self):
         routing = streaming.chat_request(advisory.ROUTING, {'question':'合成测试'}, 'routing')
-        self.assertEqual((routing['max_tokens'], routing['thinking']['type']), (512, 'disabled'))
+        self.assertEqual((routing['max_completion_tokens'], routing['reasoning_effort']), (1024, 'none'))
         for route, expected in [('chat', 6144), ('personal', 12288), ('theory', 12288)]:
             request = streaming.chat_request(advisory.PERSONA, {'route': route}, 'answer')
-            self.assertEqual(request['max_tokens'], expected)
+            self.assertEqual(request['max_completion_tokens'], expected)
             self.assertEqual(json.loads(request['messages'][1]['content'])['route'], route)
 
 

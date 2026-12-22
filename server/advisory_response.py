@@ -5,7 +5,7 @@ import re
 import classics_search
 import shape_knowledge
 from advisory_citations import CitedProse, quotation_to_verify, quote_options
-from advisory_prompts import PERSONA, RENLI, PROFESSIONAL, JSON_REPLY, TEXT_REPLY, _LANGUAGE_DELIVERY
+from advisory_prompts import GREETING, PERSONA, RENLI, PROFESSIONAL, JSON_REPLY, TEXT_REPLY, _LANGUAGE_DELIVERY
 from storage import Fault
 
 _SETUP_PATH = '右上角设置图标 → 生辰资料'
@@ -116,7 +116,9 @@ def limited_reply(data, on_delta, *, compose):
 def _renli_instructions(data):
     """Use the form of recent replies without copying any archived text into system."""
     if data.get('text_task') or data.get('delivery_language'):
-        return RENLI
+        return RENLI + '\n代写、改写只用给定事实，不补时间、期限、理由或承诺。'
+    if GREETING.fullmatch(data['question']):
+        return RENLI + '\n只简短回一句招呼。不猜对方几点起床、正在做什么，不追问。'
     memory = data.get('memory', {})
     recent = memory.get('current_thread', memory.get('archive', []))
     answers = []
@@ -125,9 +127,11 @@ def _renli_instructions(data):
             answers.append(row['content'].strip())
             if len(answers) == 2:
                 break
-    if not answers:
-        return RENLI
     system = RENLI
+    if re.search(r'委屈|失落|难过|抱怨|吐槽|别劝|想哭|孤独', data['question']):
+        system += '\n只接住对方说出来的感受，不替对方补愿望、动机和原因。已经回应过事情又听到只想抱怨时，简短把话头交给对方，不复述前情，不宣布“不劝”。'
+    if not answers:
+        return system
     if answers[0].count('先') >= 2 or len(re.findall('一下|一点', answers[0])) >= 2:
         system += '\n上次回复里有重复的铺垫词。这次从具体动作或感受说起，能省的修饰就省掉。数量、原话和必要的顺序照留。'
     if len(answers) == 2 and all(text.endswith(('？', '?')) for text in answers):
@@ -147,6 +151,9 @@ def answer_instructions(data):
         system += ('\n先区分是谁的说法，不猜转述者看过什么、算过什么。'
                    '盘面基础核对优先用已知字位和排盘规则，别为了佐证一般定义强行引书。'
                    '引用或转述须逐项核对本次对应原文，不把自己的延伸理解归于书中。换月以交节瞬间为准。')
+        if data['route'] == 'theory':
+            system += ('\n较长的解释请把能独立回答问题的结论和所有必要限制放在第一段，100字以内，段末空一行。'
+                       '后文只展开理由，不翻转首段或重复结论。用户指定句数或格式时优先按要求写。')
         if re.search('性格|心理|习惯|动不动|忍不住|纠结|老是|我总|慢热|怕别人|敏感',data['question']):
             system += ('\n先说明哪部分来自用户实际感受，再把传统象意当作一种类比。'
                        '不能用柱位给心理反应排先后，也不能说命盘证实了自述。只挑一个合适的例子，'

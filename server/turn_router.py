@@ -130,7 +130,8 @@ class ReadingDelivery:
         self.progress = progress
         self.parts = None
 
-    def begin(self, *, local=False):
+    def begin(self, *, local=False, theory=False):
+        self.theory = theory
         self.local = local
         self.parts = []
         return self.parts.append if self.delta else None
@@ -144,6 +145,12 @@ class ReadingDelivery:
             return text, None
         if self.local:
             return local_display(text)
+        if self.theory:
+            # The writer puts the full verdict first. Never expose a raw draft.
+            first = feng_shui.decision_paragraph(text)
+            if (16 <= len(first) <= feng_shui.SHORT_LIMIT and first.endswith(('。', '！', '？'))
+                    and not re.search(r'[《》“”「」〖〗"]', first)):
+                return first, text
         if self.progress:
             self.progress('composing')
         try:

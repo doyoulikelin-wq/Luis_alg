@@ -8,7 +8,7 @@ import feng_shui
 import advisory_days
 import reading_context
 import shape_knowledge
-from advisory_prompts import ROUTING
+from advisory_prompts import GREETING, ROUTING
 from advisory_context import (
     _ALL_DAY, _BY_MONTH, _CURRENT, _DATE, _FOLLOW, _MONTH_WORD, _NARRATIVE_PERIODS,
     _NATAL, _OTHER_TIME, _TODAY, _WHICH_YEAR, _YEAR_WORD, instant, observation_zone, period_text,
@@ -123,15 +123,14 @@ _DAY_LOOKUP = re.compile(r'干支|流日|日柱')
 
 def ongoing_translation(question, previous):
     """A standing subtitle instruction differs from a single translation request."""
-    stop = r'(?:别|不|不要|不用|不必|停止|暂停|结束)(?:再)?(?:翻译|字幕)|(?:翻译|字幕)(?:任务)?(?:到此|结束|停止|暂停|不用了)'
-    if re.search(stop, question):
+    if feng_shui.STOP_TRANSLATION.search(question):
         return None
     for text in previous:
-        if not text or not re.search(r'翻译|译文|字幕|翻成|译成|translate', text, re.I):
+        if not text or not feng_shui.TRANSLATION.search(text):
             continue
-        if re.search(stop, text):
+        if feng_shui.STOP_TRANSLATION.search(text):
             break
-        if re.search(r'每一?[句条]|从现在|(?:接下来|下面|后面|之后|以后)(?:的?话|.{0,12}都)|一直|全都', text):
+        if re.search(r'每一?[句条]|从现在|(?:接下来|下面|后面|之后|以后)(?:的?话|.{0,12}都|我发.{0,14}(?:只输出|只给|只用))|一直|全都', text):
             return text
     return None
 
@@ -325,13 +324,99 @@ def resume_question(question, recent, *, previous_mode=None):
     return question, resumed, acknowledgement
 
 
+_AFFECT = re.compile(
+    r'(?:有点|好|太|很|特别|真|挺|总是|一直|真的|我|今天|最近){0,4}(?:委屈|累|烦|不开心|开心|难过|失落|紧张|孤单|孤独|焦虑|沮丧|心烦|想哭)'
+    r'(?:了|啊|呀|呢|死了|得很|的)?|(?:我|就|只|想|来|让我)*(?:吐槽|抱怨|说说|聊聊)(?:一?下|两句|一会儿?|而已)?[吧了]?')
+# A complete, self-contained comparison of stems is a theory question.
+_STEM_LIST = r'[甲乙丙丁戊己庚辛壬癸][金木水火土]?(?:[、和与，,][甲乙丙丁戊己庚辛壬癸][金木水火土]?){0,9}'
+_STEM_QUESTION = re.compile(
+    rf'(?:请问)?{_STEM_LIST}(?:日主|日元)?[，,]?(?:同|都|分别|各)?(?:遇到|见|遇){_STEM_LIST}[，,]?'
+    r'(?:各|分别|对应|的|是|算|什么|哪个|哪些|有何|有什么|为|属|属于|哪种|一样|不同|区别|十神|吗|呢)+[？?。！!]*'
+    r'(?:(?:为什么|怎么区分)[？?。！!]*|只用[一二两三四]句话解释(?:对应的)?阴阳关系[，,]?(?:别断吉凶)?[。！!]*)?')
+
+
+def card_readback(question, card):
+    """The server has checked the card date, account revision and fields."""
+    match = re.fullmatch(
+        r'(?:请问)?我?(?:的)?(?:今天|今日)?(?:首页|主页)(?:今天|今日)?的?(?:运势)?(?:简报)?的?(?:分数)?'
+        r'是?(?:多少|几)分?[？?，,。 ]*(?:(宜|忌)(?:做)?(?:哪两件事|哪两项|什么))?[？?。]*', question)
+    if not match or '分' not in question:
+        return None
+    result = f"今天首页显示 {card['score']} 分。"
+    if match[1]:
+        phrases = card['suitable' if match[1] == '宜' else 'avoid']
+        result += match[1] + '、'.join(phrases) + '。'
+    return result
+
+
+def local_intent(question, nearby):
+    """Only skip semantic classification when its extra fields are unnecessary."""
+    if len(question) > 160 or feng_shui.text_agreement({'current_thread':nearby}):
+        return None
+    if GREETING.fullmatch(question):
+        return {'route': 'chat'}
+    if '十神' in question and _STEM_QUESTION.fullmatch(question):
+        return {'route': 'theory', 'knowledge_terms': ['十神', '日主']}
+    if not nearby and re.fullmatch(
+        r'(?:帮我|请|替我)?(?:把[“「][^”」]{1,64}[”」](?:改得口语一点|改得自然点|改成口语|润色一下)|'
+        r'写一[条句](?:微信|短信|消息)[，,][^。！？?]{2,60})[，,。！!]*(?:只要(?:正文|一句))?[。！!]*', question
+    ) and not re.search(r'英|翻|译|[文语]版|[日韩德法西俄]语|原话|上次|之前|刚才|还记得', question):
+        return {'route': 'chat', 'chart_request': 'text_task'}
+    if re.search(r'首页|今日|分数|宜忌|上次|之前|还记得|记不记得|刚才|你说过|我说过|原来|偏好|习惯|喜欢|还记|最爱|记错|上回|档案|资料|用户名|生辰|设置|简报|翻译|[国英法德日韩西俄]语|[英日法德韩]文|字幕|扮演|对戏|续写|转述|改写|帮我写|代写|台词|《|[“”「」"]', question):
+        return None
+    # Keep chart, third-person, calendar and cross-conversation requests on the full path.
+    stripped = question.strip('。！!？? ')
+    last = re.split(r'[，,。！？!?；;\n]', stripped)[-1].strip()
+    if _SUPPORT_REQUEST.fullmatch(last) and not re.search(r'问|什么|怎么|哪|谁|为何|算一下|[？?]', stripped):
+        if last == stripped or re.fullmatch(r'(?:先|暂时)?(?:别|不|不用)(?:再)?(?:聊|说|看|算|谈)(?:八字|命理|风水|这个)?了?[，,。]' + re.escape(last), stripped):
+            return {'route': 'chat'}
+    # Only general claims. Personal predictions, quotes and changes of task
+    # still need the normal classifier and its memory / source selections.
+    if not re.search(r'我|你|他|她|本人|盘|保存|已存|这张|本命|原局|四柱|结合|生辰|大运|流日|运势|喜用|婚姻|事业|年|月|今日|明天|风水'
+                     r'|查|典籍|出处|原文|怎么回|安慰|害怕|担心|焦虑|不想|不要|(?<!分)别|翻|译|写|改成|[英中]文', question):
+        names = list(dict.fromkeys(re.findall(_TEN_GOD_NAMES, question)))
+        implication = re.fullmatch(
+            rf'(?:那|所以)?(?:见到?|带有?|有)?(?:{_TEN_GOD_NAMES})(?:是[吉凶]神?)?(?:就)?'
+            r'(?:说明|意味着|代表|一定|必然|肯定)[一-鿿]{1,16}(?:吗|么)[？?]*', question)
+        verification = (not nearby and re.search(
+                            r'(?:有问题|哪里错了?|是否成立|对不对|对吗|正确吗|成立条件|逻辑漏洞)$', last)
+                        and len(set(re.findall(r'[甲乙丙丁戊己庚辛壬癸]', question))) >= 2
+                        and ('十神' in question or len(names) > 1)
+                        and re.match(r'有人说|据说|(?:请)?(?:交叉|逐项)?(?:核对|辨析|判断)', question))
+        if implication or verification:
+            return {'route':'theory', 'knowledge_terms':names or ['十神']}
+    if re.search(_CONCEPT, question.replace('命理', '')):
+        return None
+    if re.fullmatch(r'(?:我只想知道|我想知道|只问)?(?:怎么|如何|一般怎么)[^，。？！?]{1,32}'
+                    r'[，,](?:不看|不讲|别谈|别讲|不聊|不用考虑)(?:风水|命理)', stripped):
+        return {'route': 'chat'}
+    if (_DAY_SUBJECT.search(question) or _READING_TOPICS.search(question)
+            or advisory_days.OTHER_PERSON.search(question)):
+        return None
+    if last != stripped:
+        # Only a completed personal experience or an explicit request to listen.
+        lead = stripped[:-len(last)].rstrip('，,。！？!?；;\n ')
+        if not re.fullmatch(r'(?:先)?(?:别劝我|不想再算了|不用再算了)', lead):
+            if (not re.fullmatch(r'(?:我|今天|最近).{0,24}(?:了|又没|已经).{0,40}', lead)
+                    or re.search(r'想|求|测|算|问问|要你|能不能帮|运|今年|明年|将来|未来|会不会', lead)):
+                return None
+    if re.search(r'请|给我|帮|算[一算下]|推算|看看|想看|预测|解读|判断|建议|事业|婚姻|姻缘|明年|能否', question):
+        return None
+    if re.search(r'[？?]|怎么|为何|如何|帮我|告诉我|请问|要不要|有没有|帮忙|哪[里个]|什么|多少|算算|看下|分析|回忆|记得|以前|上个月|昨天|前天|日期|生日|运气', question):
+        return None
+    if (_AFFECT.fullmatch(last) or re.fullmatch(r'我(?:就|只)?是?(?:有点|很|挺)?(?:担心|害怕|发愁)[^，。]{1,25}',last)) and not feng_shui.spatial_question(question):
+        return {'route': 'chat'}
+    return None
+
+
 def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, *,
-             resumed, test_chart, missing_birth, model_json, catalog, previous_mode=None):
+             resumed, test_chart, missing_birth, model_json, catalog, previous_mode=None, app=False):
     # Direct personal result requests need no model paraphrase. Other questions retain semantic routing.
     factual = direct_reading_question(question)
+    routes = local_intent(question, nearby) if app and not (resumed or test_chart) else None
     if (resumed or not nearby) and factual:
         routes = {'route':'personal','reading_focus':['favorable']}
-    else:
+    if routes is None:
         saved_pillars = (profile or {}).get('pillars') or {}
         available = [k for k in ('year','month','day','hour') if reading_context.valid_pillar(saved_pillars.get(k))]
         routing = ROUTING
