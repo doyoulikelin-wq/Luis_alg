@@ -528,7 +528,7 @@ class TurnRouterTests(unittest.TestCase):
         fixture.setUp()
         fixture.mock_writer()
         question = '命的形状是用什么算法生成的？这个时辰为什么宜动？'
-        with patch('chat_images.answer', return_value='已读图片') as image:
+        with patch('streaming.PROVIDER','openai'), patch('chat_images.answer', return_value='已读图片') as image:
             with self.assertRaises(storage.Fault) as invalid:
                 fixture.send(question, image_jpeg=BLACK, shape_context=home.MOVE | {'settle': True})
             self.assertEqual(invalid.exception.code, 'ripple_mismatch')

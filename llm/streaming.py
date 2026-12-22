@@ -49,24 +49,26 @@ def model_key(purpose):
     if PROVIDER == 'deepseek':
         return _deepseek_key()
     key = private_file('GUIGUI_OPENAI_KEY')
-    if turn and key:
+    if turn:
         if turn.backup is None:
             backup = _deepseek_key()
             turn.backup = backup if backup != key else ''
+        if purpose == 'summary':
+            # Both reading paths already have checked detail and a local extract.
+            turn.allow_takeover = False
+        if not key:
+            raise TemporaryModelError(503, 'model_unconfigured', '服务尚未配置，请稍后再试。')
         if turn.backup and not turn.visible:
-            if purpose == 'summary':
-                # Both reading paths already have checked detail and a local extract.
-                # Keep the deadline, but never ask another provider to rewrite it.
-                turn.allow_takeover = False
             if turn.deadline is None:
-                turn.deadline = time.monotonic() + FIRST_TEXT_TIMEOUT
+                turn.deadline = time.monotonic() + (FIRST_IMAGE_TIMEOUT if turn.photo else FIRST_TEXT_TIMEOUT)
             turn.remaining()
     return key
 
 
 # The iOS client's whole-resource deadline is 230s, including routing and retrieval.
 ANSWER_DEADLINE = 160
-FIRST_TEXT_TIMEOUT = 8
+FIRST_TEXT_TIMEOUT = 30
+FIRST_IMAGE_TIMEOUT = 60
 _peer = ContextVar('guigui_stream_peer', default=None)
 _turn = ContextVar('guigui_app_turn', default=None)
 
@@ -75,10 +77,30 @@ class TemporaryModelError(Fault):
     """An upstream failure that permits takeover before the first visible text."""
 
 
+class ImageUnavailable(Exception):
+    """Let the App rebuild a caption-only answer instead of replaying a vision request."""
+
+
+def begin_photo():
+    # The optional layout classifier receives text only, but spends the same photo budget.
+    if provider() == 'deepseek':
+        raise ImageUnavailable()
+    turn = _turn.get()
+    if turn:
+        turn.photo = True
+
+
+def json_timeout(purpose):
+    turn = _turn.get()
+    if turn and turn.photo and not turn.switched and purpose == 'routing':
+        return FIRST_IMAGE_TIMEOUT
+    return 35 if purpose == 'routing' else 20 if purpose == 'summary' else ANSWER_DEADLINE
+
+
 def check_model_error(packet):
     """Check only the provider envelope, never error-like text in a user's answer."""
     turn = _turn.get()
-    if not turn or not turn.backup or turn.switched or not isinstance(packet, dict):
+    if not turn or not (turn.backup or turn.photo) or turn.switched or not isinstance(packet, dict):
         return
     error = packet.get('error')
     if isinstance(error, dict):
@@ -100,6 +122,7 @@ class _AppTurn:
     def __init__(self):
         self.backup = None
         self.deadline = None
+        self.photo = False
         self.allow_takeover = True
         self.visible = self.switched = self.in_writer = False
         self.timer = None
@@ -157,7 +180,7 @@ def retry_before_output(request):
                 turn.remaining()
             return result
         except Fault as error:
-            if not turn.backup or turn.visible or not turn.allow_takeover or not (
+            if not (turn.backup or turn.photo) or turn.visible or not turn.allow_takeover or not (
                     isinstance(error, TemporaryModelError) or error.code in ('model_busy', 'model_quota')):
                 raise
         finally:
@@ -168,6 +191,8 @@ def retry_before_output(request):
             peer.release_upstream()
             peer.check_connection()
         turn.switched = True
+        if turn.photo:
+            raise ImageUnavailable()
         return request(*args, **kwargs)
     return run
 
@@ -671,22 +696,48 @@ def writer(payload):
     return 'gpt-6.1-terra', 'none'
 
 
+_MEDIA = re.compile(
+    r'(?:data:image/[^;,\s]+;base64,|base64,|/9j/|iVBORw0KGgo|R0lGOD|UklGR)[a-zA-Z0-9+/]+=*|'
+    r'(?:https?://[^\s"\\<>，。！？]*/|/)(?:v1/)?images/[^\s"\\<>，。！？]+|'
+    r'https?://[^\s"\\<>，。！？]+\.(?:jpe?g|png|gif|webp|heic)(?:[?#][^\s"\\<>，。！？]*)?', re.I)
+
+
+def without_media(text):
+    return _MEDIA.sub('', text)
+
+
+def caption_text(text):
+    # A pasted link may be an opaque image URL without an extension.
+    return re.sub(r'(?:https?://|file:|blob:)[^\s"<>，。！？]+', '', without_media(text), flags=re.I).strip()
+
+
 def chat_request(system, payload, purpose):
     # Only the trusted photo adapter sets this top-level field. Keep pixels out of text.
-    image = payload.get('image_jpeg') if purpose == 'answer' else None
-    if image:
+    text_only = provider() == 'deepseek'
+    if text_only and any(k in payload for k in ('image_jpeg', 'image_jpegs', 'image_url', 'image_id', 'image_ids')):
+        raise ImageUnavailable()
+    images = payload.get('image_jpeg')
+    if images:
+        if purpose != 'answer':
+            raise ImageUnavailable()
         payload = payload.copy()
         del payload['image_jpeg']
+        if isinstance(images, str):
+            images = [images]
     content = json.dumps(payload, ensure_ascii=False)
-    if image:
-        content = [{'type': 'text', 'text': content},
-                   {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + image, 'detail': 'high'}}]
+    if text_only:
+        # Text memory can also contain a pasted data URI from an earlier caption.
+        content = without_media(content)
+    if images:
+        content = [{'type': 'text', 'text': content}]
+        content.extend({'type': 'image_url', 'image_url': {
+            'url': 'data:image/jpeg;base64,' + image, 'detail': 'high'}} for image in images)
     messages = [{'role':'system', 'content':system}, {'role':'user', 'content':content}]
     if purpose not in ('routing', 'summary', 'answer'):
         raise ValueError('unknown model request purpose')
     professional = payload.get('route') in ('theory', 'personal') and not payload.get('chart_limit')
     limit = 12288 if professional else 6144
-    if provider() == 'deepseek':
+    if text_only:
         data = {'model':'deepseek-flash', 'messages':messages}
         if purpose == 'summary':
             return dict(data, thinking={'type':'disabled'}, temperature=0.2, max_tokens=160)
@@ -694,7 +745,7 @@ def chat_request(system, payload, purpose):
             return dict(data, thinking={'type':'disabled'}, temperature=0.25, max_tokens=512)
         return dict(data, thinking={'type':'enabled'}, reasoning_effort='high', max_tokens=limit)
     if purpose == 'answer':
-        model, effort = (SOL, 'low') if image else writer(payload)
+        model, effort = (SOL, 'low') if images else writer(payload)
     else:
         model, effort = FAST_MODEL, 'none'
         limit = 384 if purpose == 'summary' else 1024

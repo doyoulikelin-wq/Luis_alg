@@ -342,10 +342,11 @@ def message(role, record, *, preview=False):
                 f'<span class="preview">{html(text[:180])}…</span>展开全文 ↓</span>'
                 f'<span class="fold">收起全文 ↑</span></summary>{body}</details>')
     if role == 'user' and record.get('image_id'):
-        url = TURNS + '/images/' + quote(record['image_id'], safe='')
-        body += (f'<a class="thumb" href="{url}" target="_blank" rel="noopener noreferrer">'
-                 f'<img src="{url}" alt="用户上传的图片" loading="lazy" decoding="async">'
-                 f'查看大图 {icon("open", 14)}</a>')
+        for image_id in record.get('image_ids') or [record['image_id']]:
+            url = TURNS + '/images/' + quote(image_id, safe='')
+            body += (f'<a class="thumb" href="{url}" target="_blank" rel="noopener noreferrer">'
+                     f'<img src="{url}" alt="用户上传的图片" loading="lazy" decoding="async">'
+                     f'查看大图 {icon("open", 14)}</a>')
     if record.get('detail'):
         body += f'<details class="analysis"><summary>详细分析</summary><p>{html(record["detail"])}</p></details>'
     return f'<div class="message {role}"><span class="mobile">{speaker}</span>{body}</div>'

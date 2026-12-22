@@ -13,6 +13,12 @@ import ripple_chat
 import shape_context
 import shape_knowledge
 import storage as db
+import streaming
+from advisory_prompts import RENLI
+
+
+PHOTO_QUESTIONS = (chat_images.DEFAULT_QUESTION, chat_images.MULTI_DEFAULT_QUESTION)
+NO_VISION = '这次我看不到图片。'
 
 
 @dataclass(frozen=True)
@@ -56,7 +62,7 @@ def select(con, thread, question, profile, revision, missing, body, shape, captu
     previous_layout = db.last_feng_shui(con, thread)
     layout = feng_shui.select(question, previous_layout, photo=photo)
     if photo:
-        if layout or (previous_layout and question == chat_images.DEFAULT_QUESTION):
+        if layout or (previous_layout and question in PHOTO_QUESTIONS):
             return Route('feng_shui')
         if feng_shui.check_photo(question, previous_layout):
             return Route('image_intent', selected=shape)
@@ -172,6 +178,57 @@ class ReadingDelivery:
         return local_display(text)
 
 
+def caption_reply(caption, mode, translation, delta):
+    """Never replay a vision prompt, chart, photo history or layout summary to the text model."""
+    caption = streaming.caption_text(caption)
+    if not caption or not streaming.model_key('answer'):
+        notice = NO_VISION + ('可以用文字描述一下你想让我看的内容吗？' if not caption else '请稍后重试。')
+        if delta:
+            delta(notice)
+        return notice
+    system = (RENLI if mode == 'renli' else advisory.PERSONA) + (
+        '\n这次你看不到图片。服务端已向用户说明，请勿重复。只回答用户文字中能独立回答的部分。'
+        '禁止声称看过图片、猜测图中内容或根据图片作判断。若必须看图才能回答，请用户用文字补充所需信息。')
+    data = {'question': caption}
+    if translation:
+        data['current_thread'] = [{'role': 'user', 'content': streaming.caption_text(translation)}]
+    prefix = NO_VISION + '\n\n'
+    if delta:
+        delta(prefix)
+        text = streaming.model_text(system + advisory.TEXT_REPLY, data, 'answer', delta)
+    else:
+        result = advisory.model_json(system + advisory.JSON_REPLY, data, 'answer')
+        text = streaming.plain_text(result.get('answer'))
+        if not isinstance(text, str) or not text.strip():
+            raise db.Fault(502, 'model_response', '模型答复不完整，请重试。')
+    return prefix + text.strip()
+
+
+def photo_answer(route, question, context, profile, body, options):
+    delta = options.get('on_delta')
+    mode = advisory_routing.chat_mode(question, options.get('previous_mode'), ordinary=route.ordinary, image=True)
+    try:
+        streaming.begin_photo()
+        if route.kind == 'image_intent':
+            route = (Route('feng_shui') if feng_shui.photo_layout(question, context)
+                     else Route('image', selected=route.selected))
+        if route.kind == 'feng_shui':
+            answer, citations, detail = feng_shui.answer(
+                question, context, image=body['image_jpeg'], on_progress=options.get('on_progress'))
+            return route, answer, citations, detail
+        options['on_mode'](mode)
+        text = chat_images.answer(question, body['image_jpeg'], context, None if route.translation else profile,
+                                  route.selected, delta, answer_mode=mode)
+    except streaming.ImageUnavailable:
+        if route.kind == 'feng_shui':
+            mode = 'tianji'
+        options['on_mode'](mode)
+        # Older clients put the automatic picture prompt in content.
+        caption = '' if question in PHOTO_QUESTIONS else body.get('content', question)
+        text = caption_reply(caption, mode, route.translation, delta)
+    return route, text, [], None
+
+
 def generate(route, question, profile, body, options):
     """Run the selected model outside a write transaction, or defer a local answer."""
     if route.kind == 'city':
@@ -189,21 +246,14 @@ def generate(route, question, profile, body, options):
         context = {'current_thread': advisory_routing.task_window(question, current, 10, route.translation)}
     delta = options.get('on_delta')
     missing = options['missing_birth']
-    if route.kind == 'image_intent':
-        route = (Route('feng_shui') if feng_shui.photo_layout(question, context)
-                 else Route('image', selected=route.selected))
-    if route.kind == 'image':
-        mode = advisory_routing.chat_mode(question, options.get('previous_mode'), ordinary=route.ordinary, image=True)
-        options['on_mode'](mode)
-        text = chat_images.answer(question, body['image_jpeg'], context, None if route.translation else profile,
-                                  route.selected, delta, answer_mode=mode)
-        return route, text, [], None
+    if 'image_jpeg' in body:
+        return photo_answer(route, question, context, profile, body, options)
     delivery = ReadingDelivery(delta, options.get('on_progress'))
     if route.kind == 'ripple':
         text, citations = ripple_chat.answer(
             question, context, route.reading, missing, delivery.begin() if route.reading.result else delta,
             options.get('on_progress'))
-    elif route.kind == 'feng_shui' and ('image_jpeg' in body or not feng_shui.text_agreement(context)):
+    elif route.kind == 'feng_shui' and not feng_shui.text_agreement(context):
         text = feng_shui.Request()
     else:
         native = None if missing else body.get('analysis_input')
@@ -217,8 +267,7 @@ def generate(route, question, profile, body, options):
         # Semantic routing must go through the same atomic quota check as direct matches.
         return Route('mechanism', selected=route.selected, topic=text.topic), None, [], None
     if isinstance(text, feng_shui.Request):
-        answer, citations, detail = feng_shui.answer(
-            question, context, image=body.get('image_jpeg'), on_progress=options.get('on_progress'))
+        answer, citations, detail = feng_shui.answer(question, context, on_progress=options.get('on_progress'))
         return Route('feng_shui'), answer, citations, detail
     text, detail = delivery.finish(question, text)
     return route, text, citations, detail

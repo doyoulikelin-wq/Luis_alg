@@ -19,7 +19,7 @@ from storage import Fault
 import usage_meter
 from advisory_prompts import (ROUTING, PERSONA, PROFESSIONAL, JSON_REPLY, TEXT_REPLY,
                               _LANGUAGE_DELIVERY, _NARRATIVE_READING)
-from streaming import (ANSWER_DEADLINE, TemporaryModelError, chat_request, check_model_error,
+from streaming import (TemporaryModelError, chat_request, check_model_error, json_timeout,
                        model_endpoint, model_key, model_quota, open_upstream, quota_exhausted,
                        retry_before_output)
 
@@ -87,12 +87,11 @@ def remote(url, token, payload, timeout, upstream):
 
 @retry_before_output
 def model_json(system, payload, purpose):
+    key = model_key(purpose)
     request = chat_request(system, payload, purpose)
     request['response_format'] = {'type': 'json_object'}
-    timeout = 35 if purpose == 'routing' else 20 if purpose == 'summary' else ANSWER_DEADLINE
-    key = model_key(purpose)
     call = usage_meter.start_call(purpose, request['model'], request.get('reasoning_effort')) if key else None
-    raw = remote(model_endpoint(), key, request, timeout, 'model')
+    raw = remote(model_endpoint(), key, request, json_timeout(purpose), 'model')
     if isinstance(raw, dict):
         usage_meter.record_usage(call, raw.get('usage'))
         check_model_error(raw)

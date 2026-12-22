@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS answer_modes (
 CREATE TABLE IF NOT EXISTS chat_images (
  user_message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
  digest TEXT NOT NULL, jpeg BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_image_extras (
+ id TEXT PRIMARY KEY, user_message TEXT NOT NULL REFERENCES chat_images(user_message) ON DELETE CASCADE,
+ position INTEGER NOT NULL CHECK(position BETWEEN 2 AND 4), digest TEXT NOT NULL, jpeg BLOB NOT NULL,
+ UNIQUE(user_message,position));
 CREATE TABLE IF NOT EXISTS shape_turns (
  user_message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
  shape_json TEXT, mechanism_topic TEXT);
@@ -158,14 +162,46 @@ def archive_version(con, account):
     return row[0] if row else 0
 
 
+# Each message remains one row, including in paginated administrator reports.
+IMAGE_COLUMNS = """i.user_message AS image_id,
+    (SELECT group_concat(id) FROM (
+        SELECT id FROM chat_image_extras WHERE user_message=i.user_message ORDER BY position
+    )) AS extra_ids"""
+
+
+def image_fields(row):
+    if 'image_id' not in row.keys() or not row['image_id']:
+        return {}
+    ids = [row['image_id']]
+    if row['extra_ids']:
+        ids.extend(row['extra_ids'].split(','))
+    return {'image_id': ids[0], 'image_ids': ids}
+
+
+def image_digests(con, uid):
+    rows = con.execute("""
+        SELECT digest,1 AS position FROM chat_images WHERE user_message=?
+        UNION ALL
+        SELECT digest,position FROM chat_image_extras WHERE user_message=? ORDER BY position
+        """, (uid, uid))
+    return [r['digest'] for r in rows]
+
+
+def save_images(con, uid, digests, images):
+    con.execute('INSERT INTO chat_images(user_message,digest,jpeg) VALUES(?,?,?)',
+                (uid, digests[0], images[0]))
+    for index in range(1, len(images)):
+        con.execute('INSERT INTO chat_image_extras(id,user_message,position,digest,jpeg) VALUES(?,?,?,?,?)',
+                    (str(uuid.uuid4()), uid, index + 1, digests[index], images[index]))
+
+
 def as_message(row):
     from streaming import plain_text
     assistant = row['role'] == 'assistant'
     content = plain_text(row['content']) if assistant and isinstance(row['content'], str) else row['content']
     result = {'id': row['id'], 'role': row['role'], 'content': content,
               'created_at': row['created_at'], 'citations': json.loads(row['citations'])}
-    if 'image_digest' in row.keys() and row['image_digest']:
-        result['image_id'] = row['id']
+    result.update(image_fields(row))
     if 'shape_json' in row.keys() and row['shape_json']:
         result['shape_context'] = json.loads(row['shape_json'])
     if 'detail' in row.keys() and row['detail']:
@@ -179,7 +215,7 @@ def as_message(row):
 
 
 def turn_messages(con, thread, client=None):
-    query = ('SELECT m.*, s.shape_json, i.digest AS image_digest, d.detail, a.answer_mode FROM messages m '
+    query = (f'SELECT m.*, s.shape_json, {IMAGE_COLUMNS}, d.detail, a.answer_mode FROM messages m '
              'LEFT JOIN answer_modes a ON a.answer=m.id '
              'LEFT JOIN shape_turns s ON s.user_message=m.id '
              'LEFT JOIN chat_images i ON i.user_message=m.id '
@@ -273,14 +309,20 @@ def memory(con, account, thread, question, current_id):
     # All prior messages are candidates across the owner's entire archive. Recent
     # turns remain in conversation order and lexical retrieval uses Chinese n-grams.
     owned = """SELECT m.rowid AS seq,m.id,m.conversation,m.role,
-               coalesce(m.content || char(10) || d.detail, m.content) AS content,m.created_at
+               coalesce(m.content || char(10) || d.detail, m.content) AS content,m.created_at,
+               EXISTS(SELECT 1 FROM chat_images i WHERE i.user_message=m.id) AS photo
                FROM messages m JOIN conversations c ON c.id=m.conversation
                LEFT JOIN feng_shui_details d ON d.answer=m.id WHERE c.account=? AND m.id<>?"""
     # Preserve every original turn across every private conversation when the
     # whole account fits. The budget includes per-row JSON and metadata overhead.
-    from streaming import plain_text
+    from streaming import caption_text, plain_text, without_media
     def clean(row):
+        # Strip media before any route or retrieval window can split a data URI.
+        # This is only the model's text context. The conversation keeps its original.
         text = row['content']
+        if row['photo']:
+            return caption_text(text)
+        text = without_media(text)
         return plain_text(text) if row['role'] == 'assistant' and isinstance(text, str) else text
 
     total = con.execute(f'SELECT COALESCE(SUM(length(content)+96),0) FROM ({owned})',

@@ -25,14 +25,20 @@ def memory(con, account, thread, question, current_id):
     # All prior messages are candidates across the owner's entire archive. Recent
     # turns remain in conversation order and lexical retrieval uses Chinese n-grams.
     owned = """SELECT m.rowid AS seq,m.id,m.conversation,m.role,
-               coalesce(m.content || char(10) || d.detail, m.content) AS content,m.created_at
+               coalesce(m.content || char(10) || d.detail, m.content) AS content,m.created_at,
+               EXISTS(SELECT 1 FROM chat_images i WHERE i.user_message=m.id) AS photo
                FROM messages m JOIN conversations c ON c.id=m.conversation
                LEFT JOIN feng_shui_details d ON d.answer=m.id WHERE c.account=? AND m.id<>?"""
     # Preserve every original turn across every private conversation when the
     # whole account fits. The budget includes per-row JSON and metadata overhead.
-    from streaming import plain_text
+    from streaming import caption_text, plain_text, without_media
     def clean(row):
+        # Strip media before any route or retrieval window can split a data URI.
+        # This is only the model's text context. The conversation keeps its original.
         text = row['content']
+        if row['photo']:
+            return caption_text(text)
+        text = without_media(text)
         return plain_text(text) if row['role'] == 'assistant' and isinstance(text, str) else text
 
     total = con.execute(f'SELECT COALESCE(SUM(length(content)+96),0) FROM ({owned})',

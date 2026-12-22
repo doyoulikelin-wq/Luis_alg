@@ -15,7 +15,8 @@ import advisory
 import server
 import storage
 import streaming
-from test_chat_images import BLACK
+import turn_router
+from test_chat_images import BLACK, WHITE
 from test_feng_shui import QUESTION as LAYOUT, SHORT as OPENING
 from test_professional_detail import DETAIL, PERSONAL, PROFILE, QUESTION, SHORT
 from test_streaming import packet, wire_event
@@ -46,6 +47,7 @@ class AppTakeoverTests(unittest.TestCase):
         self.enterContext(patch.object(advisory, 'private_file', side_effect=lambda name, _: self.keys[name]))
         self.enterContext(patch.object(streaming, 'PROVIDER', 'openai'))
         self.enterContext(patch.object(streaming, 'FIRST_TEXT_TIMEOUT', 0.25))
+        self.enterContext(patch.object(streaming, 'FIRST_IMAGE_TIMEOUT', 0.5))
         self.enterContext(patch.object(advisory.classics_search, 'retrieve', return_value={}))
         self.calls = []
         self.replies = []
@@ -128,6 +130,9 @@ class AppTakeoverTests(unittest.TestCase):
             self.assertEqual(req['model'].startswith('gpt-'), gpt)
             self.assertEqual('thinking' in req, not gpt)
             self.assertEqual('max_completion_tokens' in req, gpt)
+            if not gpt:
+                for forbidden in ('image_jpeg', 'image_url', 'data:image', 'base64', BLACK, WHITE, '本轮可以读图'):
+                    self.assertNotIn(forbidden, str(req))
 
     def stall(self, prefix='', heartbeat=None):
         def send(handler):
@@ -149,17 +154,18 @@ class AppTakeoverTests(unittest.TestCase):
         return json.loads(self.db.execute('SELECT usage_json FROM chat_attempts ORDER BY id DESC LIMIT 1').fetchone()[0])
 
     def test_silent_image_with_history_restarts_once_and_next_turn_resets(self):
-        self.replies = [text('上文。'), self.stall(), text('备用读图。'), text('新一轮。')]
+        self.replies = [text('上文。'), self.stall(), text('请描述一下你要辨认的部分。'), text('新一轮。')]
         self.finish(self.request())
         args = dict(client='photo', image_jpeg=BLACK)
         chunks, result = self.finish(self.request('图中是什么颜色？', **args))
         self.assertTrue(self.stopped.wait(1))
-        self.assertEqual(chunks,'备用读图。')
+        self.assertEqual(chunks, '这次我看不到图片。\n\n请描述一下你要辨认的部分。')
         self.assertEqual(self.request('图中是什么颜色？', stream=False, **args), result)
         self.expect('/gpt','/gpt','/ds')
         primary, backup = [row[2]['messages'] for row in self.calls[1:]]
-        self.assertEqual(primary, backup)
-        parts = backup[-1]['content']
+        self.assertIn('禁止声称看过', backup[0]['content'])
+        self.assertEqual(json.loads(backup[-1]['content']), {'question':'图中是什么颜色？'})
+        parts = primary[-1]['content']
         self.assertIn('上文。', parts[0]['text'])
         self.assertTrue(parts[1]['image_url']['url'].endswith(BLACK))
         meter = self.usage()
@@ -168,6 +174,123 @@ class AppTakeoverTests(unittest.TestCase):
                          [(streaming.SOL,None),('deepseek-flash',11)])
         self.finish(self.request(client='new'))
         self.expect('/gpt','/gpt','/ds','/gpt')
+
+    def test_normalized_multi_image_order_and_local_no_caption(self):
+        images = [WHITE, BLACK, BLACK, WHITE]
+        question = '请帮我看看这些图片。'
+        self.replies = [body({'message':'收到四张。'}), body({'detail':OPENING}), 503]
+        def generate(kind):
+            with streaming.request_scope(None):
+                return turn_router.generate(turn_router.Route(kind), question, None,
+                    {'image_jpeg':images, 'content':''},
+                    {'lookup':lambda _: {}, 'missing_birth':(), 'on_mode':lambda _: None})
+        self.assertEqual(generate('image')[1], '收到四张。')
+        self.assertEqual(generate('feng_shui')[1], OPENING)
+        for call in self.calls:
+            parts = call[2]['messages'][-1]['content']
+            self.assertEqual([p['image_url']['url'].split(',')[1] for p in parts[1:]], images)
+            self.assertNotIn(WHITE, parts[0]['text'])
+        self.assertIn('看不到图片', generate('feng_shui')[1])
+        self.expect('/gpt','/gpt','/gpt')
+
+    def test_history_removes_media_before_routing_and_layout_excerpt(self):
+        tail = 'QkJC' * 680
+        caption = '客厅照片 https://example.invalid/opaque data:image/jpeg;base64,/9j/' + tail
+        self.replies = [body({'message':'收到。'})]
+        self.request(caption, image_jpeg=BLACK, stream=False)
+        context = storage.memory(self.db, 'a', self.cid, '窗帘', 'next')
+        user = next(row for row in context['archive'] if row['role'] == 'user')
+        self.assertEqual(user['content'], '客厅照片')
+        self.assertEqual(self.db.execute("SELECT content FROM messages WHERE role='user'").fetchone()[0], caption)
+
+    def test_app_default_photo_prompts_are_not_captions(self):
+        self.replies = [503, 503]
+        chunks, _ = self.finish(self.request('请帮我看看这张图片。', image_jpeg=BLACK))
+        self.assertIn('这次我看不到图片', chunks)
+        result = self.request('请帮我看看这些图片。', stream=False, client='multi', image_jpegs=[BLACK, WHITE])
+        self.assertIn('这次我看不到图片', result['message']['content'])
+        self.expect('/gpt', '/gpt')
+
+    def test_no_caption_never_calls_text_model_even_for_retry_or_missing_key(self):
+        self.replies = [503]
+        chunks, saved = self.finish(self.request('', image_jpeg=BLACK))
+        self.assertIn('这次我看不到图片', chunks)
+        self.assertEqual(self.request('', stream=False, image_jpeg=BLACK), saved)
+        self.keys['GUIGUI_OPENAI_KEY'] = ''
+        result = self.request('  ', client='missing', stream=False, image_jpeg=BLACK)
+        self.assertEqual(result['message']['content'], chunks)
+        with patch.object(streaming, 'PROVIDER', 'deepseek'):
+            self.assertEqual(self.finish(self.request('', client='direct', image_jpeg=WHITE))[0], chunks)
+        self.expect('/gpt')
+
+    def test_direct_and_missing_gpt_key_send_only_caption(self):
+        self.replies = [body({'answer':'只按文字回答。'}), text('请打出四柱。')]
+        with patch.object(streaming, 'PROVIDER', 'deepseek'):
+            question = '图里写了什么？ https://example.invalid/private data:image/jpeg;base64,' + BLACK
+            reply = self.request(question, stream=False, image_jpeg=WHITE)['message']
+        self.assertEqual(reply['content'], '这次我看不到图片。\n\n只按文字回答。')
+        self.assertEqual(reply['answer_mode'], 'renli')
+        self.assertEqual(json.loads(self.calls[0][2]['messages'][-1]['content']), {'question':'图里写了什么？'})
+        self.keys['GUIGUI_OPENAI_KEY'] = ''
+        chunks, saved = self.finish(self.request('请按图里的八字解盘', client='chart', image_jpeg=WHITE))
+        self.assertEqual(chunks,'这次我看不到图片。\n\n请打出四柱。')
+        self.assertEqual(saved['message']['answer_mode'], 'tianji')
+        self.expect('/ds','/ds')
+
+    def test_missing_primary_key_uses_text_model_but_never_a_missing_backup(self):
+        self.keys['GUIGUI_OPENAI_KEY'] = ''
+        self.replies = [text('你好。')]
+        self.assertEqual(self.finish(self.request())[0], '你好。')
+        self.keys['GUIGUI_MODEL_KEY'] = ''
+        message, _ = self.finish(self.request(LAYOUT, client='empty', image_jpeg=BLACK))
+        self.assertIn('这次我看不到图片', message)
+        self.expect('/ds')
+
+    def test_no_caption_or_pixels_in_layout_summary_fallback(self):
+        detail = OPENING + '字' * 120
+        self.replies = [body({'detail':detail}), self.stall()]
+        chunks, saved = self.finish(self.request(LAYOUT, image_jpeg=BLACK))
+        self.assertEqual((chunks, saved['message']['detail']), (OPENING, detail))
+        self.assertTrue(self.stopped.wait(1))
+        self.expect('/gpt','/gpt')
+        self.assertNotIn(BLACK, str(self.calls[1][2]))
+        self.assertEqual([c['purpose'] for c in self.usage()['calls']], ['answer','summary'])
+
+    def test_direct_text_adapter_rejects_photo_for_all_purposes(self):
+        with patch.object(streaming,'PROVIDER','deepseek'):
+            for purpose in ('routing','answer','summary'):
+                for name, value in (('image_jpeg',BLACK), ('image_jpegs',[WHITE,BLACK]), ('image_url','/images/a')):
+                    with self.assertRaises(streaming.ImageUnavailable):
+                        streaming.chat_request('测试', {name:value}, purpose)
+            payload = {'question':'请继续','current_thread':[{'content':BLACK+' https://example.invalid/a.jpg'}]}
+            req = streaming.chat_request('测试',payload,'answer')
+            self.assertNotIn(BLACK, str(req))
+            self.assertNotIn('https://example.invalid', str(req))
+            self.assertEqual(json.loads(req['messages'][-1]['content'])['question'], '请继续')
+
+    def test_photo_routing_and_layout_spend_one_image_budget_and_never_replay_detail(self):
+        def route(handler):
+            time.sleep(0.3)
+            handler.wfile.write(body({'route':'feng_shui'}).encode())
+        self.replies = [route, self.stall('{', ' '), body({'answer':'按文字看，先留出过道。'})]
+        q = '镜子对着床会照到换衣服的人吗？'
+        message = self.request(q, stream=False, image_jpeg=WHITE)['message']
+        self.expect('/gpt','/gpt','/ds')
+        self.assertTrue(self.stopped.wait(1))
+        self.assertLess(self.calls[-1][3]-self.calls[0][3], 0.73)
+        self.assertIn(WHITE, str(self.calls[1][2]))
+        self.assertEqual(json.loads(self.calls[2][2]['messages'][-1]['content']), {'question':q})
+        self.assertEqual(message['answer_mode'],'tianji')
+        self.assertNotIn('detail',message)
+        self.assertTrue(message['content'].startswith('这次我看不到图片。'))
+        self.assertEqual([c['purpose'] for c in self.usage()['calls']], ['routing','answer','answer'])
+
+    def test_photo_rejection_and_disconnect_after_output_never_switch(self):
+        self.replies = [packet(refusal='拒答'), packet('已显示。')]
+        self.finish(self.request(image_jpeg=BLACK), error='model_stream_incomplete')
+        visible, _ = self.finish(self.request(client='late', image_jpeg=BLACK), error='model_stream_incomplete')
+        self.assertEqual(visible,'已显示。')
+        self.expect('/gpt','/gpt')
 
     def test_json_route_trickle_switches_rest_of_turn(self):
         self.replies = [self.stall('{', ' '), body({'route':'chat'}), body({'answer':'完成。'})]
@@ -277,10 +400,10 @@ class AppTakeoverTests(unittest.TestCase):
         self.assertEqual(self.calls[1][2]['messages'], self.calls[2][2]['messages'])
         self.assertEqual([c['purpose'] for c in self.usage()['calls']], ['routing','answer','answer'])
 
-    def test_cancel_silent_upstream_does_not_switch(self):
+    def check_cancel(self, **request):
         self.replies = [self.stall()]
-        with patch.object(streaming,'FIRST_TEXT_TIMEOUT', 2):
-            self.request()
+        with patch.multiple(streaming, FIRST_TEXT_TIMEOUT=2, FIRST_IMAGE_TIMEOUT=2):
+            self.request(**request)
             self.assertTrue(self.started.wait(1))
             self.assertTrue(self.request(cancel=True)['cancelled'])
             self.assertTrue(self.stopped.wait(1))
@@ -291,6 +414,12 @@ class AppTakeoverTests(unittest.TestCase):
                 time.sleep(0.01)
         self.assertEqual(row[0], 'cancelled')
         self.expect('/gpt')
+
+    def test_cancel_silent_upstream_does_not_switch(self):
+        self.check_cancel()
+
+    def test_cancel_during_photo_classification_does_not_switch(self):
+        self.check_cancel(question='镜子对着床会照到换衣服的人吗？', image_jpeg=WHITE)
 
     def test_no_backup_keeps_original_timeout_and_non_app_never_switches(self):
         def slow(handler):

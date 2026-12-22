@@ -174,6 +174,7 @@ class ChatPipelineTest(unittest.TestCase):
         con.executescript("""
             CREATE TABLE conversations(id TEXT, account TEXT);
             CREATE TABLE messages(id TEXT,conversation TEXT,role TEXT,content TEXT,created_at TEXT);
+            CREATE TABLE chat_images(user_message TEXT PRIMARY KEY);
             CREATE TABLE feng_shui_details(answer TEXT PRIMARY KEY,detail TEXT);
             INSERT INTO feng_shui_details VALUES ('2','展开内容');
             INSERT INTO conversations VALUES ('a1','a'),('a2','a'),('b1','b');

@@ -11,6 +11,7 @@ import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import quote
 
 import advisory
 import advisory_prompts
@@ -61,6 +62,7 @@ class ChatImageTests(unittest.TestCase):
             response.headers['Content-Type'] = 'text/event-stream'
             return response
 
+        self.enterContext(patch.object(streaming, 'PROVIDER', 'openai'))
         self.enterContext(patch.object(advisory, 'private_file', return_value='fixture'))
         self.enterContext(patch.object(advisory, 'remote', model_json))
         self.enterContext(patch.object(streaming, 'open_upstream', model_stream))
@@ -161,3 +163,62 @@ class ChatImageTests(unittest.TestCase):
         result = self.request('POST', self.messages, dict(body, image_jpeg=jpeg_at_size(limit)))
         raw = self.request('GET', '/images/' + result['user_message']['image_id'])
         self.assertEqual(len(raw), limit)
+
+    def test_multi_image_history_failed_retry_replay_and_isolation(self):
+        images = [BLACK, WHITE, jpeg_at_size(1024), BLACK]
+        body = dict(client_id='set', image_jpegs=images)
+        with patch('chat_images.answer', side_effect=[storage.Fault(502, 'model_response', '中断'), '收到']) as answer:
+            self.request('POST', self.messages, body, status=502)
+            user, = self.request('GET', self.messages)['messages']
+            self.assertEqual(user['content'], '请帮我看看这些图片。')
+            ids = user['image_ids']
+            self.assertEqual(ids[0], user['image_id'])
+            self.assertEqual(len(set(ids)), 4)
+            for changed in ([BLACK, images[2], WHITE, BLACK], images[:-1], images[:3] + [WHITE]):
+                self.request('POST', self.messages, dict(body, image_jpegs=changed), status=409)
+            result = self.request('POST', self.messages, body)
+            self.assertEqual(result['user_message'], user)
+            self.assertEqual(self.request('POST', self.messages, body), result)
+            self.assertEqual([call.args[:2] for call in answer.call_args_list], [(user['content'], images)] * 2)
+        self.assertEqual(self.request('GET', self.messages)['messages'], [user, result['message']])
+        self.assertEqual(self.request('GET', '/memory/search?q=' + quote('这些图片'))['messages'][0]['image_ids'], ids)
+        for image_id, value in zip(ids, images, strict=True):
+            path = '/images/' + image_id
+            self.assertEqual(self.request('GET', path), base64.b64decode(value))
+            self.request('GET', path, user='other', status=404)
+        self.request('DELETE', self.thread)
+        for image_id in ids:
+            self.request('GET', '/images/' + image_id, status=404)
+        with contextlib.closing(storage.conn()) as con:
+            self.assertEqual(con.execute('SELECT count(*) FROM chat_image_extras').fetchone()[0], 0)
+
+    def test_previous_schema_single_photo_replays_with_array(self):
+        saved = self.request('POST', self.messages, dict(client_id='photo', image_jpeg=BLACK))
+        with contextlib.closing(storage.conn()) as con, con:
+            con.execute('DROP TABLE chat_image_extras')
+        storage.initialize()
+        self.assertEqual(self.request('POST', self.messages, dict(client_id='photo', image_jpegs=[BLACK])), saved)
+        self.assertEqual(saved['user_message']['image_ids'], [saved['user_message']['id']])
+        self.assertEqual(len(self.requests), 1)
+
+    def test_array_limits_and_mutually_exclusive_keys(self):
+        for fields in (dict(image_jpeg=BLACK, image_jpegs=[BLACK]), dict(image_jpegs=[]),
+                       dict(image_jpegs=[BLACK] * 5), dict(image_jpegs=WHITE),
+                       dict(image_jpegs=[BLACK, None]), dict(image_jpegs=[BLACK, '!?'])):
+            with self.subTest(fields=fields):
+                self.request('POST', self.messages, dict(client_id='bad', **fields), status=422)
+        size = 2 * 1024 * 1024
+        self.request('POST', self.messages, dict(client_id='bad', image_jpegs=[BLACK, jpeg_at_size(size + 1)]), status=413)
+        self.assertEqual(self.request('GET', self.messages)['messages'], [])
+        self.assertEqual(self.requests, [])
+        with patch('chat_images.answer', return_value='已读'):
+            result = self.request('POST', self.messages, dict(client_id='max', image_jpegs=[jpeg_at_size(size)] * 4))
+        self.assertEqual(len(result['user_message']['image_ids']), 4)
+
+    def test_request_size_rejected_from_headers(self):
+        with contextlib.closing(http.client.HTTPConnection(*self.address, timeout=5)) as conn:
+            conn.request('POST', server.PREFIX + self.messages, headers={
+                'Authorization': 'Bearer mine', 'Content-Type': 'application/json',
+                'Content-Length': str(12 * 1024 * 1024 + 1)})
+            self.assertEqual(conn.getresponse().status, 413)
+        self.request('POST', self.messages, dict(client_id='plain', content='x' * 65536), status=413)

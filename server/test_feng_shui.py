@@ -35,6 +35,7 @@ class FengShuiTests(unittest.TestCase):
             con.execute("INSERT INTO sessions VALUES(?,?,?)", (storage.token_hash('test'), 'a', 4102444800))
             con.execute("INSERT INTO conversations VALUES('c','a','新对话','0','0')")
         self.enterContext(patch.object(advisory, 'private_file', return_value='unused'))
+        self.enterContext(patch.object(streaming, 'PROVIDER', 'openai'))
         self.remote = self.enterContext(patch.object(advisory, 'remote'))
         self.enterContext(patch('streaming.open_upstream', side_effect=AssertionError('unexpected upstream')))
 
@@ -55,7 +56,6 @@ class FengShuiTests(unittest.TestCase):
             self.assertNotIn('detail', self.send('你好')['message'])
         self.remote.assert_not_called()
 
-    @patch.object(streaming, 'PROVIDER', 'openai')
     def test_verified_opening_stream_usage_and_replay(self):
         def response(data):
             message = {'content':json.dumps(data), 'reasoning_content':'private thoughts'}

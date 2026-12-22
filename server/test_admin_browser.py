@@ -20,7 +20,7 @@ import admin_chat
 import identity
 import server
 import storage
-from test_chat_images import BLACK
+from test_chat_images import BLACK, WHITE
 
 
 REPORTS = ('/admin/chat', '/admin/chat/logins')
@@ -241,6 +241,29 @@ class AdminBrowserTest(unittest.TestCase):
         self.assertNotIn(BLACK, detail)
         self.assertRegex(detail, r'(?s)<details(?![^>]*\bopen\b)[^>]*>\s*<summary[^>]*>'
                          r'(?:(?!</summary>).)*请求(?:(?!</details>).)*192\.0\.2\.53')
+
+    def test_multiple_photos_listed_once_with_ordered_private_links(self):
+        thread, first = self.image_turn()
+        uid = first.rsplit('/', 1)[1]
+        extra = [str(uuid.uuid4()) for _ in range(2)]
+        with contextlib.closing(storage.conn()) as con, con:
+            for position, value in ((3, BLACK), (2, WHITE)):
+                jpeg = base64.b64decode(value)
+                con.execute('INSERT INTO chat_image_extras VALUES(?,?,?,?,?)',
+                            (extra[position-2], uid, position, hashlib.sha256(jpeg).hexdigest(), jpeg))
+            page, _ = admin_chat.read_report(con, 'images=1')
+            self.assertEqual(page['totals'], dict(accounts=1, questions=2, images=3))
+            self.assertEqual(page['accounts'][0]['conversations'], 1)
+        cookie = self.sign_in().OutputString(attrs=[])
+        status, _, detail = self.request('GET', '/admin/chat?images=1&conversation_id=' + thread, cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(detail.count('这张图是什么颜色？'), 1)
+        paths = [first] + ['/admin/chat/images/' + key for key in extra]
+        positions = [detail.index('src="' + server.PREFIX + path + '"') for path in paths]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(self.request('GET', paths[1], bearer=self.member_token)[0], 403)
+        self.assertEqual(self.request('GET', paths[1], cookie=cookie)[2], base64.b64decode(WHITE))
+        self.assertEqual(self.request('GET', paths[2], bearer=self.owner_token)[2], base64.b64decode(BLACK))
 
     def test_image_permissions_audit_logout_and_deletion(self):
         thread, path = self.image_turn()

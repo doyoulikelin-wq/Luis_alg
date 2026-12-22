@@ -126,7 +126,9 @@ def read_report(con, raw_query):
     rows = con.execute("""
         WITH grouped AS (
             SELECT a.rowid AS n, a.username AS account, COUNT(*) AS questions,
-                   COUNT(DISTINCT c.id) AS conversations, COUNT(i.user_message) AS images,
+                   COUNT(DISTINCT c.id) AS conversations,
+                   COUNT(i.user_message) + SUM((SELECT COUNT(*) FROM chat_image_extras
+                                               WHERE user_message=i.user_message)) AS images,
                    MAX(m.created_at) AS latest
             FROM messages m JOIN conversations c ON c.id=m.conversation
             JOIN accounts a ON a.id=c.account
@@ -182,7 +184,7 @@ def _read_page(con, kind, query, bounds):
             filters.append(f'{column} {operator} ?')
             params.append(value)
     if turns:
-        image_column = 'i.user_message AS image_id,' if report else ''
+        image_column = db.IMAGE_COLUMNS + ',' if report else ''
         select = f"""SELECT {image_column} m.rowid AS n,a.username AS account,c.id AS conversation_id,
             c.title AS conversation_title,m.id AS uid,m.client_id,m.created_at AS asked,m.content AS question,
             answer.id AS aid,answer.created_at AS answered,answer.content AS reply,d.detail
@@ -221,8 +223,8 @@ def _read_page(con, kind, query, bounds):
         turn.update(user={'at': r['asked'], 'content': r['question']},
                     assistant={'at': r['answered'], 'content': r['reply']} if r['aid'] else None,
                     attempts=attempts[r['uid']])
-        if report and r['image_id']:
-            turn['user']['image_id'] = r['image_id']
+        if report:
+            turn['user'].update(db.image_fields(r))
         if r['detail']:
             turn['assistant']['detail'] = r['detail']
         result['turns'].append(turn)

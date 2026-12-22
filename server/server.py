@@ -151,10 +151,11 @@ def conversation_busy():
 def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
     started = time.monotonic()
     started_at = db.stamp()
-    image = chat_images.read(body)
-    image_digest = hashlib.sha256(image).hexdigest() if image else None
-    if image and isinstance(body.get('content', ''), str) and not body.get('content', '').strip():
-        question = chat_images.DEFAULT_QUESTION
+    body = body.copy()
+    images = chat_images.read(body)
+    image_digests = [hashlib.sha256(image).hexdigest() for image in images]
+    if images and isinstance(body.get('content', ''), str) and not body.get('content', '').strip():
+        question = chat_images.DEFAULT_QUESTION if len(images) == 1 else chat_images.MULTI_DEFAULT_QUESTION
     else:
         question = required(body, 'content', 6000).strip()
     client=required(body,'client_id',80)
@@ -176,7 +177,7 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     allowed = ripple_chat.FIELDS if ripple_chat.is_card(requested_shape) else shape_context.FIELDS
                     if set(requested_shape)-allowed: shape_context.invalid()
                     requested_shape={k:v for k,v in requested_shape.items() if v is not None}
-                if prior and (prior[0]['content'] != question or prior[0]['image_digest'] != image_digest
+                if prior and (prior[0]['content'] != question or db.image_digests(con, prior[0]['id']) != image_digests
                               or db.as_message(prior[0]).get('shape_context') != requested_shape):
                     raise Fault(409,'id_conflict','请为新内容使用新的发送标识。')
                 if len(prior)==2:return {'user_message':db.as_message(prior[0]),'message':db.as_message(prior[1])}
@@ -204,9 +205,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 if not prior:
                     con.execute("INSERT INTO messages VALUES (?,?,?,'user',?,'[]',?)",(uid,thread,client,question,now))
                     con.execute("UPDATE conversations SET updated_at=?, title=CASE WHEN title='新对话' THEN ? ELSE title END WHERE id=? AND account=?",(now,question[:25],thread,acct))
-                    if image:
-                        con.execute('INSERT INTO chat_images(user_message,digest,jpeg) VALUES(?,?,?)',
-                                    (uid, image_digest, image))
+                    if images:
+                        db.save_images(con, uid, image_digests, images)
                 if not prior and 'shape_context' in body:
                     con.execute('INSERT INTO shape_turns(user_message,shape_json) VALUES(?,?)',
                                 (uid,json.dumps(shape,ensure_ascii=False)))
@@ -534,12 +534,7 @@ class Handler(BaseHTTPRequestHandler):
                     actor = identity.require_admin(con, token, scope='report')
                 if self.command != 'GET':
                     raise Fault(405, 'read_only', '该管理接口仅支持 GET。')
-                image = con.execute(
-                    "SELECT i.jpeg,c.account FROM chat_images i JOIN messages m ON m.id=i.user_message "
-                    "JOIN conversations c ON c.id=m.conversation WHERE i.user_message=? AND m.role='user'",
-                    (photo[1],)).fetchone()
-                if image is None:
-                    raise Fault(404, 'not_found', '图片不存在。')
+                image = chat_images.lookup(con, photo[1], account=None)
                 identity.audit(con, actor, image['account'], 'read_chat_image')
             return lab_api.Response(image['jpeg'], 'image/jpeg', headers={
                 'Cross-Origin-Resource-Policy': 'same-origin',
@@ -592,7 +587,7 @@ class Handler(BaseHTTPRequestHandler):
             b = json.loads(self.rfile.read(length))
             if not isinstance(b,dict):
                 raise ValueError
-            if length > 65536 and 'image_jpeg' not in b:
+            if length > 65536 and 'image_jpeg' not in b and 'image_jpegs' not in b:
                 raise Fault(413,'request_too_large','请求内容过长。')
             return b
         except (ValueError,AssertionError):raise Fault(400,'invalid_body','无效 JSON。')
@@ -623,7 +618,7 @@ class Handler(BaseHTTPRequestHandler):
         token=session_token(self.headers); user=db.authenticate_app(con,token);acct=user['id']
         photo = re.fullmatch(r'/images/(' + ID + ')', path)
         if verb == 'GET' and photo:
-            return lab_api.Response(chat_images.owned(con, acct, photo[1]), 'image/jpeg')
+            return lab_api.Response(chat_images.lookup(con, photo[1], account=acct)['jpeg'], 'image/jpeg')
         if (verb,path)==('GET','/me'):return {**identity.public(user),'expires_at':db.stamp(user['expires'])}
         if (verb,path)==('GET','/manage/recovery-requests'):
             return identity.recovery_inbox(con,token,parts.query)
@@ -694,7 +689,8 @@ class Handler(BaseHTTPRequestHandler):
         if (verb,path)==('GET','/memory/search'):
             query=parse_qs(parts.query).get('q',[''])[0].strip()[:250]
             if not query:return {'messages':[]}
-            rows = con.execute('SELECT m.*,d.detail,a.answer_mode FROM messages m JOIN conversations c ON m.conversation=c.id '
+            rows = con.execute(f'SELECT m.*,d.detail,a.answer_mode,{db.IMAGE_COLUMNS} FROM messages m JOIN conversations c ON m.conversation=c.id '
+                               'LEFT JOIN chat_images i ON i.user_message=m.id '
                                'LEFT JOIN answer_modes a ON a.answer=m.id '
                                'LEFT JOIN feng_shui_details d ON d.answer=m.id WHERE c.account=? AND '
                                '(instr(lower(m.content),lower(?))>0 OR instr(lower(d.detail),lower(?))>0) '
