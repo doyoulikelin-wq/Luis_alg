@@ -731,6 +731,84 @@ class StreamingTests(unittest.TestCase):
                 self.assertEqual((kind,val['error']['code']),('error','model_stream_incomplete'))
         self.assertTrue(all(role=='user' for role,_ in self.saved()))
 
+    def test_markdown_symbols_are_stripped_across_split_stream_json_and_history(self):
+        sample = (
+            '### 一、`戊土`本命\n'
+            '> **这叫取象，是事后用命理的语言打个比方。**\n'
+            '- **年干**：`庚金`食神\n'
+            '* *注意*：参考[阳宅指南](https://example.invalid/book)，不用~~焦虑~~。\n'
+            '---\n'
+            '| 柱位 | 干支 |\n'
+            '| --- | --- |\n'
+            '| **日柱** | `戊申` |\n'
+            '```text\n'
+            '保持西经 -12.75、3 * 4 = 12、3*4=12、早呀~、a_b、[注]原意。\n'
+            '```\n'
+        )
+        expected = (
+            '一、戊土本命\n'
+            '这叫取象，是事后用命理的语言打个比方。\n'
+            '年干：庚金食神\n'
+            '注意：参考阳宅指南，不用焦虑。\n'
+            '柱位 · 干支\n'
+            '日柱 · 戊申\n'
+            '保持西经 -12.75、3 * 4 = 12、3*4=12、早呀~、a_b、[注]原意。'
+        )
+        self.assertEqual(streaming.plain_text(sample).strip(), expected)
+        for step in (1, 2, 3, 7):
+            out = []
+            cleaner = streaming.PlainStream(out.append)
+            for idx in range(0, len(sample), step):
+                cleaner.feed(sample[idx:idx + step])
+            cleaner.finish()
+            self.assertEqual(''.join(out).strip(), expected)
+
+        # Split ** across separate SSE packets and verify deltas match stored plain text.
+        self.responses = lambda: iter([
+            packet('再用「火克金」来讲。*'),
+            packet('*这叫取象，不是原因。*'),
+            packet('*\n\n- **先养伤**，别熬夜。', 'stop'),
+            'data: [DONE]\n\n',
+        ])
+        res = self.request(payload={'client_id': 'md-stream', 'content': '说一句简短的话。'})
+        deltas = []
+        while True:
+            kind, body = wire_event(res)
+            if kind == 'delta':
+                deltas.append(body['text'])
+            elif kind == 'done':
+                break
+        clean_reply = '再用「火克金」来讲。这叫取象，不是原因。\n\n先养伤，别熬夜。'
+        self.assertEqual(''.join(deltas), clean_reply)
+        self.assertEqual(body['message']['content'], clean_reply)
+        self.assertEqual(self.saved()[-1], ('assistant', clean_reply))
+
+        # Cited streaming header line stays parseable while body Markdown is removed.
+        entry = advisory.CLASSICS[0]
+        self.responses = lambda: iter([
+            packet('`["' + entry['id'] + '"]`\n### **核心判断**\n这段讲的是`印`。', 'stop'),
+            'data: [DONE]\n\n',
+        ])
+        with (patch.object(advisory, 'model_json', return_value={'route': 'theory', 'ids': [entry['id']]}),
+              patch.object(advisory.classics_search, 'retrieve', return_value={entry['id']: entry})):
+            cited = self.request(payload={'client_id': 'md-cited', 'content': '什么是印？'})
+            while True:
+                kind, done = wire_event(cited)
+                if kind == 'done':
+                    break
+        self.assertEqual(done['message']['content'], '核心判断\n这段讲的是印。')
+
+        # Historical assistant Markdown is cleaned on read and memory, while user text stays verbatim.
+        with contextlib.closing(storage.conn()) as con, con:
+            con.execute("INSERT INTO messages VALUES('u-md',?,'old-md','user','**用户原样星号**','[]','0')", (self.cid,))
+            con.execute("INSERT INTO messages VALUES('a-md',?,'old-md','assistant','**历史加粗回复**','[]','0')", (self.cid,))
+            rows = storage.turn_messages(con, self.cid, 'old-md')
+            self.assertEqual(storage.as_message(rows[0])['content'], '**用户原样星号**')
+            self.assertEqual(storage.as_message(rows[1])['content'], '历史加粗回复')
+            mem = storage.memory(con, 'mine', self.cid, '星号', 'none')['archive']
+            by_role = {r['role']: r['content'] for r in mem if r['content'] in ('**用户原样星号**', '历史加粗回复')}
+            self.assertEqual(by_role, {'user': '**用户原样星号**', 'assistant': '历史加粗回复'})
+
 
 if __name__=='__main__':
     unittest.main()

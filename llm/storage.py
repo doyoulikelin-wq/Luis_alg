@@ -30,10 +30,15 @@ def memory(con, account, thread, question, current_id):
                LEFT JOIN feng_shui_details d ON d.answer=m.id WHERE c.account=? AND m.id<>?"""
     # Preserve every original turn across every private conversation when the
     # whole account fits. The budget includes per-row JSON and metadata overhead.
+    from streaming import plain_text
+    def clean(row):
+        text = row['content']
+        return plain_text(text) if row['role'] == 'assistant' and isinstance(text, str) else text
+
     total = con.execute(f'SELECT COALESCE(SUM(length(content)+96),0) FROM ({owned})',
                         (account, current_id)).fetchone()[0]
     if total <= 48000:
-        return {'archive': [{'role': r['role'], 'content': r['content'], 'at': r['created_at'],
+        return {'archive': [{'role': r['role'], 'content': clean(r), 'at': r['created_at'],
                              'thread': r['conversation'], 'is_current': r['conversation']==thread}
                             for r in con.execute(owned + ' ORDER BY m.rowid', (account, current_id))]}
     recent = list(reversed(con.execute(owned + ' AND m.conversation=? ORDER BY m.rowid DESC LIMIT 18',
@@ -67,7 +72,7 @@ def memory(con, account, thread, question, current_id):
         selected[row['seq']] = row
 
     def excerpt(row, limit):
-        value = row['content']
+        value = clean(row)
         if len(value) > limit:
             starts = list(range(0, len(value) - limit, max(1, limit // 2))) + [len(value) - limit]
             start = max(starts, key=lambda i: sum(len(g) for g in (query & grams(value[i:i + limit]))))

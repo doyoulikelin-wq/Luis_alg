@@ -4,7 +4,7 @@
 
 ## 问答模型接入
 
-[模型请求](server/streaming.py)在进程启动时选定供应商。旧部署默认使用 DeepSeek。切换到 OpenAI 后使用 Chat Completions，路由与摘要用 `gpt-6-luna`（`none`）。寒暄和简短独立代写使用 Luna（`none`），普通日常问答使用 `gpt-6.1-terra`（`none`）。倾诉、记忆纠正、持续翻译、图片和专业问题优先使用 `gpt-6.2-sol`（`low`）。合盘、三层及以上联合解读或多项交叉论证才有机会使用 Sol 的 `medium`。每次升级后，同一服务进程须再处理九次非图片正文请求才能再次升级，重启后重新计数。分类、摘要和已完成消息的重放均不计入。在[受支持地区](https://developers.openai.com/api/docs/supported-countries/)先用服务身份核对网络、模型权限、JSON 分类、流式回答和用量回执。[安装说明](server/README.md)列出独立密钥文件要求。公开版不含凭据。离线回归使用合成样本，不连接模型。
+[模型请求](server/streaming.py)在进程启动时选定供应商。旧部署默认使用 DeepSeek。切换到 OpenAI 后使用 Chat Completions，路由与摘要用 `gpt-6-luna`（`none`）。寒暄和简短独立代写使用 Luna（`none`），普通日常问答使用 `gpt-6.1-terra`（`none`）。倾诉、记忆纠正、持续翻译、图片和专业问题优先使用 `gpt-6.2-sol`（`low`）。合盘、三层及以上联合解读或多项交叉论证才有机会使用 Sol 的 `medium`。每次升级后，同一服务进程须再处理九次非图片正文请求才能再次升级，重启后重新计数。分类、摘要和已完成消息的重放均不计入。流式与 JSON 答复在展示、存档和历史回读时统一去除 Markdown 格式符号，保持纯文本分段。在[受支持地区](https://developers.openai.com/api/docs/supported-countries/)先用服务身份核对网络、模型权限、JSON 分类、流式回答和用量回执。[安装说明](server/README.md)列出独立密钥文件要求。公开版不含凭据。离线回归使用合成样本，不连接模型。
 
 ## App 续答、当前城市与未来流日
 

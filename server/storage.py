@@ -159,13 +159,17 @@ def archive_version(con, account):
 
 
 def as_message(row):
-    result = {k:row[k] for k in ('id','role','content','created_at')} | {'citations':json.loads(row['citations'])}
+    from streaming import plain_text
+    assistant = row['role'] == 'assistant'
+    content = plain_text(row['content']) if assistant and isinstance(row['content'], str) else row['content']
+    result = {'id': row['id'], 'role': row['role'], 'content': content,
+              'created_at': row['created_at'], 'citations': json.loads(row['citations'])}
     if 'image_digest' in row.keys() and row['image_digest']:
         result['image_id'] = row['id']
     if 'shape_json' in row.keys() and row['shape_json']:
         result['shape_context'] = json.loads(row['shape_json'])
     if 'detail' in row.keys() and row['detail']:
-        result['detail'] = row['detail']
+        result['detail'] = plain_text(row['detail']) if assistant and isinstance(row['detail'], str) else row['detail']
     # A history refresh can recover a committed turn without resubmitting a cancelled request.
     if row['role'] == 'assistant' and 'client_id' in row.keys():
         result['client_id'] = row['client_id']
@@ -274,10 +278,15 @@ def memory(con, account, thread, question, current_id):
                LEFT JOIN feng_shui_details d ON d.answer=m.id WHERE c.account=? AND m.id<>?"""
     # Preserve every original turn across every private conversation when the
     # whole account fits. The budget includes per-row JSON and metadata overhead.
+    from streaming import plain_text
+    def clean(row):
+        text = row['content']
+        return plain_text(text) if row['role'] == 'assistant' and isinstance(text, str) else text
+
     total = con.execute(f'SELECT COALESCE(SUM(length(content)+96),0) FROM ({owned})',
                         (account, current_id)).fetchone()[0]
     if total <= 48000:
-        return {'archive': [{'role': r['role'], 'content': r['content'], 'at': r['created_at'],
+        return {'archive': [{'role': r['role'], 'content': clean(r), 'at': r['created_at'],
                              'thread': r['conversation'], 'is_current': r['conversation']==thread}
                             for r in con.execute(owned + ' ORDER BY m.rowid', (account, current_id))]}
     recent = list(reversed(con.execute(owned + ' AND m.conversation=? ORDER BY m.rowid DESC LIMIT 18',
@@ -311,7 +320,7 @@ def memory(con, account, thread, question, current_id):
         selected[row['seq']] = row
 
     def excerpt(row, limit):
-        value = row['content']
+        value = clean(row)
         if len(value) > limit:
             starts = list(range(0, len(value) - limit, max(1, limit // 2))) + [len(value) - limit]
             start = max(starts, key=lambda i: sum(len(g) for g in (query & grams(value[i:i + limit]))))

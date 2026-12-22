@@ -243,7 +243,10 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
             # apply the same citation and completeness checks as streaming iOS.
             on_delta = lambda chunk: None
     if result is not None:
+        from streaming import plain_text
         message, ids = result.get('answer'), result.get('source_ids', [])
+        if isinstance(message, str):
+            message = plain_text(message)
         if not isinstance(message,str) or not message.strip() or not isinstance(ids,list):
             raise Fault(502,'model_response','模型答复不完整，请重试。')
         if sources and any(not isinstance(i,str) or i not in sources for i in ids):
@@ -256,7 +259,7 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
             message = prose.finish()
             ids = prose.citations(ids)
     else:
-        from streaming import model_text
+        from streaming import PlainStream, model_text
         if not sources:
             if professional or checks:
                 prose = CitedProse({}, [], {}, on_delta, data['question'], checks=checks)
@@ -273,8 +276,9 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
             header = ''
             ids = None
             prose = None
+            cleaner = None
             def receive(part):
-                nonlocal header, ids, prose
+                nonlocal header, ids, prose, cleaner
                 if ids is None:
                     header += part
                     if '\n' not in header:
@@ -283,23 +287,24 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
                         return
                     line,part = header.split('\n',1)
                     try:
-                        parsed = json.loads(line.strip())
+                        parsed = json.loads(line.strip().strip('`'))
                     except ValueError:
                         parsed = None
                     if not isinstance(parsed,list) or not all(isinstance(i,str) and i in sources for i in parsed):
                         raise InvalidSourceHeader()
                     ids = parsed
                     prose = CitedProse(sources, ids, options, on_delta, data['question'], checks=checks)
+                    cleaner = PlainStream(prose.feed)
                 if part and (ids or not require_source):
-                    prose.feed(part)
-            format_rule = '\n第一行仅写 JSON 数组，列出本次实际使用的 evidence 键（见本轮数据）；没有用到就写 []。换行后写展示给用户的中文正文。正文不加来源编号、JSON 或代码块。'
+                    cleaner.feed(part)
+            format_rule = '\n第一行仅写 JSON 数组，列出本次实际使用的 evidence 键（见本轮数据）；没有用到就写 []。换行后写展示给用户的中文正文。正文只用纯文本，禁用 **、*、#、反引号、> 等 Markdown 符号，不加来源编号、JSON 或代码块。'
             format_rule += ' 可用来源键为 '+json.dumps(list(sources),ensure_ascii=False)+'。引文占位符用于正文。'
             # A malformed first line has sent no prose. One retry can safely
             # correct it without replaying any text already shown in the app.
             for attempt in range(2):
                 header = ''
                 try:
-                    model_text(system + format_rule,data,'answer',receive)
+                    model_text(system + format_rule, data, 'answer', receive)
                     if ids is None:
                         raise InvalidSourceHeader()
                     break
@@ -310,6 +315,8 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
             if require_source and not ids:
                 on_delta(missing_basis)
                 return missing_basis,[]
+            if cleaner is not None:
+                cleaner.finish()
             message = prose.finish()
             ids = prose.citations(ids)
     if not message.strip():

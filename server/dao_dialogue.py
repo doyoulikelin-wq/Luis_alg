@@ -681,12 +681,12 @@ def answer(people, mode, scene, content, history, at, zone):
             payload['recent'] = [{'user': r['user'][:1800], 'answer': r['assistant'][:1300]}
                                  for r in history[start:][-10:]]
         checks = None
-        system = '你是癸癸。只按这轮给定的任务回答，不带入任何个人资料。改写保留原意，别追加理由。'
+        system = '你是癸癸。只按这轮给定的任务回答，不带入任何个人资料。改写保留原意，别追加理由，只输出纯文本，不用 Markdown 符号。'
         if limit:
             system += f'控制在{limit}个字符以内。'
     prose = advisory.CitedProse(sources, list(sources), options, None, content, checks=checks)
     model_text(system, payload, 'answer', prose.feed)
-    body = prose.finish().replace('**','')
+    body = prose.finish()
     if not body:
         raise Fault(502, 'dao_empty', '这轮没有收到完整的回复，请重试。')
     if not independent and ((budget and len(body)>budget) or mode == 'pair' or _MEASURE.search(content)
@@ -696,7 +696,7 @@ def answer(people, mode, scene, content, history, at, zone):
         review, draft = _check_draft(payload,body,budget)
         try:
             model_text(review,draft,'answer',short.feed)
-            candidate = short.finish().replace('**','')
+            candidate = short.finish()
             if (candidate and candidate.strip('“”。！. ') != '保留' and not short.omitted and
                     (not budget or len(candidate)<=budget or len(candidate)<len(body))):
                 body,prose = candidate,short

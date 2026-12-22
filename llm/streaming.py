@@ -112,6 +112,355 @@ def incomplete():
     return Fault(502, 'model_stream_incomplete', '模型回复中断，请重试。')
 
 
+_CLOSING_PUNCT = frozenset('，。！？；：、,.!?;:）)】」』”’')
+_TABLE_DIVIDER = re.compile(r':?-{2,}:?')
+
+
+class PlainStream:
+    """Strip Markdown syntax incrementally so SSE deltas match stored plain text."""
+
+    def __init__(self, emit):
+        self._out = emit
+        self.line_mode = 'start'
+        self.line_buf = ''
+        self.marker = ''
+        self.raw = ''
+        self.count = 0
+        self.pipe_buf = ''
+        self.link_state = None
+        self.link_text = ''
+        self.link_url = ''
+        self.run_char = ''
+        self.run_count = 0
+        self.in_italic = False
+        self.prev_char = '\n'
+        self._newlines = 0
+        self._chunk = None
+
+    def _emit(self, text):
+        for ch in text:
+            if ch == '\n':
+                if self._newlines >= 2:
+                    continue
+                self._newlines += 1
+            else:
+                self._newlines = 0
+            if self._chunk is not None:
+                self._chunk.append(ch)
+            else:
+                self._out(ch)
+
+    def feed(self, text):
+        if not text:
+            return
+        self._chunk = []
+        for ch in text:
+            self._step(ch)
+        piece = ''.join(self._chunk)
+        self._chunk = None
+        if piece:
+            self._out(piece)
+
+    def finish(self):
+        self._chunk = []
+        mode = self.line_mode
+        self.line_mode = 'inline'
+        indent = self.line_buf
+        self.line_buf = ''
+        if mode == 'start':
+            if indent:
+                self._emit(indent)
+        elif mode == 'hash':
+            if self.count == 1:
+                for ch in indent + '#':
+                    self._inline(ch)
+        elif mode == 'pipe':
+            self._flush_pipe(newline=False)
+        elif mode == 'marker':
+            if not (
+                (self.marker in ('-', '*', '_') and len(self.raw) >= 3)
+                or (self.marker in ('*', '_') and len(self.raw) == 2)
+                or (self.marker == '*' and len(self.raw) == 1)
+            ):
+                for ch in indent + self.raw:
+                    self._inline(ch)
+        if self.link_state == 'text':
+            pending = '[' + self.link_text
+        elif self.link_state == 'after_bracket':
+            pending = '[' + self.link_text + ']'
+        elif self.link_state == 'url':
+            pending = '[' + self.link_text + '](' + self.link_url
+        else:
+            pending = ''
+        self.link_state = None
+        for ch in pending:
+            self._inline_char(ch)
+        self._flush_run('')
+        piece = ''.join(self._chunk)
+        self._chunk = None
+        if piece:
+            self._out(piece)
+
+    def _flush_pipe(self, *, newline):
+        raw = self.pipe_buf
+        self.pipe_buf = ''
+        cells = [c.strip() for c in raw.strip().strip('|').split('|')]
+        non_empty = [c for c in cells if c]
+        if non_empty and all(_TABLE_DIVIDER.fullmatch(c) for c in non_empty):
+            self.line_mode = 'start'
+            return
+        if '|' in raw[1:]:
+            cleaned = [plain_text(c.lstrip('|').strip()) for c in non_empty]
+            line = ' · '.join(c for c in cleaned if c)
+            if line:
+                self._emit(line)
+                if newline:
+                    self._emit('\n')
+        else:
+            for ch in raw:
+                self._inline_char(ch)
+            if newline:
+                self._inline_char('\n')
+        self.line_mode = 'start'
+
+    def _enter_inline(self, prefix=''):
+        self.line_mode = 'inline'
+        self.line_buf = ''
+        for ch in prefix:
+            self._inline(ch)
+
+    def _step(self, ch):
+        mode = self.line_mode
+        if mode == 'inline':
+            self._inline(ch)
+            return
+        if mode == 'start':
+            if ch in (' ', '\t'):
+                self.line_buf += ch
+            elif ch == '\n':
+                self.line_buf = ''
+                self._emit('\n')
+            elif ch == '#':
+                self.line_mode = 'hash'
+                self.count = 1
+            elif ch == '>':
+                self.line_mode = 'quote'
+                self.line_buf = ''
+            elif ch == '`':
+                self.line_mode = 'tick'
+                self.count = 1
+            elif ch in ('-', '*', '+', '_'):
+                self.line_mode = 'marker'
+                self.marker = ch
+                self.raw = ch
+            elif ch == '|':
+                self.line_mode = 'pipe'
+                self.pipe_buf = '|'
+                self.line_buf = ''
+            else:
+                self._enter_inline(self.line_buf + ch)
+            return
+        if mode == 'eat_space':
+            if ch in (' ', '\t'):
+                return
+            if ch == '\n':
+                self.line_mode = 'start'
+                self.line_buf = ''
+                self._emit('\n')
+                return
+            self._enter_inline(ch)
+            return
+        if mode == 'hash':
+            if ch == '#' and self.count < 6:
+                self.count += 1
+            elif ch in (' ', '\t'):
+                self.line_buf = ''
+                self.line_mode = 'eat_space'
+            elif ch == '\n':
+                self.line_buf = ''
+                self.line_mode = 'start'
+            elif self.count >= 2:
+                self._enter_inline(ch)
+            else:
+                self._enter_inline(self.line_buf + '#' + ch)
+            return
+        if mode == 'quote':
+            if ch in ('>', ' ', '\t'):
+                return
+            if ch == '\n':
+                self.line_mode = 'start'
+                self._emit('\n')
+                return
+            self._enter_inline(ch)
+            return
+        if mode == 'tick':
+            if ch == '`':
+                self.count += 1
+                if self.count == 3:
+                    self.line_buf = ''
+                    self.line_mode = 'fence'
+            elif ch == '\n':
+                self.line_buf = ''
+                self.line_mode = 'start'
+                self._emit('\n')
+            else:
+                self._enter_inline(self.line_buf + ch)
+            return
+        if mode == 'fence':
+            if ch == '\n':
+                self.line_mode = 'start'
+            return
+        if mode == 'pipe':
+            if ch == '\n':
+                self._flush_pipe(newline=True)
+            elif len(self.pipe_buf) < 512:
+                self.pipe_buf += ch
+            else:
+                raw = self.pipe_buf + ch
+                self.pipe_buf = ''
+                self._enter_inline(raw)
+            return
+        if mode == 'marker':
+            if len(self.raw) == 1 and self.marker in ('-', '*', '+') and ch in (' ', '\t'):
+                self.line_buf = ''
+                self.line_mode = 'eat_space'
+                return
+            if ch == self.marker and self.marker in ('-', '*', '_'):
+                self.raw += ch
+                return
+            if ch == '\n':
+                indent = self.line_buf
+                self.line_buf = ''
+                self.line_mode = 'start'
+                if self.marker in ('-', '*', '_') and len(self.raw) >= 3:
+                    return
+                if self.marker == '*' or (self.marker == '_' and len(self.raw) == 2):
+                    self._emit('\n')
+                    return
+                self._emit(indent + self.raw + '\n')
+                return
+            indent = self.line_buf
+            raw = self.raw
+            if (self.marker == '*' and len(raw) >= 2) or (self.marker == '_' and len(raw) == 2):
+                self._enter_inline(indent + ch)
+            elif self.marker == '*' and len(raw) == 1:
+                self._enter_inline(indent)
+                self._inline('*')
+                self._inline(ch)
+            else:
+                self._enter_inline(indent + raw + ch)
+
+    def _inline(self, ch):
+        state = self.link_state
+        if state is None:
+            if ch == '[':
+                self._flush_run('[')
+                self.link_state = 'text'
+                self.link_text = ''
+                return
+            self._inline_char(ch)
+            return
+        if state == 'text':
+            if ch == ']':
+                self.link_state = 'after_bracket'
+            elif ch in ('\n', '[') or len(self.link_text) >= 80:
+                buf = '[' + self.link_text
+                self.link_state = None
+                for c in buf:
+                    self._inline_char(c)
+                self._inline(ch)
+            else:
+                self.link_text += ch
+            return
+        if state == 'after_bracket':
+            if ch == '(':
+                self.link_state = 'url'
+                self.link_url = ''
+            else:
+                buf = '[' + self.link_text + ']'
+                self.link_state = None
+                for c in buf:
+                    self._inline_char(c)
+                self._inline(ch)
+            return
+        if state == 'url':
+            if ch == ')':
+                url = self.link_url.strip()
+                self.link_state = None
+                if url.startswith(('http://', 'https://', 'mailto:')):
+                    target = self.link_text if self.link_text.strip() else url
+                else:
+                    target = '[' + self.link_text + '](' + self.link_url + ')'
+                for c in target:
+                    self._inline_char(c)
+            elif ch in ('\n', ' ', '\t') or len(self.link_url) >= 240:
+                buf = '[' + self.link_text + '](' + self.link_url
+                self.link_state = None
+                for c in buf:
+                    self._inline_char(c)
+                self._inline(ch)
+            else:
+                self.link_url += ch
+
+    def _flush_run(self, next_ch):
+        if not self.run_count:
+            return
+        ch, n = self.run_char, self.run_count
+        self.run_char = ''
+        self.run_count = 0
+        if ch == '*':
+            if n >= 2:
+                return
+            if self.prev_char.isdigit() and next_ch.isdigit():
+                self.prev_char = '*'
+                self._emit('*')
+            elif self.in_italic:
+                self.in_italic = False
+            elif next_ch and not next_ch.isspace() and next_ch not in _CLOSING_PUNCT:
+                self.in_italic = True
+            elif not (next_ch in ('', '\n') and self.prev_char in _CLOSING_PUNCT):
+                self.prev_char = '*'
+                self._emit('*')
+        elif ch == '_':
+            if n != 2 or (self.prev_char.isascii() and self.prev_char.isalnum()
+                          and next_ch.isascii() and next_ch.isalnum()):
+                self.prev_char = '_'
+                self._emit('_' * n)
+        elif ch == '~':
+            if n == 1:
+                self.prev_char = '~'
+                self._emit('~')
+
+    def _inline_char(self, ch):
+        if self.run_count and ch != self.run_char:
+            self._flush_run(ch)
+        if ch in ('*', '_', '~'):
+            self.run_char = ch
+            self.run_count += 1
+            return
+        if ch == '`':
+            return
+        if ch == '\n':
+            self.in_italic = False
+            self.prev_char = '\n'
+            self.line_mode = 'start'
+            self.line_buf = ''
+            self._emit('\n')
+            return
+        self.prev_char = ch
+        self._emit(ch)
+
+
+def plain_text(text):
+    if not isinstance(text, str) or not text:
+        return text
+    parts = []
+    cleaner = PlainStream(parts.append)
+    cleaner.feed(text)
+    cleaner.finish()
+    return ''.join(parts)
+
+
 def _events(response, deadline):
     fields = []
     event_bytes = wire_bytes = 0
@@ -239,10 +588,28 @@ def model_text(system, payload, purpose, on_delta=None):
         trailing = ''
         chars = 0
         finish = None
+
+        # Trim the overall reply while preserving all interior whitespace. This makes
+        # concatenated display deltas identical to the text eventually stored.
+        def publish(piece):
+            nonlocal trailing
+            piece = trailing + piece
+            if not chunks:
+                piece = piece.lstrip()
+            visible = piece.rstrip()
+            trailing = piece[len(visible):]
+            if visible:
+                chunks.append(visible)
+                if on_delta is not None:
+                    on_delta(visible)
+
+        cleaner = PlainStream(publish)
         for event in _events(response, deadline):
             if event == '[DONE]':
-                if finish == 'stop' and chunks:
-                    return ''.join(chunks)
+                if finish == 'stop':
+                    cleaner.finish()
+                    if chunks:
+                        return ''.join(chunks)
                 raise incomplete()
             try:
                 packet = json.loads(event)
@@ -268,14 +635,4 @@ def model_text(system, payload, purpose, on_delta=None):
             chars += len(text)
             if chars > 65536:
                 raise incomplete()
-            # Trim the overall reply while preserving all interior whitespace. This makes
-            # concatenated display deltas identical to the text eventually stored.
-            text = trailing + text
-            if not chunks:
-                text = text.lstrip()
-            visible = text.rstrip()
-            trailing = text[len(visible):]
-            if visible:
-                chunks.append(visible)
-                if on_delta is not None:
-                    on_delta(visible)
+            cleaner.feed(text)

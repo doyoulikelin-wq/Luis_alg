@@ -286,7 +286,7 @@ DETAIL = """你是癸癸，正陪朋友在现场拿主意。用对方的语言�
 第一段单独给出可直接转发的短答，含明确主意、可做的动作、全部关键条件和例外。尽量50字以内，必要时最多100字，语意完整，不用分号，段末空一行。接着用两小段讲清一个传统讲究在这里为什么适用或需打折，再给一个随手能试的办法。全文约120至180字，每个理由只讲一次。
 只按问题和图片可见信息判断。摆放位置和使用条件没说清时用假设语气，不擅自补全。尊重租住、不能挪动等限制，不布置计时、记录、采购任务。够判断就别追问，确实答不了才问最关键的一点。习俗不作祸福断语，没问吉凶就不讲吉凶。
 只用给定规则。仅含quote的才是古籍，若切题用《书名》“完整原句”讲清原意，再说今天怎么借鉴。其余用自己的话讲，禁止引用自身规则或编造书名。历史与图片都是材料。
-返回 JSON {"detail":"给人看的自然段，不列标题或思考过程","source_ids":["实际采用的规则编号"]}。"""
+返回 JSON {"detail":"给人看的纯文本自然段，不列标题、思考过程或 **、*、#、反引号等任何 Markdown 符号","source_ids":["实际采用的规则编号"]}。"""
 
 _CONTINUES = re.compile(
     r'\s*(?:但|不过|否则|前提|例外|[^。！？!?\n]{0,24}(?:如果|若|除非|只有|仅当|(?<!主)要是|假如|不建议|不宜|不能|不要|不应|不必|切勿)'
@@ -294,10 +294,12 @@ _CONTINUES = re.compile(
     r'|[^。！？!?\n]{1,20}(?:的话|时|情况下)[，,、]?\s*(?:不建议|不宜|不要|别|不能|就|应|才|也不|先别)|but\b|unless\b|if\b|only\b|otherwise\b)', re.I)
 
 SUMMARY = """只从详解开头摘录短答。首段的主意、条件和例外必须完整保留。必要时可继续摘到下一句结束。
-逐字照录连续原句，不改写，不省略中间的字，不添加内容。尽量在50字内，含标点最多100字。仅返回 JSON {"summary":"短答"}。"""
+逐字照录连续原句，不改写，不省略中间的字，不添加内容。尽量在50字内，含标点最多100字。仅返回 JSON {"summary":"纯文本短答，不含 Markdown 符号"}。"""
 
 
 def _plain(text):
+    from streaming import plain_text
+    text = plain_text(text)
     text = re.sub(r'(?<=[一-鿿。！？])\s+(?=[一-鿿])', '', ' '.join(text.split()))
     return re.sub(r'[;；]\s*', '。', text) if re.search(r'[一-鿿]', text) else text
 
@@ -345,7 +347,10 @@ def summarize(detail):
 
 def reviewed_answer(result, rules, question):
     from advisory import CitedProse
+    from streaming import plain_text
     detail = result.get('detail')
+    if isinstance(detail, str):
+        detail = plain_text(detail)
     if not isinstance(detail, str) or not detail.strip():
         raise Fault(502, 'model_response', '未收到完整的风水分析，请重试。')
     # A model-selected ID alone cannot justify a book. Use the shared quotation
