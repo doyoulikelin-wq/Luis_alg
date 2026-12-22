@@ -3,18 +3,20 @@ import http.client
 import json
 import os
 import re
+import socket
 import threading
 import time
 import urllib.error
 import urllib.request
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
+from functools import wraps
 
 from advisory_prompts import GREETING
 from storage import Fault
 import usage_meter
 
-# One provider for the entire process. No client-selected host or cross-provider retry.
+# Process default. Only an App turn can move to a second server-selected provider.
 PROVIDER = os.environ.get('GUIGUI_MODEL_PROVIDER', 'deepseek')
 if PROVIDER not in ('deepseek', 'openai'):
     raise ValueError('Invalid GUIGUI_MODEL_PROVIDER')
@@ -23,31 +25,161 @@ FAST_MODEL = 'gpt-6-luna'
 MODEL_NAME = SOL if PROVIDER == 'openai' else 'deepseek-flash'
 
 
+def provider():
+    turn = _turn.get()
+    return 'deepseek' if turn and turn.switched else PROVIDER
+
+
 def model_endpoint():
-    if PROVIDER == 'openai':
+    if provider() == 'openai':
         return 'https://api.openai.com/v1/chat/completions'
     return 'https://api.deepseek.com/chat/completions'
 
 
-def model_key():
+def _deepseek_key():
     from advisory import private_file
-    if PROVIDER == 'openai':
-        return private_file('GUIGUI_OPENAI_KEY', '/etc/example-app/openai.key')
     return private_file('GUIGUI_MODEL_KEY', '/etc/example-app/provider.key')
 
+
+def model_key(purpose):
+    from advisory import private_file
+    turn = _turn.get()
+    if turn and turn.switched:
+        return turn.backup
+    if PROVIDER == 'deepseek':
+        return _deepseek_key()
+    key = private_file('GUIGUI_OPENAI_KEY', '/etc/example-app/openai.key')
+    if turn and key:
+        if turn.backup is None:
+            backup = _deepseek_key()
+            turn.backup = backup if backup != key else ''
+        if turn.backup and not turn.visible:
+            if purpose == 'summary':
+                # Both reading paths already have checked detail and a local extract.
+                # Keep the deadline, but never ask another provider to rewrite it.
+                turn.allow_takeover = False
+            if turn.deadline is None:
+                turn.deadline = time.monotonic() + FIRST_TEXT_TIMEOUT
+            turn.remaining()
+    return key
 
 
 # The iOS client's whole-resource deadline is 230s, including routing and retrieval.
 ANSWER_DEADLINE = 160
+FIRST_TEXT_TIMEOUT = 8
 _peer = ContextVar('guigui_stream_peer', default=None)
+_turn = ContextVar('guigui_app_turn', default=None)
+
+
+class TemporaryModelError(Fault):
+    """An upstream failure that permits takeover before the first visible text."""
+
+
+def check_model_error(packet):
+    """Check only the provider envelope, never error-like text in a user's answer."""
+    turn = _turn.get()
+    if not turn or not turn.backup or turn.switched or not isinstance(packet, dict):
+        return
+    error = packet.get('error')
+    if isinstance(error, dict):
+        code = error.get('code')
+        if code in ('server_error', 'rate_limit_exceeded', 'insufficient_quota') or (
+                code in (None, '') and error.get('type') == 'server_error'):
+            raise TemporaryModelError(502, 'model_unavailable', '上游服务暂时无法完成请求，请稍后重试。')
+    # A refusal can precede a disconnected stream or a final usage-only packet.
+    choices = packet.get('choices')
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        choice = choices[0]
+        part = choice.get('delta') or choice.get('message')
+        if choice.get('finish_reason') == 'content_filter' or (isinstance(part, dict) and part.get('refusal')):
+            turn.allow_takeover = False
+
+
+class _AppTurn:
+    """One first-text deadline shared by routing, writing and short answers."""
+    def __init__(self):
+        self.backup = None
+        self.deadline = None
+        self.allow_takeover = True
+        self.visible = self.switched = self.in_writer = False
+        self.timer = None
+
+    def remaining(self):
+        seconds = self.deadline - time.monotonic()
+        if seconds <= 0:
+            raise TemporaryModelError(502, 'model_unavailable', '上游服务暂时未返回答复，请稍后重试。')
+        return seconds
+
+    def watch(self, sock):
+        # urllib may close its socket object while the response still owns a reader.
+        # A read timeout alone is reset by SSE comments and trickled JSON.
+        self.disarm()
+        seconds = self.remaining()
+        self.socket = socket.socket(fileno=os.dup(sock.fileno()))
+
+        def interrupt():
+            with suppress(OSError):
+                self.socket.shutdown(socket.SHUT_RDWR)
+
+        self.timer = threading.Timer(seconds, interrupt)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def disarm(self):
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer.join()
+            self.timer = None
+            self.socket.close()
+
+
+def visible_text():
+    # Called only at the App delta boundary, after citation checks and buffering.
+    turn = _turn.get()
+    if turn and not turn.visible:
+        if turn.in_writer and turn.deadline is not None and not turn.switched:
+            turn.remaining()
+        turn.visible = True
+        turn.disarm()
+
+
+def retry_before_output(request):
+    """Retry the outer writer so sentence and citation parsers restart cleanly."""
+    @wraps(request)
+    def run(*args, **kwargs):
+        turn = _turn.get()
+        if not turn or turn.switched or turn.visible or turn.in_writer:
+            return request(*args, **kwargs)
+        turn.in_writer = True
+        try:
+            result = request(*args, **kwargs)
+            if turn.deadline is not None and not turn.visible:
+                turn.remaining()
+            return result
+        except Fault as error:
+            if not turn.backup or turn.visible or not turn.allow_takeover or not (
+                    isinstance(error, TemporaryModelError) or error.code in ('model_busy', 'model_quota')):
+                raise
+        finally:
+            turn.disarm()
+            turn.in_writer = False
+        peer = _peer.get()
+        if peer is not None:
+            peer.release_upstream()
+            peer.check_connection()
+        turn.switched = True
+        return request(*args, **kwargs)
+    return run
 
 
 @contextmanager
 def request_scope(peer):
     marker = _peer.set(peer)
+    turn = _turn.set(_AppTurn() if PROVIDER == 'openai' else None)
     try:
         yield
     finally:
+        _turn.reset(turn)
         _peer.reset(marker)
         if peer is not None:
             peer.release_upstream()
@@ -55,8 +187,18 @@ def request_scope(peer):
 
 class _WatchConnect:
     def connect(self):
+        turn = _turn.get()
+        timed = turn and turn.in_writer and turn.deadline is not None
+        timeout = self.timeout
+        if timed:
+            self.timeout = min(timeout, turn.remaining())
         super().connect()
-        _peer.get().watch_upstream(self.sock)
+        if timed:
+            self.sock.settimeout(timeout)
+            turn.watch(self.sock)
+        peer = _peer.get()
+        if peer is not None:
+            peer.watch_upstream(self.sock)
 
 
 class _HTTP(_WatchConnect, http.client.HTTPConnection):
@@ -83,6 +225,7 @@ def open_upstream(request, timeout):
     peer = _peer.get()
     if peer is not None:
         peer.check_connection()
+    if peer is not None or _turn.get() is not None:
         handlers.extend((_HTTPHandler, _HTTPSHandler))
     # Keep urllib's environment proxy selection, certificate validation and existing redirect policy.
     return urllib.request.build_opener(*handlers).open(request, timeout=timeout)
@@ -108,8 +251,9 @@ def model_quota():
     return Fault(503, 'model_quota', '对话额度暂时用完，请联系管理员。')
 
 
-def incomplete():
-    return Fault(502, 'model_stream_incomplete', '模型回复中断，请重试。')
+def incomplete(*, interrupted=False):
+    error = TemporaryModelError if interrupted else Fault
+    return error(502, 'model_stream_incomplete', '模型回复中断，请重试。')
 
 
 _CLOSING_PUNCT = frozenset('，。！？；：、,.!?;:）)】」』”’')
@@ -486,8 +630,8 @@ def _events(response, deadline):
                     raise incomplete()
                 fields.append(data)
     except (OSError, UnicodeError, http.client.HTTPException):
-        raise incomplete() from None
-    raise incomplete()
+        raise incomplete(interrupted=True) from None
+    raise incomplete(interrupted=True)
 
 
 # Paid upgrades are shared by both transports. Only a multi-part reading can
@@ -542,7 +686,7 @@ def chat_request(system, payload, purpose):
         raise ValueError('unknown model request purpose')
     professional = payload.get('route') in ('theory', 'personal') and not payload.get('chart_limit')
     limit = 12288 if professional else 6144
-    if PROVIDER == 'deepseek':
+    if provider() == 'deepseek':
         data = {'model':'deepseek-flash', 'messages':messages}
         if purpose == 'summary':
             return dict(data, thinking={'type':'disabled'}, temperature=0.2, max_tokens=160)
@@ -558,8 +702,9 @@ def chat_request(system, payload, purpose):
             'store':False, 'messages':messages}
 
 
+@retry_before_output
 def model_text(system, payload, purpose, on_delta=None):
-    key = model_key()
+    key = model_key(purpose)
     if not key:
         raise Fault(503, 'model_unconfigured', '服务尚未配置，请稍后再试。')
     data = dict(chat_request(system, payload, purpose), stream=True, stream_options={'include_usage': True})
@@ -577,12 +722,16 @@ def model_text(system, payload, purpose, on_delta=None):
         error.close()
         if error.code == 429:
             raise Fault(429, 'model_busy', '服务正在处理其他请求，请稍后再试。') from None
-        raise Fault(502, 'model_unavailable', '上游服务暂时无法完成请求，请稍后重试。') from None
+        fault = TemporaryModelError if error.code == 408 or error.code >= 500 else Fault
+        raise fault(502, 'model_unavailable', '上游服务暂时无法完成请求，请稍后重试。') from None
     except (OSError, http.client.HTTPException):
-        raise Fault(502, 'model_unavailable', '暂时无法连接对话服务，请稍后重试。') from None
+        raise TemporaryModelError(502, 'model_unavailable', '暂时无法连接对话服务，请稍后重试。') from None
 
     with response:
         if response.headers.get_content_type() != 'text/event-stream':
+            if response.headers.get_content_type() == 'application/json' and _turn.get():
+                with suppress(ValueError, OSError, http.client.HTTPException):
+                    check_model_error(json.loads(response.read(65536)))
             raise incomplete()
         chunks = []
         trailing = ''
@@ -613,6 +762,7 @@ def model_text(system, payload, purpose, on_delta=None):
                 raise incomplete()
             try:
                 packet = json.loads(event)
+                check_model_error(packet)
                 choices = packet['choices']
                 if not choices and 'usage' in packet:
                     usage_meter.record_usage(call, packet['usage'])

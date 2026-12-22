@@ -1,4 +1,5 @@
 """Bridge to the existing native evidence chain and the configured model. No client-selected hosts."""
+import http.client
 import json
 import os
 import re
@@ -17,7 +18,9 @@ from storage import Fault
 import usage_meter
 from advisory_prompts import (ROUTING, PERSONA, PROFESSIONAL, JSON_REPLY, TEXT_REPLY,
                               _LANGUAGE_DELIVERY, _NARRATIVE_READING)
-from streaming import ANSWER_DEADLINE, model_key, model_endpoint, chat_request, open_upstream, model_quota, quota_exhausted
+from streaming import (ANSWER_DEADLINE, TemporaryModelError, chat_request, check_model_error,
+                       model_endpoint, model_key, model_quota, open_upstream, quota_exhausted,
+                       retry_before_output)
 
 # The standalone llm example shares the production adapters in the same repository.
 if Path(__file__).parent.name == 'llm':
@@ -71,19 +74,24 @@ def remote(url, token, payload, timeout, upstream):
         ex.close()
         if upstream=='analysis' and ex.code in (400,422):raise Fault(422,'invalid_chart','现有算核无法接收这组四柱与流盘，请核对资料。') from None
         if ex.code==429: raise Fault(429,upstream+'_busy','服务正在处理其他请求，请稍后重试。') from None
-        raise Fault(502,upstream+'_unavailable','上游服务暂时无法完成请求，请稍后重试。') from None
-    except (ValueError,OSError,TimeoutError):raise Fault(502,upstream+'_unavailable','服务暂时未返回有效结果，请稍后重试。') from None
+        fault = TemporaryModelError if upstream == 'model' and (ex.code == 408 or ex.code >= 500) else Fault
+        raise fault(502,upstream+'_unavailable','上游服务暂时无法完成请求，请稍后重试。') from None
+    except (ValueError, OSError, http.client.HTTPException):
+        fault = TemporaryModelError if upstream == 'model' else Fault
+        raise fault(502,upstream+'_unavailable','服务暂时未返回有效结果，请稍后重试。') from None
 
 
+@retry_before_output
 def model_json(system, payload, purpose):
     request = chat_request(system, payload, purpose)
     request['response_format'] = {'type': 'json_object'}
     timeout = 35 if purpose == 'routing' else 20 if purpose == 'summary' else ANSWER_DEADLINE
-    key = model_key()
+    key = model_key(purpose)
     call = usage_meter.start_call(purpose, request['model'], request.get('reasoning_effort')) if key else None
     raw = remote(model_endpoint(), key, request, timeout, 'model')
     if isinstance(raw, dict):
         usage_meter.record_usage(call, raw.get('usage'))
+        check_model_error(raw)
     try:
         choice = raw['choices'][0]
         if choice['finish_reason'] != 'stop':
@@ -340,10 +348,12 @@ def scoped_reading(scope, report, context, now, flow_hour=None):
     return '\n'.join(parts), dedupe(cited)
 
 
+@retry_before_output
 def limited_reply(data, on_delta):
     return advisory_response.limited_reply(data, on_delta, compose=compose)
 
 
+@retry_before_output
 def compose(data, sources, on_delta, on_progress=None):
     return advisory_response.compose(data, sources, on_delta, on_progress, model_json=model_json)
 

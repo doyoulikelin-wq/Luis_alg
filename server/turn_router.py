@@ -140,8 +140,12 @@ class ReadingDelivery:
         if self.parts is None:
             return text, None
         if len(text) <= feng_shui.SHORT_LIMIT:
-            for part in self.parts:
-                self.delta(part)
+            # A provider switch may have discarded a draft after buffering its first sentences.
+            # Publish only the checked result, preserving chunk boundaries when they match.
+            if self.delta:
+                parts = self.parts if ''.join(self.parts) == text else [text]
+                for part in parts:
+                    self.delta(part)
             return text, None
         if self.local:
             return local_display(text)

@@ -235,6 +235,7 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     nonlocal sent_mode
                     data = {'text': chunk}
                     if not sent_mode and chunk.strip():
+                        streaming.visible_text()
                         data['answer_mode'] = answer_mode
                         sent_mode = True
                     stream.event('delta', data)
