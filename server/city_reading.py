@@ -104,7 +104,7 @@ def answer(question, city, profile, missing, now):
     midnight = datetime.combine(target, datetime.min.time(), zone)
     day = shape_context.civil_pillars(midnight)['day']
     header = f"{name}当地 {target:%Y年%m月%d日}，{day}日。"
-    summary = header + '十二时辰的安排已列在详细分析里。'
+    summary = None
     for i, (active, quiet, avoid) in enumerate(_ACTIONS):
         # Use local wall time, including on days when a DST transition changes elapsed time.
         at = midnight + timedelta(hours=2*i)
@@ -116,6 +116,9 @@ def answer(question, city, profile, missing, now):
         hours.append(f"{(2*i-1)%24:02}:00–{2*i+1:02}:00  {note}")
         if i == current and target == clock.date() + timedelta(days=int(clock.hour == 23)):
             summary = header + '现在是' + note + '。'
+    if not summary:
+        # Give one labelled example from the requested day, away from the 23:00 boundary.
+        summary = header + '例如 ' + hours[5] + '。'
     lines = [f'{header}按当地钟表时间（{zone.key}），从前一天 23 点起算。']
     lines.extend(hours)
     lines.append('动静沿用首页的日时与本命配合度。可选项按精力取舍，作息以实际需要为准。')

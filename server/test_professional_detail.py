@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 import lab_store
 import server
 import storage
+import turn_router
 from test_shape_chat import PROFILE
 
 
@@ -55,6 +56,20 @@ class ProfessionalDetailTests(unittest.TestCase):
         self.assertEqual(self.deltas(stream), [answer['content']])
         self.assertEqual(self.send('丙火和丁火日主遇到壬水，十神一样吗？为什么？'), answer)
         self.model.assert_not_called()
+
+    def test_local_conclusion_keeps_the_judgment_and_its_limit(self):
+        question = '命的形状是混沌系统吗？'
+        conclusion = '要判定某组参数确实混沌，还要单独检验长期动力学指标。只看线条复杂程度不能完成这项检验。'
+        stream = Mock(spec=server.TurnStream)
+        reply = self.send(question, stream=stream)
+        self.assertEqual((reply['answer_mode'], reply['content']), ('tianji', conclusion))
+        self.assertIn('有限观察窗口', reply['detail'])
+        self.assertTrue(reply['detail'].endswith(conclusion))
+        self.assertEqual(self.deltas(stream), [conclusion])
+        self.assertEqual(self.send(question), reply)
+        self.model.assert_not_called()
+        example = '背景说明' * 23 + '。例如，某组线条很复杂。只凭这个例子不能下结论。'
+        self.assertIn('详细推演', turn_router.local_display(example)[0])
 
     def test_translation_and_personal_claims_do_not_take_shortcuts(self):
         import advisory_routing
@@ -133,6 +148,33 @@ class ProfessionalDetailTests(unittest.TestCase):
                 self.assertEqual(result['content'], theory.splitlines()[0])
                 self.assertEqual(result['citations'], [])
                 self.assertEqual([c.args[2] for c in self.model.call_args_list], ['routing', 'answer', 'summary'])
+
+    def test_attached_condition_uses_verified_opening_before_any_summary(self):
+        verdict = '可以继续接这个项目。'
+        condition = '但如果回款条件没写进合同，就先别承诺交付日期。'
+        detail = verdict + '\n\n' + condition + '\n\n' + DETAIL
+        self.model.side_effect = [PERSONAL, {'answer':detail, 'source_ids':[]}, {'summary':'这个项目可以继续接。'}]
+        result = self.send(QUESTION)
+        self.assertEqual((result['content'],result['detail']), (verdict+condition,detail))
+        self.assertEqual([c.args[2] for c in self.model.call_args_list], ['routing','answer'])
+
+    def test_placeholder_summary_falls_back_to_the_original_verdict(self):
+        self.model.side_effect = [PERSONAL, {'answer':DETAIL, 'source_ids':[]}, {'summary':'具体分析请展开详情查看。'}]
+        result = self.send(QUESTION)
+        self.assertEqual((result['content'],result['detail']), (DETAIL.splitlines()[0],DETAIL))
+        self.assertEqual([c.args[2] for c in self.model.call_args_list], ['routing','answer','summary'])
+
+    def test_local_excerpt_joins_wrapped_prose_and_preserves_separate_rows(self):
+        for source,expected in [
+                ('正官和七杀的区别在于，\n异性为正官，同性为七杀。', '正官和七杀的区别在于，异性为正官，同性为七杀。'),
+                ('正官和七杀的区别在于\n异性为正官，同性为七杀。', '正官和七杀的区别在于异性为正官，同性为七杀。'),
+                ('先看到账日期。\n但如果合同还没签，\n别把这笔钱算到预算里。', '先看到账日期。但如果合同还没签，别把这笔钱算到预算里。'),
+                ('09:00–11:00 己巳时 · 宜动\n11:00–13:00 庚午时 · 宜静', '09:00–11:00 己巳时 · 宜动')]:
+            with self.subTest(source=source):
+                detail = source + '\n\n' + DETAIL
+                self.assertEqual(turn_router.local_display(detail), (expected, detail))
+                unavailable = turn_router.NO_VISION + '\n\n' + detail
+                self.assertEqual(turn_router.local_display(unavailable), (turn_router.NO_VISION + expected, unavailable))
 
     def test_short_professional_reply_needs_no_second_copy(self):
         text = DETAIL[:99] + '。'

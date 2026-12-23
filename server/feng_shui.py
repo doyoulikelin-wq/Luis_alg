@@ -376,20 +376,65 @@ def _plain(text):
     return re.sub(r'[;；]\s*', '。', text) if re.search(r'[一-鿿]', text) else text
 
 
-def decision_paragraph(detail):
-    paragraphs = re.split(r'\n\s*\n', detail.strip())
+def decision_paragraph(detail, *, by_line=False):
+    if by_line:
+        # Join soft wraps within a sentence, preserving blank lines and separate schedule rows.
+        detail = re.sub(r'(?<=[，、])[ \t]*\r?\n[ \t]*', '', detail)
+        detail = re.sub(r'(?<=[一-鿿])[ \t]*\r?\n[ \t]*(?=[一-鿿][^\n]*[。！？])', '', detail)
+    paragraphs = re.split(r'\n+' if by_line else r'\n\s*\n', detail.strip())
     opening = _plain(paragraphs[0])
     for paragraph in paragraphs[1:]:
-        if not _CONTINUES.match(paragraph):
+        if not opening.endswith(('：', ':')) and not _CONTINUES.match(paragraph):
             break
         opening = _plain(opening + ' ' + paragraph)
     return opening
 
 
+def has_condition(text):
+    return bool(re.search(r'但|除非|否则|前提|只有|若|如果|再决定|就(?:不要|别)|\b(?:but|unless|otherwise|if)\b', text, re.I)
+                or any(_CONTINUES.match(s) for s in re.split(r'[。！？!?]', text)[1:]))
+
+
+def checked_excerpt(opening, limit=SHORT_LIMIT):
+    """Keep the verdict and its qualifications when a checked opening is too long."""
+    if len(opening) <= limit:
+        return opening
+    # A stop inside a quotation is not a sentence boundary.
+    ends = [m.end() for m in re.finditer(r'“[^”]*”|「[^」]*」|([。！？!?]|\.(?=\s|$))', opening)
+            if m[1] and m.end() <= limit]
+    if ends:
+        tail = opening[ends[-1]:]
+        if not _CONTINUES.match(tail) and not has_condition(tail):
+            return opening[:ends[-1]]
+        if opening.endswith(('。', '！', '？', '.', '!', '?')):
+            # A conclusion with its own limitation can stand alone. A trailing
+            # exception needs the preceding sentences to resolve its subject.
+            start = ends[-1]
+            if _CONTINUES.match(tail):
+                start = next((n for n in ends if len(opening) - n <= limit), start)
+            excerpt = opening[start:].lstrip()
+            if (len(excerpt) <= limit and not _CONTINUES.match(opening) and not has_condition(opening[:start])
+                    and not _CONTINUES.match(excerpt) and not re.match(r'比如|例如|譬如|举例|它|其|这|那', excerpt)):
+                return excerpt
+            # Skip an explanation only when the exception explicitly repeats
+            # the object of the verdict. Never bridge a pronoun across a gap.
+            first = opening[:ends[0]]
+            middle = opening[ends[0]:ends[-1]]
+            subject = re.fullmatch(r'(?:如果|若|假如)[^。！？!?]+[，,]([一-鿿]{2,})就[^。！？!?]+。', tail)
+            if (subject and first.endswith(subject[1] + '。') and len(first + tail) <= limit
+                    and not re.search(r'[他她它其]|[这那](?!里)', tail)
+                    and not _CONTINUES.match(middle) and not has_condition(middle)):
+                return first + tail
+    return '这段判断的条件不能省，请点「详细推演」看原文。'
+
+
 def summarize(detail):
     from advisory import model_json
     opening = decision_paragraph(detail)
-    if len(opening) <= SHORT_LIMIT and opening.endswith(("。", "！", "？", ".", "!", "?")):
+    # A valid model excerpt must include the entire opening, so it cannot shorten this case.
+    if len(opening) > SHORT_LIMIT:
+        return checked_excerpt(opening)
+    if opening.endswith(("。", "！", "？", ".", "!", "?")):
         return opening
     try:
         summary = model_json(SUMMARY, {'detail': detail}, 'summary').get('summary')
@@ -407,14 +452,7 @@ def summarize(detail):
                 and text.startswith(short) and not _CONTINUES.match(text[len(short):])
                 and (short == opening or short.endswith(('。', '！', '？', '.', '!', '?')))):
             return short
-    if len(opening) <= SHORT_LIMIT:
-        return opening
-    # Unstructured prose: keep complete sentences unless this would cut off a qualification.
-    complete = re.match(r'^.*(?:[。！？!?]|\.(?=\s))', opening[:SHORT_LIMIT])
-    if complete and not _CONTINUES.match(opening[complete.end():]) and not re.search(
-            r'但|除非|否则|前提|只有|若|如果|再决定|就(?:不要|别)|\b(?:but|unless|otherwise|if)\b', opening[complete.end():], re.I):
-        return complete.group()
-    return '建议和适用条件请一起看，完整内容在「详细分析」里。'
+    return opening
 
 
 def reviewed_answer(result, rules, question):

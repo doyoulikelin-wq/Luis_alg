@@ -178,8 +178,8 @@ def ordinary_request(question, *, photo=False):
     final = re.split(r'[，,。！？!?；;\n]', question.rstrip().rstrip('，,。！？!?；;'))[-1].strip()
     if re.fullmatch(r'(?:今天)?(?:请|先|就)*(?:停(?:止|下|一下)?|算了|到此为止|别说了|聊?到这[里儿]?)吧?', final):
         return True
-    if photo and re.search(r'抄写|誊写|读出|提取|(?:什么|哪)(?:[一二两三四几]个?)?字'
-                           r'|(?:图|照片|拍得|看得).{0,6}(?:清楚|清晰|模糊)(?:吗|么|吧)?$', final):
+    if photo and re.search(r'抄(?:写|下来|出来)|誊写|读出|提取|(?:什么|哪)(?:[一二两三四几]个?)?字'
+                           r'|(?:(?:图|照片|拍得|看得).{0,6}|个字|文字|字迹)(?:清楚|清晰|模糊)(?:吗|么|吧)?$', final):
         return True
     if _SUPPORT_REQUEST.fullmatch(final):
         return True
@@ -208,8 +208,15 @@ def chat_mode(question, previous_mode, *, ordinary=False, other_route=None, imag
     if ordinary:
         return 'renli'
     question = feng_shui.active_request(question)
+    if image:
+        # Ignore a picture reference only for the whole-question terminology check.
+        term_question = re.sub(r'(?:[这那]?[一二两三四几1-4]?张|[这那]些)?图[上里中]的?[，,]?\s*',
+                               '', question, count=1)
+        term_question = re.sub(r'^(?:请问|请|帮我)?解释(?:一下)?', '解释一下', term_question)
+        if _READING_TOPICS.search(question) or _TERM_QUESTION.fullmatch(term_question):
+            return 'tianji'
     # 'other' protects the account chart. It does not by itself request a reading.
-    if (other_route == 'personal' or (image and (_READING_TOPICS.search(question) or _TERM_QUESTION.fullmatch(question)))
+    if (other_route == 'personal'
             or (other_route and (re.search(rf'(?:{_READING_TOPICS.pattern}|{_DAY_TERMS.pattern}){_OUTLOOK}$', question)
                                  or advisory_days.asks_luck(advisory_days.active_text(question), other=True)))
             or re.fullmatch(r'(?:请|帮我|我想|给我|麻烦你|再)*(?:看看?|解读|分析|按|结合|算算|问)'

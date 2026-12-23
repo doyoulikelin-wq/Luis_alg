@@ -207,7 +207,41 @@ class FengShuiTests(unittest.TestCase):
         with patch.object(advisory, 'model_json', return_value={'summary':'先放左边。'}):
             text = '先放左边。\n但如果挡门，就放右边。'
             self.assertEqual(feng_shui.summarize(text), '先放左边。但如果挡门，就放右边。')
-            self.assertIn('详细分析', feng_shui.summarize(text.replace('挡门','挡门'*60)))
+            unsafe = feng_shui.summarize(text.replace('挡门','挡门'*60))
+            self.assertNotIn('先放左边', unsafe)
+            self.assertIn('详细推演', unsafe)
+
+    def test_long_explanation_keeps_verdict_and_exception_without_second_request(self):
+        verdict = '入户门正对阳台，不必因此就买屏风。'
+        reason = ('先站在门口看看视线是不是真的贯通，也看看走廊会不会被新添的家具挤得太窄。'
+                  '平时两头并不常开，光是能看见阳台，也没必要担心会漏财。')
+        limit = '如果家人平时都要从这里推婴儿车或搬行李，屏风就不合适。'
+        detail = verdict + reason + limit
+        stream = Mock(spec=server.TurnStream)
+        with patch.object(advisory, 'model_json', return_value={'detail':detail}) as model:
+            reply = self.send(QUESTION, stream=stream)['message']
+            self.assertEqual(self.send(QUESTION)['message'], reply)
+        self.assertEqual([c.args[2] for c in model.call_args_list], ['answer'])
+        self.assertEqual((reply['content'],reply['detail']), (verdict+limit, detail))
+        self.assertEqual([d['text'] for (kind,d),_ in stream.event.call_args_list if kind=='delta'], [verdict+limit])
+        self.assertEqual(storage.as_message(storage.turn_messages(self.db,'c')[-1]), reply)
+
+    def test_overlong_opening_keeps_the_referent_of_the_exception(self):
+        question = '鞋柜和穿衣镜怎么摆比较合风水？'
+        mirror = ('穿衣镜更适合挪到卧室侧墙，既能在换衣服的时候照到全身，也能避免一开门就看到人影。'
+                  '站在门外和床边分别看一眼，你就能知道这面镜子平时会映到哪些地方。'
+                  '如果会照到床，就把它装在衣柜门内侧。')
+        detail = '鞋柜可以先放在入户门左侧。' + mirror
+        stream = Mock(spec=server.TurnStream)
+        with patch.object(advisory, 'model_json', return_value={'detail':detail}) as model:
+            reply = self.send(question, stream=stream)['message']
+            self.assertEqual(self.send(question)['message'], reply)
+            model.assert_called_once()
+        self.assertEqual((reply['content'], reply['detail']), (mirror, detail))
+        self.assertEqual([d['text'] for (kind,d),_ in stream.event.call_args_list if kind=='delta'], [mirror])
+        self.assertEqual(storage.as_message(storage.turn_messages(self.db,'c')[-1]), reply)
+        unresolved = '鞋柜可以先放在入户门左侧。' + '另一个位置' * 20 + '。如果会照到床，就把它装在衣柜门内侧。'
+        self.assertIn('详细推演', feng_shui.checked_excerpt(unresolved))
 
     def test_new_subject_is_not_ellipsis_or_a_refusal(self):
         for question in ('接着分析我的八字', '继续说我明年的事业', '刚才说的先放一放，我想看下流年',
@@ -264,14 +298,16 @@ class FengShuiTests(unittest.TestCase):
                 result = feng_shui.answer(QUESTION,{})
                 self.assertEqual(result,(SHORT,SOURCES,DETAIL))
                 model.assert_called_once()
-            with patch.object(advisory, 'model_json', side_effect=[{'detail':SHORT+'字'*120}, response]) as model:
+            unpunctuated = SHORT.rstrip('。')
+            with patch.object(advisory, 'model_json', side_effect=[{'detail':unpunctuated+'\n\n判断依据。'}, response]) as model:
                 short, _, detail = feng_shui.answer(QUESTION,{})
-                self.assertEqual((short, detail), (SHORT, SHORT+'字'*120))
+                self.assertEqual((short, detail), (unpunctuated, unpunctuated+'\n\n判断依据。'))
                 self.assertEqual([c.args[2] for c in model.call_args_list], ['answer','summary'])
-        with patch.object(advisory, 'model_json', side_effect=[{'detail':'字'*120}, {}]):
+        with patch.object(advisory, 'model_json', side_effect=[{'detail':'字'*120}]) as model:
             short, refs, detail = feng_shui.answer('看看风水',{})
+            model.assert_called_once()
             self.assertLessEqual(len(short),100)
-            self.assertIn('详细分析', short)
+            self.assertIn('详细推演', short)
             self.assertEqual(refs,[{'book':'癸癸风水规则','chapter':'场景核对','source_kind':'rule'}])
             self.assertEqual(detail, '字'*120)
         with patch.object(advisory, 'model_json', return_value={}):

@@ -237,6 +237,30 @@ class AppTakeoverTests(unittest.TestCase):
         self.assertEqual(saved['message']['answer_mode'], 'tianji')
         self.expect('/ds','/ds')
 
+    def test_long_chart_caption_keeps_notice_and_verdict_without_sending_the_photo(self):
+        self.keys['GUIGUI_OPENAI_KEY'] = ''
+        question = '正官和七杀有什么区别？'
+        opening = '正官和七杀都克日主，异性为正官，同性为七杀。'
+        detail = opening + '\n\n' + ('甲木是阳木，庚金为阳金，辛金为阴金。金克木，甲木见庚金为七杀，见辛金为正官。'
+                                  '乙木是阴木，乙木见庚金为正官，见辛金为七杀。区分时先找到日主，再看克它的天干。')
+        self.replies = [text(detail), body({'answer':detail})]
+        for client in ('stream','json'):
+            args = dict(client=client, image_jpeg=WHITE)
+            if client == 'stream':
+                chunks, saved = self.finish(self.request(question, **args))
+                self.assertEqual(chunks, turn_router.NO_VISION + opening)
+            else:
+                saved = self.request(question, stream=False, **args)
+            answer = saved['message']
+            self.assertEqual((answer['answer_mode'],answer['content']), ('tianji',turn_router.NO_VISION + opening))
+            self.assertEqual(answer['detail'], turn_router.NO_VISION + '\n\n' + detail)
+            self.assertEqual(storage.as_message(storage.turn_messages(self.db,self.cid)[-1]), answer)
+            self.assertEqual(self.request(question, stream=False, **args), saved)
+        self.expect('/ds','/ds')
+        for _,_,request,_ in self.calls:
+            self.assertEqual(json.loads(request['messages'][-1]['content']), {'question':question})
+            self.assertNotIn(WHITE, str(request))
+
     def test_missing_primary_key_uses_text_model_but_never_a_missing_backup(self):
         self.keys['GUIGUI_OPENAI_KEY'] = ''
         self.replies = [text('你好。')]
@@ -247,10 +271,11 @@ class AppTakeoverTests(unittest.TestCase):
         self.expect('/ds')
 
     def test_no_caption_or_pixels_in_layout_summary_fallback(self):
-        detail = OPENING + '字' * 120
+        opening = OPENING.rstrip('。')
+        detail = opening + '\n\n' + '字' * 120
         self.replies = [body({'detail':detail}), self.stall()]
         chunks, saved = self.finish(self.request(LAYOUT, image_jpeg=BLACK))
-        self.assertEqual((chunks, saved['message']['detail']), (OPENING, detail))
+        self.assertEqual((chunks, saved['message']['detail']), (opening, detail))
         self.assertTrue(self.stopped.wait(1))
         self.expect('/gpt','/gpt')
         self.assertNotIn(BLACK, str(self.calls[1][2]))
@@ -351,13 +376,14 @@ class AppTakeoverTests(unittest.TestCase):
         self.expect('/gpt','/gpt','/gpt')
         self.assertEqual([c['purpose'] for c in self.usage()['calls']], ['routing','answer','summary'])
 
-    def test_layout_summary_failure_also_extracts_locally(self):
+    def test_oversize_layout_opening_uses_only_the_answer_request(self):
         detail = OPENING + '字' * 120
-        self.replies = [body({'detail':detail}), 503, body({'summary':'先装屏风。'})]
-        chunks, result = self.finish(self.request(LAYOUT))
+        self.replies = [body({'detail':detail})]
+        chunks, result = self.finish(self.request(LAYOUT, image_jpeg=BLACK))
         self.assertEqual((chunks, result['message']['detail']), (OPENING, detail))
-        self.expect('/gpt','/gpt')
-        self.assertEqual([c['purpose'] for c in self.usage()['calls']], ['answer','summary'])
+        self.expect('/gpt')
+        self.assertIn(BLACK, str(self.calls[0][2]['messages']))
+        self.assertEqual([c['purpose'] for c in self.usage()['calls']], ['answer'])
 
     def test_http_success_with_embedded_server_error_retries_stream_and_json(self):
         error = '{"error":{"code":"server_error"}}'

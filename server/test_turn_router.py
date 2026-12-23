@@ -11,7 +11,7 @@ import test_feng_shui as layout
 import test_ripple_chat as home
 import test_shape_chat as orbit
 from test_advisory_days import CalendarClock
-from test_chat_images import BLACK
+from test_chat_images import BLACK, WHITE
 
 
 class AnswerModeTests(unittest.TestCase):
@@ -477,6 +477,14 @@ class AnswerModeTests(unittest.TestCase):
     def test_photo_mode_respects_term_questions_versus_image_quality_or_maintenance(self):
         for i, (q, mode) in enumerate((('正官和七杀有什么区别？', 'tianji'),
                                        ('什么是偏印？', 'tianji'),
+                                       ('请解释一下图里的偏印。', 'tianji'),
+                                       ('解释这张图里食神和伤官。', 'tianji'),
+                                       ('图里的日柱字迹清晰吗？', 'renli'),
+                                       ('请把图里的四柱抄出来。', 'renli'),
+                                       ('图上正官和七杀这几个字清楚吗？', 'renli'),
+                                       ('请把图上正官和七杀抄下来', 'renli'),
+                                       ('请翻译“图上正官和七杀有什么区别？”', 'renli'),
+                                       ('不用解释图里的正官和七杀，只读出文字。', 'renli'),
                                        ('这张八字排盘截图清楚吗？', 'renli'),
                                        ('这张命盘照片模糊吗？', 'renli'),
                                        ('这个风水摆件怎么清洗？', 'renli'))):
@@ -486,6 +494,44 @@ class AnswerModeTests(unittest.TestCase):
                 self.assertEqual(answer['answer_mode'], mode)
                 self.assertEqual(photo.call_args.kwargs['answer_mode'], mode)
                 self.model.assert_not_called()
+
+    def test_long_photo_reading_has_local_excerpt_but_ordinary_photo_still_streams(self):
+        opening = '正官和七杀都克日主，异性为正官，同性为七杀。'
+        detail = opening + '\n\n' + ('甲木是阳木，庚金为阳金，辛金为阴金。金克木，甲木见庚金为七杀，见辛金为正官。'
+                                  '乙木是阴木，乙木见庚金为正官，见辛金为七杀。区分时先找到日主，再看克它的天干。'
+                                  '还要分清克我和我克，避免把关系看反了。')
+        cases = [('tianji', prefix + '正官和七杀有什么区别？') for prefix in ('', '图上', '图里的', '这张图里')]
+        cases.extend([('tianji', '请解释图里的偏印。'),
+                      ('renli', '请把图上八字抄下来'),
+                      ('renli', '图上的八字排盘这几个字清楚吗？'),
+                      ('renli', '这张八字排盘截图清楚吗？')])
+        pairs = [('tianji', '这两张图里的正官和七杀有什么区别？'),
+                 ('renli', '请翻译“这两张图里的正官和七杀有什么区别？”'),
+                 ('renli', '请把这两张图上的八字抄下来'),
+                 ('renli', '这两张图上的八字排盘这几个字清楚吗？')]
+        photos = [(mode, q, BLACK) for mode, q in cases] + [(mode, q, [BLACK, WHITE]) for mode, q in pairs]
+        for i, (mode, question, images) in enumerate(photos):
+            payload = dict(image_jpegs=images) if isinstance(images, list) else dict(image_jpeg=images)
+            stream = Mock(spec=server.TurnStream)
+            def deltas():
+                return [data['text'] for (kind,data),_ in stream.event.call_args_list if kind=='delta']
+            def writer(system, data, purpose, receive):
+                self.assertEqual((purpose,data['image_jpeg'],data['question']), ('answer',images,question))
+                receive(detail[:10])
+                self.assertEqual(deltas(), [] if mode=='tianji' else [detail[:10]])
+                receive(detail[10:])
+                return detail
+            with patch('streaming.model_text', side_effect=writer) as model:
+                reply = self.send(question,str(i),stream=stream,**payload)['message']
+                self.assertEqual(self.send(question,str(i),**payload)['message'], reply)
+                model.assert_called_once()
+            self.assertEqual(reply['answer_mode'], mode)
+            self.assertEqual(reply['content'], opening if mode=='tianji' else detail)
+            self.assertEqual(reply.get('detail'), detail if mode=='tianji' else None)
+            self.assertEqual(''.join(deltas()), reply['content'])
+            self.assertEqual(storage.as_message(storage.turn_messages(self.db,'c')[-1]), reply)
+            self.assertIsNone(storage.last_feng_shui(self.db,'c'))
+        self.model.assert_not_called()
 
     def test_photo_task_and_reference(self):
         with patch('chat_images.answer', return_value='图片回答') as photo:

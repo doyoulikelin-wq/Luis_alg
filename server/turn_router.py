@@ -121,12 +121,9 @@ def local_display(text):
     """Use only the verified text for local readings and unavailable summaries."""
     if len(text) <= feng_shui.SHORT_LIMIT:
         return text, None
-    # A stop inside a quote is not the end of the containing sentence.
-    opening = text.strip().splitlines()[0][:feng_shui.SHORT_LIMIT]
-    complete = re.match(r'^(?:“[^”]*”|「[^」]*」|[^“「])*[。！？!?](?:[”」])?', opening)
-    if complete:
-        return complete.group(), text
-    return '完整判断和适用条件请一起看，内容在「详细分析」里。', text
+    notice = NO_VISION if text.startswith(NO_VISION + '\n\n') else ''
+    opening = feng_shui.decision_paragraph(text[len(notice):], by_line=True)
+    return notice + feng_shui.checked_excerpt(opening, feng_shui.SHORT_LIMIT - len(notice)), text
 
 
 class ReadingDelivery:
@@ -155,12 +152,12 @@ class ReadingDelivery:
             return text, None
         if self.local:
             return local_display(text)
-        if self.theory:
-            # The writer puts the full verdict first. Never expose a raw draft.
-            first = feng_shui.decision_paragraph(text)
-            if (16 <= len(first) <= feng_shui.SHORT_LIMIT and first.endswith(('。', '！', '？'))
-                    and not re.search(r'[《》“”「」〖〗"]', first)):
-                return first, text
+        # Keep an explicit condition with its verdict, even if a paraphrase could be shorter.
+        first = feng_shui.decision_paragraph(text)
+        if (len(first) <= feng_shui.SHORT_LIMIT and first.endswith(('。', '！', '？', '.', '!', '?'))
+                and ((self.theory and len(first) >= 16) or feng_shui.has_condition(first))
+                and not re.search(r'[《》“”「」〖〗"]', first)):
+            return first, text
         if self.progress:
             self.progress('composing')
         try:
@@ -173,6 +170,7 @@ class ReadingDelivery:
             from streaming import plain_text
             short = ' '.join(plain_text(summary).split())
             if (0 < len(short) <= feng_shui.SHORT_LIMIT and not re.search(r'[《》“”「」〖〗"]', short)
+                    and not re.search(r'详细推演|详细分析|展开详情|点击查看', short)
                     and set(_READING_FACT.findall(short)) <= set(_READING_FACT.findall(text))):
                 return re.sub(r'[;；]\s*', '。', short) if re.search(r'[一-鿿]', short) else short, text
         return local_display(text)
@@ -206,6 +204,7 @@ def caption_reply(caption, mode, translation, delta):
 
 def photo_answer(route, question, context, profile, body, options):
     delta = options.get('on_delta')
+    delivery = ReadingDelivery(delta)
     mode = advisory_routing.chat_mode(question, options.get('previous_mode'), ordinary=route.ordinary, image=True)
     try:
         streaming.begin_photo()
@@ -220,16 +219,20 @@ def photo_answer(route, question, context, profile, body, options):
         options['on_mode'](mode)
         if mode == 'tianji' and options.get('on_progress'):
             options['on_progress']('composing')
+        writer_delta = delivery.begin(local=True) if mode == 'tianji' else delta
         text = chat_images.answer(question, body['image_jpeg'], context, None if route.translation else profile,
-                                  route.selected, delta, answer_mode=mode)
+                                  route.selected, writer_delta, answer_mode=mode)
     except streaming.ImageUnavailable:
         if route.kind == 'feng_shui':
             mode = 'tianji'
         options['on_mode'](mode)
         # Older clients put the automatic picture prompt in content.
         caption = '' if question in PHOTO_QUESTIONS else body.get('content', question)
-        text = caption_reply(caption, mode, route.translation, delta)
-    return route, text, [], None
+        if not caption or mode != 'tianji':
+            return route, caption_reply(caption, mode, route.translation, delta), [], None
+        text = caption_reply(caption, mode, route.translation, delivery.begin(local=True))
+    text, detail = delivery.finish(question, text)
+    return route, text, [], detail
 
 
 def generate(route, question, profile, body, options):

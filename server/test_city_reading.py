@@ -35,6 +35,9 @@ class CityReadingTests(unittest.TestCase):
         reply = response['message']
         self.assertIn('杭州市当地 2026年12月21日，己巳日', reply['content'])
         detail = reply['detail']
+        sample = next(line for line in detail.splitlines() if line.startswith('09:00–11:00'))
+        self.assertIn(sample, reply['content'])
+        self.assertNotIn('现在是', reply['content'])
         self.assertIn('23:00–01:00  甲子时', detail)
         self.assertIn('21:00–23:00  乙亥时', detail)
         self.assertEqual(len(re.findall('时 · 宜[动静]', detail)), 12)
