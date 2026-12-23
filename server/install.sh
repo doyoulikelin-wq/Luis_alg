@@ -17,6 +17,7 @@ code=(
     server.py turn_router.py city_reading.py chat_images.py feng_shui.py advisory.py advisory_days.py almanac.py advisory_prompts.py advisory_profile.py
     advisory_citations.py advisory_context.py advisory_response.py advisory_routing.py
     storage.py identity.py user_insights.py streaming.py usage_meter.py admin_chat.py admin_view.py
+    impressions.py impression_questions.py impression_insight.py
     classics_search.py chart_questions.py position_verifier.py reading_context.py reading_notes.py
     luck_periods.py shape_context.py ripple_chat.py ripple_score.py shape_knowledge.py island_updates.py
     lab_birth.py dao_compute.py dao_context.py dao_dialogue.py dao_feedback.py dao_gx.py dao_store.py

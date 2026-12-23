@@ -1,0 +1,265 @@
+"""Account-owned daily questions and a user-controlled impression for the App."""
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs
+
+import storage as db
+
+
+def _invalid():
+    raise db.Fault(400, 'invalid_input', '请核对输入内容。')
+
+
+def _stale():
+    raise db.Fault(409, 'impression_changed', '内容已更新，请重新打开。')
+
+
+def _value(body, field):
+    text = body.get(field)
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 160:
+        _invalid()
+    return text.strip()
+
+
+def _history(con, account, offset, *, since=None):
+    # A failed/cancelled turn has no assistant row. Never select the reply text,
+    # a photo, or a generated placeholder in place of the user's own words.
+    import chat_images
+    return [dict(row) for row in con.execute("""
+        SELECT u.id,u.conversation AS thread,r.id AS reply_id,u.content AS text,
+               coalesce(m.answer_mode,'tianji') AS mode,date(u.created_at,?) AS day
+        FROM conversations c JOIN messages u ON u.conversation=c.id AND u.role='user'
+        JOIN messages r ON r.conversation=u.conversation AND r.client_id=u.client_id AND r.role='assistant'
+        LEFT JOIN answer_modes m ON m.answer=r.id
+        WHERE c.account=? AND (? IS NULL OR julianday(u.created_at)>=julianday(?))
+        AND (u.content NOT IN (?,?) OR NOT EXISTS (
+            SELECT 1 FROM chat_images i WHERE i.user_message=u.id))
+        ORDER BY u.created_at,u.rowid
+    """, (f'{offset} minutes', account, since, since, chat_images.DEFAULT_QUESTION, chat_images.MULTI_DEFAULT_QUESTION))]
+
+
+def _answers(con, account):
+    return [dict(row) | {'choices':json.loads(row['choices'])} for row in con.execute("""
+        SELECT question_id AS id,day,text,choices,answer FROM impression_questions
+        WHERE account=? AND state='answered' ORDER BY day DESC,slot DESC
+    """, (account,))]
+
+
+def _note(con, account, offset=0):
+    return con.execute("""SELECT n.user_message AS id,n.text,n.source,n.confirmed,n.welcomed,
+                                 m.conversation AS thread,date(m.created_at,?) AS day
+                          FROM impression_notes n JOIN messages m ON m.id=n.user_message
+                          WHERE n.account=? AND n.text IS NOT NULL""", (f'{offset} minutes',account)).fetchone()
+
+
+def _public(row):
+    return dict(id=row['id'], text=row['text'], source=row['source'], confirmed=bool(row['confirmed']))
+
+
+def context(con, account):
+    """Read only explicit, still-current memories. Never infer or issue a question here."""
+    note = _note(con, account)
+    return {'impression': _public(note) if note and note['confirmed'] else None,
+            'answers': _answers(con, account)}
+
+
+def _dismiss(con, account, note):
+    import impression_insight as insight
+
+    con.execute("""UPDATE impression_notes SET text=NULL,source=NULL,confirmed=0
+                   WHERE account=? AND user_message=?""", (account, note['id']))
+    # Deleting a conversation also deletes its exclusions. Keep only the last
+    # eligible ID per older thread so none can resurface when this one is gone.
+    older = {}
+    for row in _history(con, account, 0):
+        if row['id'] == note['id']:
+            break
+        if row['thread'] != note['thread']:
+            older.setdefault(row['thread'], []).append(row)
+    for rows in older.values():
+        previous = insight.candidate(rows, set())
+        if previous:
+            con.execute('INSERT OR IGNORE INTO impression_notes(account,user_message) VALUES(?,?)',
+                        (account, previous['id']))
+
+
+def _change(con, account, day, action, body):
+    """Validate the owner's current state before writing. Return feedback for an answer."""
+    import impression_questions as questions
+
+    if action == 'stop':
+        con.execute('UPDATE impression_days SET stopped=1 WHERE account=? AND day=?', (account, day))
+        return None
+    key = _value(body, 'id')
+    feedback = None
+    if action in ('answer', 'skip', 'forget'):
+        row = con.execute("""SELECT day,state,answer FROM impression_questions
+                             WHERE account=? AND question_id=?""", (account, key)).fetchone()
+        if not row:
+            _stale()
+        state = row['state']
+        if action == 'skip' and state == 'skipped' and row['day'] == day:
+            return None
+        if state == 'pending':
+            if row['day'] != day or action == 'forget' or _stopped(con, account, day):
+                _stale()
+        elif state != 'answered' or action == 'skip':
+            _stale()
+        answer = None
+        if action == 'answer':
+            answer = _value(body, 'answer')
+            feedback = questions.feedback(key, answer)
+            if answer == row['answer']:
+                return feedback
+        target = {'answer':'answered', 'skip':'skipped', 'forget':'forgotten'}[action]
+        when = datetime.now(timezone.utc).isoformat(timespec='seconds') if answer else None
+        con.execute("""UPDATE impression_questions SET state=?,answer=?,answered_at=?
+                       WHERE account=? AND question_id=?""", (target, answer, when, account, key))
+        if key == 'followup' and answer:
+            # Only a fresh, explicit choice can re-enable a previously declined welcome.
+            con.execute("UPDATE impression_notes SET welcomed=0 WHERE account=? AND text IS NOT NULL", (account,))
+        replaces_memory = state == 'answered'
+    else:
+        note = _note(con, account)
+        if not note or note['id'] != key:
+            _stale()
+        text = _value(body, 'text') if action == 'edit' else note['text']
+        if action == 'dismiss':
+            _dismiss(con, account, note)
+        else:
+            con.execute("""UPDATE impression_notes SET text=?,confirmed=1
+                           WHERE account=? AND user_message=?""", (text, account, key))
+        replaces_memory = note['confirmed'] and (action == 'dismiss' or text != note['text'])
+    if action in ('answer', 'edit') and questions.declines_followup(
+            [dict(text=answer if action == 'answer' else text)]):
+        con.execute("UPDATE impression_notes SET welcomed=1 WHERE account=? AND text IS NOT NULL", (account,))
+    if replaces_memory:
+        # The chat writer checks this revision before publishing and committing.
+        con.execute("""INSERT INTO archive_versions VALUES(?,1)
+                       ON CONFLICT(account) DO UPDATE SET revision=revision+1""", (account,))
+    return feedback
+
+
+def _stopped(con, account, day):
+    return con.execute("SELECT stopped FROM impression_days WHERE account=? AND day=?", (account, day)).fetchone()[0]
+
+
+def _question(con, account, day, history, answers, action, note):
+    import impression_insight as insight
+    import impression_questions as questions
+
+    if _stopped(con, account, day):
+        return None
+    if note and note['confirmed'] and not insight.is_generated(note['text']):
+        # An edit is the user's own statement outside any chat/translation thread.
+        # Use it only for selection, never as an answer or permission to follow up.
+        history = [*history, dict(text=note['text'], day=note['day'], thread=None, mode='renli')]
+    today = con.execute("""SELECT question_id AS id,text,choices,state FROM impression_questions
+                           WHERE account=? AND day=? ORDER BY slot""", (account, day)).fetchall()
+    pending = today[-1] if today and today[-1]['state'] == 'pending' else None
+    if pending:
+        # A chat or a correction to a previous answer may have settled the pending question.
+        key = pending['id']
+        if action not in ('open', 'answer', 'edit') or key not in questions.known(history, answers):
+            return dict(id=key, text=pending['text'], choices=json.loads(pending['choices']))
+        con.execute("UPDATE impression_questions SET state='retired' WHERE account=? AND question_id=?", (account, key))
+    if len(today) == 2 or action not in ('open', 'answer', 'skip', 'edit'):
+        return None
+    excluded = {r[0] for r in con.execute('SELECT question_id FROM impression_questions WHERE account=?', (account,))}
+    question = questions.choose(history, answers, excluded)
+    if not question:
+        return None
+    con.execute("""INSERT INTO impression_questions(account,day,slot,question_id,text,choices,state)
+                   VALUES(?,?,?,?,?,?,'pending')""",
+                (account, day, len(today)+1, question['id'], question['text'],
+                 json.dumps(question['choices'], ensure_ascii=False)))
+    return question
+
+
+def _impression(con, account, history, note, page, action):
+    import impression_insight as insight
+
+    if not note:
+        if action not in ('preview', 'open'):
+            return
+        # Only consider the latest candidate. Filtering dismissals before selection
+        # would uncover an older impression immediately after "不留".
+        guess = insight.candidate(history, set())
+        if not guess or con.execute('SELECT 1 FROM impression_notes WHERE account=? AND user_message=?',
+                                    (account, guess['id'])).fetchone():
+            return
+        source = next(row for row in history if row['id'] == guess['id'])
+        page['impression'] = guess | {'confirmed':False}
+        if action == 'preview':
+            if source['mode'] == 'renli' and not con.execute(
+                    'SELECT 1 FROM impression_days WHERE account=? LIMIT 1', (account,)).fetchone():
+                page['invite_id'] = source['reply_id']
+        else:
+            con.execute('INSERT INTO impression_notes(account,user_message,text,source) VALUES(?,?,?,?)',
+                        (account, guess['id'], guess['text'], guess['source']))
+        return
+    page['impression'] = _public(note)
+    if action not in ('preview','open') or note['welcomed']:
+        return
+    if not note['day'] or note['day'] >= page['day']:
+        return
+    welcome = insight.welcome(page['impression'], page['answers'])
+    if not welcome:
+        return
+    import impression_questions as questions
+    # A later request in chat can withdraw permission but never grant it.
+    since = con.execute("""SELECT answered_at FROM impression_questions
+                           WHERE account=? AND question_id='followup'""", (account,)).fetchone()[0]
+    if questions.declines_followup(_history(con, account, 0, since=since)):
+        return
+    if welcome == 'ask':
+        page['greeting'] = insight.greeting(page['impression'])
+    else:
+        page['resume_id'] = note['thread']
+
+
+def route(con, token, verb, query, body):
+    if verb == 'GET':
+        values = parse_qs(query, keep_blank_values=True).get('offset', [])
+        if len(values) != 1 or not re.fullmatch(r'-?[0-9]{1,3}', values[0]):
+            _invalid()
+        offset, action = int(values[0]), 'preview'
+    else:
+        offset, action = body.get('offset'), body.get('action')
+        if action not in ('open','answer','skip','stop','forget','confirm','edit','dismiss','seen'):
+            _invalid()
+    if type(offset) is not int or not -720 <= offset <= 840:
+        _invalid()
+    with con:
+        con.execute('BEGIN' if action == 'preview' else 'BEGIN IMMEDIATE')
+        account = db.authenticate(con, token)['id']
+        day = (datetime.now(timezone.utc) + timedelta(minutes=offset)).date().isoformat()
+        page = {'day':day, 'ask':False}
+        if action == 'seen':
+            # Acknowledging a visible welcome must not open the daily questions.
+            key = _value(body, 'id')
+            if body.get('day') != day or not con.execute(
+                    """UPDATE impression_notes SET welcomed=1
+                       WHERE account=? AND user_message=? AND text IS NOT NULL""", (account, key)).rowcount:
+                _stale()
+            return page | {'answers':[]}
+        first = False
+        if action == 'open':
+            first = con.execute('INSERT OR IGNORE INTO impression_days(account,day) VALUES(?,?)',
+                                (account, day)).rowcount == 1
+        elif action != 'preview':
+            if body.get('day') != day or not con.execute(
+                    'SELECT 1 FROM impression_days WHERE account=? AND day=?', (account, day)).fetchone():
+                _stale()
+            page['feedback'] = _change(con, account, day, action, body)
+        note = _note(con, account, offset)
+        # Once a note is frozen the home-screen preview needs no archive scan.
+        needs_history = action in ('open','answer','skip','edit') or (action == 'preview' and not note)
+        history = _history(con, account, offset) if needs_history else []
+        page['answers'] = _answers(con, account)
+        _impression(con, account, history, note, page, action)
+        if action != 'preview':
+            page['question'] = _question(con, account, day, history, page['answers'], action, note)
+            page['ask'] = first and page['question'] is not None
+        return page

@@ -682,7 +682,7 @@ class _PersonalReading:
 
 def answer(question, memory, profile, native, lookup=None, observation_context=None, on_delta=None, on_progress=None,
            *, username=None, daily_fortune=None, missing_birth=(), test_chart=None, on_reading=None, calendar_zone=None,
-           on_mode=None, previous_mode=None, ordinary=False):
+           on_mode=None, previous_mode=None, ordinary=False, companion=None):
     def reading_delta():
         return on_reading() if on_reading else on_delta
 
@@ -733,7 +733,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         if not text_task:
             memory = recalled_memory()
         return _chat_answer(question, memory, profile, calendar_now, routes, missing_birth, text_task,
-                            on_delta, on_progress, renli=True)
+                            on_delta, on_progress, renli=True, companion=companion)
     # A dated lookup is independent of the homepage card, live GX sample and
     # the classifier's estimate of which calendar layers are available.
     if (not text_task and routes.get('chart_request') != 'other' and not routes.get('delivery_language')
@@ -868,11 +868,11 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         on_mode(mode)
         renli = mode == 'renli'
     return _chat_answer(question, memory, profile, calendar_now, routes, missing_birth, text_task,
-                        on_delta, on_progress, renli=renli)
+                        on_delta, on_progress, renli=renli, companion=companion)
 
 
 def _chat_answer(question, memory, profile, calendar_now, routes, missing_birth, text_task,
-                 on_delta, on_progress, *, renli):
+                 on_delta, on_progress, *, renli, companion=None):
     subject = routes.get('chart_request')
     data = dict(question=question, memory=memory, calendar_now=calendar_now, evidence={}, native={},
                 instruction='', route='chat', profile_saved=bool(profile))
@@ -892,4 +892,11 @@ def _chat_answer(question, memory, profile, calendar_now, routes, missing_birth,
     data['setup_requested']=routes.get('setup_requested') is True
     if data['setup_requested']:
         data['setup_path']=_SETUP_PATH
+    # Only the ordinary writer needs these choices, not the router, a reading,
+    # captions or quoted dialogue. Keep raw user input out of system messages.
+    if (companion and renli and not text_task and subject != 'other'
+            and not language and not data['setup_requested'] and not advisory_routing.GREETING.fullmatch(question)):
+        preferences = companion(calendar_now['date'])
+        if preferences:
+            data['companion_preferences'] = preferences
     return compose(data, {}, on_delta, on_progress)

@@ -8,6 +8,12 @@
 
 App 选择 GPT 且备有不同的 DeepSeek 凭据时，从首个模型请求起累计等待首段正文，文字 30 秒，含图 60 秒。超时或遇到临时错误后，仅将尚未完成的步骤交给 DeepSeek。该轮后续模型调用保持在 DeepSeek，下一轮从 GPT 开始。已流出正文时保持原有中断处理，专业摘要失败则本地摘取已核验的详解。单轮最多四张图片，只有 GPT 收到附件。含图降级先说明看不到图片，再由 DeepSeek 回答配文。无配文时本地提示补充说明，不向 DeepSeek 发请求。用[回环回归测试](server/test_model_failover.py)检查接管、双端用量、图片、取消和下一轮恢复。
 
+## 癸癸眼中的我
+
+App 通过[独立接口](server/README.md#癸癸眼中的我)预览或打开印象。服务进程启动时 [storage.py](server/storage.py) 初始化每日状态、问题和印象表。服务更新需带上 [impressions.py](server/impressions.py)、[impression_questions.py](server/impression_questions.py)、[impression_insight.py](server/impression_insight.py)。先更新服务并核验空账号、确认、撤回与跨日，再启用新版 App。无需新模型凭证或定时任务。
+
+核查问答时，从 [server.save_turn](server/server.py) 传给 [advisory](server/advisory.py) 的读取函数追到 [人理回复](server/advisory_response.py)。`companion_preferences` 作为用户数据提供，当前意愿和更正优先。初次印象推断和选题均在服务本地完成。专业解读、题材路由和翻译不附上这份偏好。排查时用合成账号，不把对话或答案写进调试报告。
+
 ## App 续答、当前城市与未来流日
 
 [流式接口](server/README.md)按账号、会话和消息标识区分断线续答与主动取消。用[流式测试](server/test_streaming.py)复查断线、重试、取消和不填写出生日期时的连续提问。

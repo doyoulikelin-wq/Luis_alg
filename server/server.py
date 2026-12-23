@@ -24,6 +24,8 @@ import lab_api
 import lab_store
 import materials
 import user_insights
+import impressions
+import impression_insight
 import admin_chat
 import chat_images
 import admin_view
@@ -223,6 +225,7 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 nonlocal answer_mode
                 answer_mode = mode
             options={'username':account['username'], 'lookup': lambda terms: db.memory(con,acct,thread,terms,uid),
+                     'companion': lambda today: impression_insight.for_reply(impressions.context(con,acct), today),
                      'on_mode': on_mode, 'previous_mode': previous_mode,
                      'observation_context': body.get('observation_context'), 'missing_birth': missing}
             if not missing and 'daily_fortune' in body and body.get('profile_revision') == revision:
@@ -616,6 +619,8 @@ class Handler(BaseHTTPRequestHandler):
             with auth_capacity():
                 return auth_routes[path](con,body,ip)
         token=session_token(self.headers); user=db.authenticate_app(con,token);acct=user['id']
+        if path == '/impressions' and verb in ('GET','POST'):
+            return impressions.route(con, token, verb, parts.query, body)
         photo = re.fullmatch(r'/images/(' + ID + ')', path)
         if verb == 'GET' and photo:
             return lab_api.Response(chat_images.lookup(con, photo[1], account=acct)['jpeg'], 'image/jpeg')

@@ -32,6 +32,21 @@ CREATE INDEX IF NOT EXISTS archive_conversation ON messages(conversation);
 CREATE TABLE IF NOT EXISTS answer_modes (
  answer TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
  answer_mode TEXT NOT NULL CHECK(answer_mode IN ('renli','tianji')));
+CREATE TABLE IF NOT EXISTS impression_days (
+ account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ day TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(account,day));
+CREATE TABLE IF NOT EXISTS impression_questions (
+ account TEXT NOT NULL, day TEXT NOT NULL, slot INTEGER NOT NULL CHECK(slot IN (1,2)),
+ question_id TEXT NOT NULL, text TEXT NOT NULL, choices TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('pending','answered','skipped','forgotten','retired')),
+ answer TEXT, answered_at TEXT, PRIMARY KEY(account,question_id), UNIQUE(account,day,slot),
+ FOREIGN KEY(account,day) REFERENCES impression_days(account,day) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS impression_notes (
+ account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ user_message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ text TEXT, source TEXT, confirmed INTEGER NOT NULL DEFAULT 0, welcomed INTEGER NOT NULL DEFAULT 0);
+CREATE UNIQUE INDEX IF NOT EXISTS impression_current ON impression_notes(account) WHERE text IS NOT NULL;
 CREATE TABLE IF NOT EXISTS chat_images (
  user_message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
  digest TEXT NOT NULL, jpeg BLOB NOT NULL);
