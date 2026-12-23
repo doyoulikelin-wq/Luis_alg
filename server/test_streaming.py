@@ -452,6 +452,70 @@ class StreamingTests(unittest.TestCase):
         self.assertIs(self.upstream_requests[0]['stream'], True)
         self.check_chat_writer(self.upstream_requests[0])
 
+    def test_feng_shui_progress_before_detail_and_retry_keeps_the_mode(self):
+        import test_feng_shui as layout
+        # Hold the writer so the mode must reach the wire before any detail is available.
+        def write(system, data, purpose):
+            self.assertEqual(purpose, 'answer')
+            self.assertTrue(self.release.wait(3))
+            return layout.READING
+
+        for i, (question, phase) in enumerate((('帮我看看家居风水', 'composing'),
+                                               (layout.QUESTION, 'reading'))):
+            payload = dict(content=question, client_id='layout-' + str(i))
+            self.release.clear()
+            with patch.object(advisory, 'model_json', side_effect=write) as model:
+                response = self.request(payload=payload)
+                try:
+                    self.assertEqual(wire_event(response)[0], 'start')
+                    self.assertEqual(wire_event(response), ('progress', {'phase':'understanding'}))
+                    kind, progress = wire_event(response)
+                    self.assertEqual((kind, progress['phase'], progress['answer_mode']), ('progress', phase, 'tianji'))
+                    self.assertEqual(bool(progress.get('sources')), phase == 'reading')
+                    self.assertEqual(self.saved()[-1], ('user', question))
+                finally:
+                    self.release.set()
+                self.assertEqual(event(response), ('delta', {'text':layout.SHORT, 'answer_mode':'tianji'}))
+                kind, result = event(response)
+                self.assertEqual((kind, result['message']['answer_mode']), ('done', 'tianji'))
+                repeat = self.request(payload=payload)
+                self.assertEqual(wire_event(repeat)[0], 'start')
+                self.assertEqual(wire_event(repeat), ('done', result))
+                self.assertEqual(json.load(self.request(payload=payload, stream=False)), result)
+                model.assert_called_once()
+
+    def test_feng_shui_failure_retry_and_return_to_chat(self):
+        import test_feng_shui as layout
+        with patch.object(advisory, 'model_json', side_effect=[{'detail':' '}, layout.READING]):
+            payload = dict(self.payload, content=layout.QUESTION)
+            first = self.request(payload=payload)
+            self.assertEqual(event(first)[0], 'start')
+            self.assertEqual(event(first)[0], 'error')
+            self.assertFalse(self.archive.execute('SELECT * FROM answer_modes').fetchall())
+            second = self.request(payload=payload)
+            self.assertEqual(event(second)[0], 'start')
+            self.assertEqual(event(second)[1]['answer_mode'], 'tianji')
+            self.assertEqual(event(second)[1]['message']['answer_mode'], 'tianji')
+        self.responses = self.normal
+        self.release.set()
+        self.route = {'route':'feng_shui'}
+        reply = self.request(payload=dict(client_id='daily', content='别再讲风水了，只聊采光'))
+        self.assertEqual(wire_event(reply)[0], 'start')
+        while True:
+            kind, data = wire_event(reply)
+            if kind != 'progress':
+                break
+            self.assertNotIn('sources', data)
+            self.assertNotEqual(data.get('answer_mode'), 'tianji')
+        self.assertEqual((kind, data['answer_mode']), ('delta','renli'))
+        self.assertEqual(event(reply)[0], 'delta')
+        self.assertEqual(event(reply)[1]['message']['answer_mode'], 'renli')
+        with contextlib.closing(http.client.HTTPConnection(*self.api, timeout=5)) as conn:
+            conn.request('GET', server.PREFIX+'/conversations/'+self.cid+'/messages',
+                         headers={'Authorization': 'Bearer ' + self.token})
+            history = json.load(conn.getresponse())['messages']
+        self.assertEqual([m.get('answer_mode') for m in history], [None,'tianji',None,'renli'])
+
     def test_truncated_and_retry_same_id(self):
         self.responses = lambda: iter([packet('未完成'),packet('', 'stop')])
         response = self.request()
@@ -669,7 +733,7 @@ class StreamingTests(unittest.TestCase):
             self.assertEqual(wire_event(result)[0],'start')
             self.assertEqual(wire_event(result),('progress',{'phase':'understanding'}))
             # Catalogue-only guidance contains no verified passage to display.
-            self.assertEqual(wire_event(result),('progress',{'phase':'composing'}))
+            self.assertEqual(wire_event(result),('progress',{'phase':'composing','answer_mode':'tianji'}))
             self.assertEqual(wire_event(result),('delta',{'text':'这段讲的是印。','answer_mode':'tianji'}))
             self.assertEqual(event(result),('delta',{'text':'再看条件。'}))
             kind,body=event(result)
@@ -695,7 +759,7 @@ class StreamingTests(unittest.TestCase):
             self.assertEqual(wire_event(result)[0], 'start')
             self.assertEqual(wire_event(result), ('progress', {'phase':'understanding'}))
             first = {'book':'穷通宝鉴','chapter':'三冬戊土'}
-            self.assertEqual(wire_event(result), ('progress', {'phase':'reading','sources':[
+            self.assertEqual(wire_event(result), ('progress', {'phase':'reading','answer_mode':'tianji','sources':[
                 first, {'book':'三命通会','chapter':'卷一'}]}))
             self.assertEqual(wire_event(result), ('delta', {'text':'这段讲的是取法。','answer_mode':'tianji'}))
             kind, done = wire_event(result)

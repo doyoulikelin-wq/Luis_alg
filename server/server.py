@@ -219,8 +219,9 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 if db.archive_version(con,acct)!=archive_version:
                     raise Fault(409,'memory_changed','会话记忆刚刚更新，请重新发送。')
                 if fresh['profile']!=account['profile']:raise Fault(409,'profile_changed','资料刚刚更新，请重新发送。')
-            # Local readings and specialist paths can finish without calling the chat writer.
-            answer_mode = 'tianji'
+            # A pending chat/vision intent can still redirect, including a layout
+            # question covered by an earlier translation instruction.
+            answer_mode = 'tianji' if route.local or route.kind in ('city', 'ripple') else None
             def on_mode(mode):
                 nonlocal answer_mode
                 answer_mode = mode
@@ -239,7 +240,7 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     data = {'text': chunk}
                     if not sent_mode and chunk.strip():
                         streaming.visible_text()
-                        data['answer_mode'] = answer_mode
+                        data['answer_mode'] = answer_mode or 'tianji'
                         sent_mode = True
                     stream.event('delta', data)
                 def publish(chunk):
@@ -248,6 +249,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 def progress(phase, sources=None):
                     check_snapshot()
                     data = {'phase': phase}
+                    if answer_mode == 'tianji':
+                        data['answer_mode'] = answer_mode
                     if sources:
                         data['sources'] = sources
                     stream.event('progress', data)
@@ -274,7 +277,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     text, detail = turn_router.local_display(text)
                     citations = []
                 now=db.stamp();aid=str(uuid.uuid4());con.execute("INSERT INTO messages VALUES (?,?,?,'assistant',?,?,?)",(aid,thread,client,text,json.dumps(citations,ensure_ascii=False),now))
-                con.execute('INSERT INTO answer_modes(answer,answer_mode) VALUES(?,?)', (aid, answer_mode))
+                # Local readings can finish without calling the chat writer.
+                con.execute('INSERT INTO answer_modes(answer,answer_mode) VALUES(?,?)', (aid, answer_mode or 'tianji'))
                 ripple_chat.remember(con,aid,revision,route.reading)
                 db.save_detail(con, aid, detail, kind='feng_shui' if route.kind == 'feng_shui' else 'professional')
                 con.execute('UPDATE conversations SET updated_at=? WHERE id=? AND account=?',(now,thread,acct))

@@ -134,12 +134,16 @@ class FengShuiTests(unittest.TestCase):
         self.assertFalse(feng_shui.check_photo('拍了张照片，看看这是什么颜色。', None))
 
     def test_end_translation_then_request_analysis(self):
-        with patch.object(advisory, 'answer', return_value=('好的。', [])):
-            self.send('接下来的话都帮我翻译。')
-        with patch.object(advisory, 'model_json', side_effect=[
-                {'route':'feng_shui'}, {'detail':SHORT}]):
-            reply = self.send('不用再翻译了，帮我分析一下玄关的风水。', 'read')['message']
-        self.assertEqual(reply['detail'], SHORT)
+        for i, question in enumerate(('不用再翻译了，帮我分析一下玄关的风水。', '不翻译了，帮我看这房子的风水。',
+                                      '停止翻译，帮我看看卧室风水')):
+            with patch.object(advisory, 'model_json', side_effect=[
+                    {'route':'chat','chart_request':'text_task'}, {'answer':'OK.'}]):
+                self.send('接下来的话都帮我翻译。', 'translate'+str(i))
+            with patch.object(advisory, 'model_json', side_effect=[{'detail':SHORT}]) as model:
+                reply = self.send(question, 'read'+str(i))['message']
+                self.assertEqual((reply['detail'],reply['answer_mode']), (SHORT,'tianji'))
+                self.assertEqual([c.args[2] for c in model.call_args_list], ['answer'])
+                self.assertEqual(model.call_args.args[1]['question'], question)
         self.assertFalse(feng_shui.select('帮我翻译“不要看风水”，然后解释这个句子。'))
 
     def test_ambiguous_return_uses_semantic_routing(self):

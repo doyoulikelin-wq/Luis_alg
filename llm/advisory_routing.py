@@ -112,6 +112,10 @@ _FORTUNE_REQUEST = re.compile(
     _ASK_READING +
     rf'(?:(?:最近|近期|(?:未来|接下来)(?:一|几|\d+)个月|{_MONTH_WORD.pattern})的?)?'
     r'(?:我的?)?(?:整体|个人)?(?:运势|财运|事业运|感情运|桃花运)' + _OUTLOOK)
+# A question about ability ("你能看八字吗") is not consent to read a personal chart.
+_CHART_REQUEST = re.compile(
+    r'(?:我?想|请你?|麻烦你?|(?:你?(?:能不能|能|可以))?(?:帮我|给我|替我)|再)*'
+    r'(?:看看?|算算?|解读|分析)(?:一下|下)?(?:我的?|本人)?(?:四柱八字|八字|四柱|命盘|命理)' + _OUTLOOK)
 _FLOW_QUESTIONED = re.compile(
     r'(?:只有|只[有能]?看[到见]?|只拿到|没(?:有|拿到|看到|读到)|缺[了少]?).{0,8}(?:本命|原局|流盘|流日|流时)'
     r'|(?:信息|资料).{0,6}(?:不够|不全|不完[善整]|缺少)')
@@ -145,8 +149,11 @@ def task_window(question, recent, size, agreement=None):
     return turns
 
 
-def active_task(question, route):
+def active_task(question, route=None):
     """Scope a refusal to its domain without changing the model's original input."""
+    question = feng_shui.requested_before_refusal(question, _READING_TOPICS, _ASK_READING)
+    if route is None:
+        return question
     parts = re.split(r'[，,。！？!?；;\n]+', question, maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
         return question
@@ -171,7 +178,8 @@ def ordinary_request(question, *, photo=False):
     final = re.split(r'[，,。！？!?；;\n]', question.rstrip().rstrip('，,。！？!?；;'))[-1].strip()
     if re.fullmatch(r'(?:今天)?(?:请|先|就)*(?:停(?:止|下|一下)?|算了|到此为止|别说了|聊?到这[里儿]?)吧?', final):
         return True
-    if photo and re.search(r'抄写|誊写|读出|提取|(?:什么|哪)(?:[一二两三四几]个?)?字', final):
+    if photo and re.search(r'抄写|誊写|读出|提取|(?:什么|哪)(?:[一二两三四几]个?)?字'
+                           r'|(?:图|照片|拍得|看得).{0,6}(?:清楚|清晰|模糊)(?:吗|么|吧)?$', final):
         return True
     if _SUPPORT_REQUEST.fullmatch(final):
         return True
@@ -201,7 +209,7 @@ def chat_mode(question, previous_mode, *, ordinary=False, other_route=None, imag
         return 'renli'
     question = feng_shui.active_request(question)
     # 'other' protects the account chart. It does not by itself request a reading.
-    if (other_route == 'personal' or (image and _READING_TOPICS.search(question))
+    if (other_route == 'personal' or (image and (_READING_TOPICS.search(question) or _TERM_QUESTION.fullmatch(question)))
             or (other_route and (re.search(rf'(?:{_READING_TOPICS.pattern}|{_DAY_TERMS.pattern}){_OUTLOOK}$', question)
                                  or advisory_days.asks_luck(advisory_days.active_text(question), other=True)))
             or re.fullmatch(r'(?:请|帮我|我想|给我|麻烦你|再)*(?:看看?|解读|分析|按|结合|算算|问)'
@@ -242,12 +250,12 @@ def requested_flow_day(question, recent, routes):
 # Match the whole utterance so a quotation, a negation or a friend's chart cannot supply this intent.
 _LIFE_TOPIC = r'(?:婚恋|婚姻|姻缘|感情|恋爱|桃花|事业|工作|财运|学业|运势)'
 _SELF_TOPIC_REQUEST = re.compile(
-    r'(?:请问|请你|请|麻烦你?|能不能|能否|可以|帮我|给我|替我|我想|我要|我希望|再|也|先|\s)*'
+    r'(?:请问|请你|请|麻烦你?|能不能|能否|可以|帮我|给我|替我|我?想|我要|我希望|再|也|先|\s)*'
     r'(?:(?:算|测|推算|测算)(?:算看|一算|一测|一下|一卦|算|测|下)?'
-    r'|(?:按照?|根据|结合|从|用)(?:我(?:自己)?的?|这张|本次|当前)?(?:八字|命盘|四柱|盘)'
-    r'(?:来|出发)?(?:帮我)?(?:看|分析|解读|算)(?:看|一下|下)?)'
+    r'|(?:按照?|根据|结合|从|用)(?:我(?:自己)?的?|这张|本次|当前)?(?:八字|命盘|命理|四柱|盘)'
+    r'(?:来|出发|角度)?(?:帮我)?(?:看|分析|解读|算)(?:看|一下|下)?)'
     r'(?:我(?:自己|本人)?的?|本人(?:的)?)?(?:今年|明年|最近|以后的|未来的)?' + _LIFE_TOPIC +
-    r'(?:方面|情况|走势|运势|怎么样|如何)?(?:吗|呢|吧|可以吗)?[。！？!?～~\s]*')
+    r'(?:运势?|方面|情况|走势)?(?:怎么样|如何)?(?:吗|呢|吧|可以吗)?[。！？!?～~\s]*')
 
 
 def personal_focus(question, routes, recent):
@@ -448,6 +456,9 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
         routes = model_json(routing,{'question':question,'recent':recent_turns,'calendar_now':calendar_now,
                     'profile_saved':bool(profile),'available_pillar_positions':available,
                     'catalog':[{'id':r['id'],'chapter':r['chapter'],'scope':r['scope']} for r in catalog]},'routing')
+    if app and not routes.get('route'):
+        # An empty result should use the same narrow fallbacks as a neutral one.
+        routes = dict(routes, route='chat')
     route=routes.get('route')
     subject = routes.get('chart_request')
     text_task = (subject == 'text_task' or shape_knowledge.text_task(feng_shui.active_request(question))
@@ -534,7 +545,7 @@ def reading_intent(question, nearby, routes, route, subject, text_task, factual,
         # Rescue only whole questions, never a term embedded in a quote or personal story.
         text = question.strip()
         theory = _TERM_QUESTION.fullmatch(text)
-        if theory or _FORTUNE_REQUEST.fullmatch(text):
+        if theory or _FORTUNE_REQUEST.fullmatch(text) or _CHART_REQUEST.fullmatch(text):
             route = 'theory' if theory else 'personal'
     elif route in ('personal','profile') and (text_task or subject == 'other'):
         route = 'chat'

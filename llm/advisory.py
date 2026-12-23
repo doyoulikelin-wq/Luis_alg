@@ -692,7 +692,12 @@ class _PersonalReading:
 def answer(question, memory, profile, native, lookup=None, observation_context=None, on_delta=None, on_progress=None,
            *, username=None, daily_fortune=None, missing_birth=(), test_chart=None, on_reading=None, calendar_zone=None,
            on_mode=None, previous_mode=None, ordinary=False, companion=None):
+    def mark_reading():
+        if on_mode and on_progress:
+            on_mode('tianji')
+
     def reading_delta():
+        mark_reading()
         return on_reading() if on_reading else on_delta
 
     device_zone = observation_zone(observation_context) or observation_zone(daily_fortune)
@@ -754,6 +759,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
             classified = routes.get('route') == 'personal' and isinstance(focus, list) and 'day' in focus
             dated = advisory_days.resolve(task, nearby, day_clock, classified=classified)
             if dated:
+                mark_reading()
                 text = advisory_days.answer(
                     question, dated, None if missing_birth else profile, compose=compose,
                     on_progress=on_progress, stream=on_delta is not None,
@@ -860,6 +866,8 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     memory = recalled_memory()
     proposed_terms = routes.get('knowledge_terms')
     knowledge_terms = [t.strip() for t in proposed_terms[:6] if isinstance(t,str) and 1 < len(t.strip()) <= 32] if isinstance(proposed_terms,list) else []
+    if route in ('theory', 'personal'):
+        mark_reading()
     if route == 'theory':
         return _theory_answer(task, memory, nearby, profile, calendar_now, routes, knowledge_terms,
                               on_delta, on_progress, on_reading, original_question=question)

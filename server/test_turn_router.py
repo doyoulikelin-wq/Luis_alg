@@ -300,7 +300,7 @@ class AnswerModeTests(unittest.TestCase):
         self.assertIn('month', data['chart_reading']['periods'])
 
     def test_chat_mentions_and_translated_questions_do_not_start_readings(self):
-        mentions = ('你会看八字吗？', '别人说我八字不好，我有点害怕', '看八字的说我命不好，我很害怕',
+        mentions = ('你会看八字吗？', '你能看八字吗？', '能算八字吗？', '别人说我八字不好，我有点害怕', '看八字的说我命不好，我很害怕',
                     '我不是问财运，我担心钱不够', '最近工作怎么样？', '帮我翻译“大运和流年有什么区别？”')
         subtitles = ('八字里的日主怎么看？', '最近财运怎么样？', '不看风水，明天的运气怎么样？',
                      '不聊风水，按我的八字看下事业。')
@@ -316,7 +316,8 @@ class AnswerModeTests(unittest.TestCase):
                     self.assertNotIn('saved_profile', data)
 
     def test_layout_spatial_problems_and_replacement_chart(self):
-        for i, q in enumerate(('有人拿风水吓我', '我没让你看风水', '床头靠窗会晒醒吗', '书桌背对门怎么避免屏幕反光')):
+        for i, q in enumerate(('有人拿风水吓我', '我没让你看风水', '床头靠窗会晒醒吗', '书桌背对门怎么避免屏幕反光',
+                               '我不信风水，为了方便老人走路，卧室怎么布置？')):
             with self.subTest(q=q):
                 self.model.side_effect = [{'route':'feng_shui'}, {'answer':'普通回答'}]
                 self.assertEqual(self.send(q,str(i))['message']['answer_mode'], 'renli')
@@ -345,6 +346,107 @@ class AnswerModeTests(unittest.TestCase):
                 self.assertEqual(result['message']['content'],layout.SHORT)
                 self.assertEqual([c.args[2] for c in self.model.call_args_list], ['answer'])
 
+    def test_declining_one_reading_does_not_cancel_the_other_in_either_order(self):
+        for i, question in enumerate(('帮我看看风水，不用看八字', '不用看八字，帮我看看风水',
+                                      '帮我看看风水和八字，八字先不看了',
+                                      '看看房间的风水和我的八字，八字先不看了',
+                                      '我想看看卧室风水，命理先不看了。')):
+            with self.subTest(question=question):
+                self.model.reset_mock()
+                self.model.side_effect = [{'detail':layout.SHORT}]
+                reply = self.send(question, 'layout'+str(i))['message']
+                self.assertEqual((reply['answer_mode'], reply['detail']), ('tianji', layout.SHORT))
+                self.model.assert_called_once()
+                self.assertEqual(self.model.call_args.args[1]['question'], question)
+        for i, question in enumerate(('帮我看八字，不用看风水', '不用看风水，帮我看八字',
+                                      '帮我看看八字和风水，风水先不看了',
+                                      '帮我看看八字和卧室风水，风水先不看了',
+                                      '帮我看看客厅的风水和我的八字，风水先不看了',
+                                      '我想看看我的八字和新房主卧的风水，先不用看风水。')):
+            self.model.side_effect = [{} if i == 2 else {'route':'chat'}]
+            reply = self.send(question, 'chart'+str(i))['message']
+            self.assertEqual(reply['answer_mode'], 'tianji')
+            self.assertIn('生辰资料', reply['content'])
+            self.assertNotIn('detail', reply)
+        for i, question in enumerate(('不用看风水，也不用看八字', '帮我看看风水，不用看八字，安慰我就好',
+                                      '请把“帮我看看风水，不用看八字”翻译成英文')):
+            self.model.side_effect = [{'route':'feng_shui'}, {'answer':'普通回答。'}]
+            reply = self.send(question, 'ordinary'+str(i))['message']
+            self.assertEqual((reply['answer_mode'], reply['content']), ('renli','普通回答。'))
+
+    def test_photo_entrance_reaches_layout_before_writing_but_not_for_everyday_tasks(self):
+        for i, question in enumerate(('开门见灶会破财吗', '開門見灶會破財嗎？')):
+            stream = Mock(spec=server.TurnStream)
+            self.model.reset_mock()
+            self.model.side_effect = [{'detail':layout.SHORT}]
+            reply = self.send(question, str(i), stream=stream, image_jpeg=BLACK)['message']
+            self.assertEqual((reply['answer_mode'], reply['detail']), ('tianji', layout.SHORT))
+            self.model.assert_called_once()
+            self.assertEqual(self.model.call_args.args[1]['image_jpeg'], BLACK)
+            frames = [c.args for c in stream.event.call_args_list]
+            self.assertEqual(frames[1][0], 'progress')
+            self.assertEqual(frames[1][1]['answer_mode'], 'tianji')
+            self.assertEqual(frames[-1], ('delta', {'answer_mode':'tianji','text':layout.SHORT}))
+        for i, question in enumerate(('开门见灶怎么避免油烟？', '开门见灶让我害怕，安慰我',
+                                      '请翻译“开门见灶会破财吗”')):
+            self.model.side_effect = ([{'route':'image'}] if not i else []) + [{'message':'普通图片。'}]
+            reply = self.send(question, 'photo'+str(i), image_jpeg=BLACK)['message']
+            self.assertEqual((reply['answer_mode'], reply['content']), ('renli', '普通图片。'))
+
+    def test_layout_orientation_and_ellipsis_do_not_override_a_changed_task(self):
+        def answer(system, data, purpose):
+            if purpose == 'routing':
+                return {'route':'chat', 'chart_request':'none'}
+            return {'detail':layout.SHORT} if 'rules' in data else {'answer':'日常回答。'}
+        self.model.side_effect = answer
+        for i, (question, reading) in enumerate((
+                ('我在看一本关于风水的书。', False),
+                ('我最近因为风水的事很焦虑。', False),
+                ('我最近很焦虑，按风水看这算门冲吗？', True),
+                ('那要怎么化解？', True),
+                ('那一定要加屏风吗？', True),
+                ('我不信风水，为了方便老人走路，卧室怎么布置？', False),
+                ('我不相信风水，客厅怎么布局？', False),
+                ('考虑轮椅通行，那一定要加屏风吗？', False),
+                ('我很担心，按风水师的要求买屏风太贵了。', False),
+                ('有人拿风水吓我，按风水看这到底算门冲吗？', True),
+                ('我只想按传统讲究选大门颜色，哪种更吉利？', True),
+                ('我只想知道风水摆件多少钱？', False),
+                ('先不看财位，改问客厅的风水。', True),
+                ('他拿风水吓我，先别安慰我，讲讲门冲怎么化解。', True),
+                ('风水的英文是什么？', False),
+                ('帮我看看风水，这个户型怎么样？', True),
+                ('想看看家里的风水，房子朝向怎么选？', True),
+                ('那客厅的布局呢？', True),
+                ('那卧室应该怎么布置？', True),
+                ('这套房子的朝向，冬天采光够吗？', False),
+                ('那朝向呢？', False),
+                ('请帮我看看家里的风水，客厅如何布局？', True),
+                ('我不信风水。', False),
+                ('我不信风水但想了解床头对门有什么讲究？', True),
+                ('我正在学风水。', False),
+                ('房子朝向有什么讲究？', True),
+                ('不想讨论风水，卧室应该怎么布局？', False),
+                ('家居布局怎样方便老人走路？', False))):
+            with self.subTest(question=question):
+                self.model.reset_mock()
+                result = self.send(question, str(i))['message']
+                self.assertEqual(result['answer_mode'], 'tianji' if reading else 'renli')
+                self.assertEqual('detail' in result, reading)
+                self.assertEqual([call.args[2] for call in self.model.call_args_list],
+                                 ['answer'] if reading else ['routing','answer'])
+
+    def test_clear_chart_request_after_chat_survives_neutral_routing(self):
+        self.model.side_effect = [{'route':'chat'}, {'answer':'慢慢讲。'}]
+        self.assertEqual(self.send('今天累得不想动了。')['message']['answer_mode'], 'renli')
+        for i, question in enumerate(('我想看下我的八字', '请帮我算一下八字', '从八字看我的事业运怎么样？',
+                                      '想请你从命理角度看看我的运势')):
+            with self.subTest(question=question):
+                self.model.side_effect = [{'route':'chat', 'chart_request':'none'}]
+                reply = self.send(question, str(i))['message']
+                self.assertEqual(reply['answer_mode'], 'tianji')
+                self.assertIn('生辰资料', reply['content'])
+
     def test_ambiguous_layout_uses_one_semantic_pass_for_the_final_request(self):
         for i, (question, reading) in enumerate((
                 ('有人说我家犯门冲吓得我睡不着', False), ('书桌靠墙能省空间吗？', False),
@@ -361,9 +463,7 @@ class AnswerModeTests(unittest.TestCase):
                 ('先别算八字，想听听店铺收银台招财的摆法', True),
                 ('先不聊我的八字了，回到刚说的卧室，怎么化解？', True),
                 ('换个话题，店铺收银台的位置有什么招财讲究？', True),
-                ('有人拿风水吓我，按风水看这到底算门冲吗？', True),
-                ('我只想按传统讲究选大门颜色，哪种更吉利？', True),
-                ('那一定要加屏风吗？', True), ('那要怎么化解？', True))):
+                ('我很担心，家里人坚持要加屏风，该怎么沟通？', False))):
             with self.subTest(question=question):
                 self.model.reset_mock()
                 self.model.side_effect = ([{'route':'feng_shui'}, {'detail':layout.SHORT}]
@@ -373,6 +473,19 @@ class AnswerModeTests(unittest.TestCase):
                 self.assertEqual('detail' in reply, reading)
                 self.assertEqual(reply['content'], layout.SHORT if reading else '普通回答')
                 self.assertEqual([c.args[2] for c in self.model.call_args_list], ['routing','answer'])
+
+    def test_photo_mode_respects_term_questions_versus_image_quality_or_maintenance(self):
+        for i, (q, mode) in enumerate((('正官和七杀有什么区别？', 'tianji'),
+                                       ('什么是偏印？', 'tianji'),
+                                       ('这张八字排盘截图清楚吗？', 'renli'),
+                                       ('这张命盘照片模糊吗？', 'renli'),
+                                       ('这个风水摆件怎么清洗？', 'renli'))):
+            with self.subTest(question=q), patch('chat_images.answer', return_value='图片回复。') as photo:
+                self.model.reset_mock()
+                answer = self.send(q, str(i), image_jpeg=BLACK)['message']
+                self.assertEqual(answer['answer_mode'], mode)
+                self.assertEqual(photo.call_args.kwargs['answer_mode'], mode)
+                self.model.assert_not_called()
 
     def test_photo_task_and_reference(self):
         with patch('chat_images.answer', return_value='图片回答') as photo:

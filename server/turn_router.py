@@ -56,7 +56,7 @@ def select(con, thread, question, profile, revision, missing, body, shape, captu
         # A photo already goes straight to the vision writer with this conversation's instructions.
         return Route('image' if photo else 'chat', selected=None if photo else shape, city=city,
                      ordinary=photo, translation=translation)
-    question = feng_shui.active_request(question)
+    question = advisory_routing.active_task(feng_shui.active_request(question))
     if advisory_routing.ordinary_request(question, photo=photo):
         return Route('image' if photo else 'chat', selected=shape, city=city, ordinary=True)
     previous_layout = db.last_feng_shui(con, thread)
@@ -213,10 +213,13 @@ def photo_answer(route, question, context, profile, body, options):
             route = (Route('feng_shui') if feng_shui.photo_layout(question, context)
                      else Route('image', selected=route.selected))
         if route.kind == 'feng_shui':
+            options['on_mode']('tianji')
             answer, citations, detail = feng_shui.answer(
                 question, context, image=body['image_jpeg'], on_progress=options.get('on_progress'))
             return route, answer, citations, detail
         options['on_mode'](mode)
+        if mode == 'tianji' and options.get('on_progress'):
+            options['on_progress']('composing')
         text = chat_images.answer(question, body['image_jpeg'], context, None if route.translation else profile,
                                   route.selected, delta, answer_mode=mode)
     except streaming.ImageUnavailable:
@@ -253,7 +256,8 @@ def generate(route, question, profile, body, options):
         text, citations = ripple_chat.answer(
             question, context, route.reading, missing, delivery.begin() if route.reading.result else delta,
             options.get('on_progress'))
-    elif route.kind == 'feng_shui' and not feng_shui.text_agreement(context):
+    elif route.kind == 'feng_shui' and (feng_shui.STOP_TRANSLATION.search(question)
+                                       or not feng_shui.text_agreement(context)):
         text = feng_shui.Request()
     else:
         native = None if missing else body.get('analysis_input')
@@ -267,6 +271,7 @@ def generate(route, question, profile, body, options):
         # Semantic routing must go through the same atomic quota check as direct matches.
         return Route('mechanism', selected=route.selected, topic=text.topic), None, [], None
     if isinstance(text, feng_shui.Request):
+        options['on_mode']('tianji')
         answer, citations, detail = feng_shui.answer(question, context, on_progress=options.get('on_progress'))
         return Route('feng_shui'), answer, citations, detail
     text, detail = delivery.finish(question, text)
