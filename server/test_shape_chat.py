@@ -161,6 +161,33 @@ class ShapeChatTests(unittest.TestCase):
         self.assertEqual(self.send('别讲命理，只问我一个问题。',shape_context=ANNUAL)['message']['content'],'普通咨询')
         self.assertEqual(self.send('天文学的星图算法是什么？',shape_context=ANNUAL)['message']['content'],'普通咨询')
 
+    def test_map_and_diagram_words_are_not_orbit_pointers(self):
+        with contextlib.closing(storage.conn()) as con, con:
+            con.execute("UPDATE accounts SET profile=NULL WHERE id='two'")
+        self.send(PREFILL, shape_context=DAILY)
+        for q in ('我在地图上找了家店', '地图里收藏的地址怎么整理？', '在地图中找地铁站',
+                  '上一条发的地图上那条线怎么走？', '截图里的字太小了', '流程图中的箭头什么意思？',
+                  '请解释设计图上标的尺寸。', '思维导图里有哪些层次？',
+                  '地图上标的这条线是地铁几号线？', '地图上画的这条线经过哪儿？',
+                  '导航图里用红色标出的那条线什么意思？', '截图中的线为什么是虚线？',
+                  '这条线在地图上代表哪个方向？'):
+            with self.subTest(q=q):
+                self.assertFalse(shape_context.refers_to_history(q))
+                self.assertFalse(shape_context.asks_about_model(q, DAILY))
+                self.assertEqual(self.send(q, owner='two', i=4)['message']['content'], '普通咨询')
+                self.assertEqual(self.send(q, shape_context=DAILY)['message']['content'], '普通咨询')
+        self.assertEqual(self.usage(), 0)
+
+    def test_personal_graph_still_wins_after_an_unrelated_map_reference(self):
+        for q in ('图上这个位置是什么意思？', '请解释图里的颜色。', '我在地图上找了家店。星图上亮的是什么？',
+                  '星图里的那条线表示什么？', '地图上那条线我懂了，星图里的这条线呢？',
+                  '我问的是星图中的这条线而非导航图里的路线', '地图上红色的那条线先不管，图上这个落点怎么读？'):
+            with self.subTest(q=q):
+                self.assertIn('本命落点是火核', self.send(q, shape_context=DAILY)['message']['detail'])
+        self.assertTrue(shape_context.asks_about_model('图中的算法是什么？', DAILY))
+        self.assertIn('没有你刚才看的星图', self.send('我想问星图上亮的是什么？', i=1)['message']['content'])
+        self.assertIn('本命落点是火核', self.send('地图上那家店先不管。上一条引用的星图亮的是什么？')['message']['detail'])
+
     def test_missing_removed_stale_and_cross_account_context(self):
         self.assertIn('没有你刚才看的星图',self.send(QUESTION)['message']['content'])
         self.send(QUESTION,shape_context=ANNUAL)

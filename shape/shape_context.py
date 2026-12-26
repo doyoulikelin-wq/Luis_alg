@@ -140,14 +140,31 @@ _SKIP = re.compile(r'(?:别|不要|不用|不必|先不)(?:再|谈|讲|看|提|�
 
 _HISTORICAL = re.compile(r'(?:上次|刚才|之前).{0,5}那[张幅](?:星图|图)|(?:上(?:一)?(?:条|个|次)|先前|之前|这段对话).{0,11}(?:发|带|附|引|分享|记录).{0,10}(?:图|图卡)|(?:图卡|星图).{0,12}(?:上一条|之前发|之前引用)')
 _DEICTIC = re.compile(r'这(?:个|张|幅|套|条)?(?:图|模型|轨迹|曲线|算法|粒子|落点|箭头)|图[上中里]|[这那]条(?:线|轨)|这个核|它(?:是)?怎么')
+_OTHER_DIAGRAM = re.compile(r'(?:地|截|插|配|拼|草|路线|导航|流程|示意|设计|效果|平面|结构|统计|思维导)图')
+_ORBIT = re.compile(r'命的形状|星图|图卡|生辰核|五行核|[木火土金水]核|本命落点|[分合亮淡]轨')
+
+
+def _shape_references(question):
+    """A pointer such as 这条线 belongs to the diagram named in its own clause."""
+    if not _OTHER_DIAGRAM.search(question):
+        return question
+
+    def visible(match):
+        clause = match[0]
+        rest = _OTHER_DIAGRAM.sub(' ', clause)
+        if rest == clause or _ORBIT.search(rest) or _HISTORICAL.search(rest):
+            return rest
+        return ' '
+
+    return re.sub(r'[^，,。！？!?；;：:\n]+', visible, question)
 
 
 def refers_to_history(question):
-    return bool(_HISTORICAL.search(question))
+    return bool(_HISTORICAL.search(_shape_references(question)))
 
 
 def asks_about_model(question, selected):
-    return bool(selected and (_DEICTIC.search(question) or
+    return bool(selected and (_DEICTIC.search(_shape_references(question)) or
                 selected['mode']=='explicit' and re.fullmatch(r'[请问讲说一下能否可以]*[这其背后]*的?(?:算法|机理|数学原理|底层原理)[呢吗是什怎算样来回事？?。 ]*',question)))
 
 
@@ -168,7 +185,8 @@ def personal_detail(question, selected):
 
 def asks_reading(question, selected=None):
     if _SKIP.search(question): return False
-    if _GRAPH.search(question) or refers_to_history(question) or asks_element_origin(question,selected): return True
+    question = _shape_references(question)
+    if _GRAPH.search(question) or _HISTORICAL.search(question) or asks_element_origin(question,selected): return True
     if selected and selected['screen']=='element' and re.search(r'从哪来|哪里来的|藏干|藏了|藏着|一点.{0,2}没有|怎么.{0,5}没有',question):
         return True
     if selected and _FAVOR.search(question) and re.search(r'所以|代表|说明|是不是缺|难道|这一点',question):

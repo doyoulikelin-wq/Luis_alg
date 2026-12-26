@@ -31,8 +31,15 @@ def day_comparison(result):
         src, dst = row['source'], row['receiver']
         parts.append(f"以{dst}日主{stems[dst]}看{src}日干{stems[src]}，是{row['day_role']}")
     line = '。反过来，'.join(parts) + '。'
-    if result.get('samples'):
-        line += f"时柱未齐，另按{result['samples']}种时柱组合看变化。"
+    missing = result.get('missing_hours')
+    if missing and (samples := result.get('samples')):
+        if result.get('zi_mode') == 'split-zi' and samples == 13 ** len(missing):
+            line += f'{missing[0]}时辰不详。' if len(missing) == 1 else '两人时辰不详。'
+            line += '固定三柱，十二时辰中子时分早晚，'
+            line += '共' if len(missing) == 1 else '每人13种，两两搭配共'
+        else:
+            line += '时辰不详，本次共比较了'
+        line += f'{samples}种时柱组合。仅供对照，不代表概率，也不能确定时辰。'
     return line
 
 

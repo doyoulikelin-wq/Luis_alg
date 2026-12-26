@@ -20,6 +20,8 @@ def _request(people, scene):
     for side, person in zip(_IDS, people):
         if not isinstance(person, dict):
             raise ValueError(f'{side}资料格式有误')
+        if 'birth' in person or person.get('profile') is True:
+            raise ValueError(f'{side}请先选定一种排盘方式，只传排好的干支')
         p = person.get('pillars')
         if not isinstance(p, (tuple, list)) or len(p) not in (3, 4, 9):
             raise ValueError(f'{side}需提供三柱、四柱或九槽')
@@ -35,8 +37,9 @@ def _request(people, scene):
         if gender not in ('male', 'female', 'unknown'):
             raise ValueError(f'{side}性别标记有误')
         rows.append(dict(id=side, gender=gender, pillars=p))
-    if (len(rows[0]['pillars']) == 9) != (len(rows[1]['pillars']) == 9):
-        raise ValueError('两人须同时提供流盘或同时只看本命')
+    # Luck cycles are personal. The four observation pillars share one clock.
+    if rows[0]['pillars'][5:] != rows[1]['pillars'][5:]:
+        raise ValueError('两人须使用同一时点的流年、流月、流日、流时，或同时只看本命')
     return dict(scene=scene, people=rows, zi_mode='split-zi')
 
 
@@ -50,14 +53,24 @@ def pair_evidence(people, scene='general'):
         result = subprocess.run(
             [sys.executable, '-I', '-B', '-X', 'utf8', str(Path(__file__).resolve()), str(root)],
             input=json.dumps(request).encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env={}, timeout=15)
+            env={}, timeout=15, check=True)
+        answer = json.loads(result.stdout)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError('双人匹配计算超时') from exc
-    if result.returncode:
-        raise RuntimeError('双人匹配算核运行失败，请检查版本与依赖')
-    answer = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise RuntimeError('双人匹配算核运行失败，请检查版本与依赖') from exc
+    if not isinstance(answer, dict):
+        raise RuntimeError('双人匹配结果不完整')
     if 'error' in answer:
         raise ValueError(answer['error'])
+    # Do not bind names to a partial or reordered response.
+    directions = answer.get('directions')
+    if (answer.get('people') != request['people'] or not isinstance(directions, list)
+            or len(directions) != 2
+            or any(not isinstance(d, dict) or not d.get('day_role')
+                   or (d.get('source'), d.get('receiver')) != expected
+                   for d, expected in zip(directions, (_IDS, _IDS[::-1])))):
+        raise RuntimeError('双人匹配结果与双方资料不符')
     for row, original in zip(answer['people'], people):
         row['name'] = original.get('name') or row['id']
     return answer
@@ -164,7 +177,9 @@ def _compute(req, root):
                                   fit_range=pair['ranges'][b['id']])
                              for a, b in (rows, rows[::-1])]
         edges = _known_relations(rows)
-        limits.append('只列已知柱。缺时按早晚子时分列，区间为各时柱组合的范围，不取平均，不赋概率。')
+        limits.append('只列已知柱。固定所给三柱，早晚子时分列，每位缺时者枚举13种时柱，不取平均，不赋概率。'
+                      'fit_range为各受方单独的范围，端点可能来自不同组合。比较双方必须用同一组时柱，'
+                      '不能拼接各自最优值。此处未按生日重排，不覆盖日期未知、交节或民用23点换日的全部情况。')
     else:
         out['directions'] = [_direction(d) for d in pair['directions']]
         edges = pair['relations']

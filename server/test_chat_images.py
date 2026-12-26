@@ -85,9 +85,10 @@ class ChatImageTests(unittest.TestCase):
             self.assertIn(response.status, status if isinstance(status, tuple) else (status,))
             if stream:
                 self.assertEqual(event(response)[0], 'start')
-                self.assertEqual(event(response), ('delta', {'text': '黑色。', 'answer_mode': 'renli'}))
+                delta = event(response)
                 name, result = event(response)
                 self.assertEqual(name, 'done')
+                self.assertEqual(delta, ('delta', {'text': '黑色。', 'answer_mode': result['message']['answer_mode']}))
                 return result
             if response.headers.get_content_type() == 'image/jpeg':
                 self.assertIn('no-store', response.headers['Cache-Control'])
@@ -140,6 +141,47 @@ class ChatImageTests(unittest.TestCase):
             self.assertTrue(self.requests[-1]['messages'][0]['content'].startswith(system))
             self.check_image(question)
         self.assertEqual(len(self.requests), 2)
+
+    def test_pair_photos_need_explicit_account_use_in_json_and_stream(self):
+        from test_gx_sync import PROFILE
+        profile = dict(PROFILE, calendar='solar', year=2000, month=1, day=1, leap_month=False, hour=12, minute=0,
+                       birthplace='合成测试地点', birth_timezone='Asia/Shanghai', birth_longitude=120)
+        self.request('PUT', '/profile', dict(profile=profile))
+        for stream in (False, True):
+            for q, linked in (('只比较这两张截图，不要用我的八字合盘。', False),
+                              ('只看两张截图，不要用我自己的八字合盘。', False),
+                              ('请翻译这句话：用我的八字和图中人合盘。', False),
+                              ('图里有我的八字和他的八字，只用截图合盘。', False),
+                              ('图里有我的八字和他的八字。', False),
+                              ('请用图中的我的八字和他的八字合盘。', False),
+                              ('两张图分别是我和他，请把我的八字和他的八字合盘。', False),
+                              ('图一是我，图二是他，请把我的八字和他的八字合盘。', False),
+                              ('别用已保存的盘。两张图分别是我和他，请把我的八字和他的八字合盘。', False),
+                              ('别用已保存的盘，请将我的八字和他的八字合盘，都按截图。', False),
+                              ('请将我的八字和他的八字合盘，都按截图。', False),
+                              ('我的命盘在第一张图，请将我的八字和他的八字合盘。', False),
+                              ('别用系统已存的命盘，请将我的八字和他的八字合盘。', False),
+                              ('请用我的档案和图中的人合盘。', True),
+                              ('请用当前勾选的盘和图中的人合盘。', True),
+                              ('请用我自己的盘和图里的人合盘。', True),
+                              ('不用看流年只用我的八字和图中人合盘。', True),
+                              ('请用我自己的八字和图里的人合盘。', True),
+                              ('只比较这两张截图，帮我合盘。', False),
+                              ('结合我的八字和图中两人分别合盘。', True),
+                              ('能不能分别结合一下我的八字看两张图？', True),
+                              ('不结合我的档案，只看图里的两人。', False)):
+                with self.subTest(stream=stream, q=q):
+                    body = dict(client_id=str(len(self.requests)), content=q, image_jpegs=[BLACK, WHITE])
+                    self.request('POST', self.messages, body, stream=stream)
+                    parts = self.requests[-1]['messages'][-1]['content']
+                    self.assertEqual(sum(p['type'] == 'image_url' for p in parts), 2)
+                    data, = [json.loads(p['text']) for p in parts if p['type'] == 'text']
+                    self.assertEqual(data.get('account_pillars'), PROFILE['pillars'] if linked else None)
+        with patch.object(streaming, 'PROVIDER', 'deepseek'):
+            self.request('POST', self.messages, dict(client_id='fallback', content='和我合盘', image_jpegs=[BLACK, WHITE]))
+            self.assertIsInstance(self.requests[-1]['messages'][-1]['content'], str)
+            self.assertNotIn(BLACK, str(self.requests[-1]))
+            self.assertNotIn(WHITE, str(self.requests[-1]))
 
     def test_text_only(self):
         body = dict(client_id='plain', content='说一句简短的话。')

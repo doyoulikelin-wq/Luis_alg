@@ -414,6 +414,22 @@ def _timed(e, content, history):
     return False
 
 
+def _pair_scope(content, history):
+    """A layer restriction applies to both the reported values and the writer's evidence."""
+    for text in (content, *(r['user'] for r in reversed(history[-2:]))):
+        scope = None
+        for match in re.finditer(r'(?:只看|仅看|仅限|回到|改为)(?:该|这个|当前)?(本命|原局|时点|流盘|流层|此刻)', text):
+            if re.search(r'(?:不|不是|不要|并非|别)$', text[:match.start()]):
+                scope = 'both'
+            else:
+                scope = 'natal' if match[1] in ('本命', '原局') else 'timed'
+        if scope:
+            return scope
+        if _TIME.search(text) or re.search('本命|原局', text):
+            break
+    return None
+
+
 def _writer_evidence(e, content, history):
     """Keep the full calculation in the archive, select only pertinent layers for the writer."""
     facts = {k:v for k,v in e.items() if k not in ('display','charts')}
@@ -422,6 +438,9 @@ def _writer_evidence(e, content, history):
     compare = _COMPARISON.search(content)
     timed = bool(_timed(e, content, history) or ('pair' in e and compare)
                  or re.search('总结|分歧|共识',content) and any(_TIME.search(r['user']) for r in history))
+    scope = _pair_scope(content, history) if 'pair' in e else None
+    if scope:
+        timed = scope != 'natal'
     measure = _MEASURE.search(content) or (history and _MEASURE.search(recent)
                                            and re.search('哪一|判词|撤|复算|复核|分数|共识|总结',content))
     if e['target_day'] or any(c['calendar'] for c in e['charts']):
@@ -457,10 +476,13 @@ def _writer_evidence(e, content, history):
     for name in ('pair','pair_at'):
         if name not in facts:
             continue
-        keep = {'perspective','source','receiver','day_role','source_pillars','supply'}
-        if compare:
+        keep = {'perspective','source','receiver','day_role','source_pillars'}
+        selected = name != 'pair' or scope != 'timed'
+        if selected:
+            keep.add('supply')
+        if selected and compare:
             keep.update(('delta','rotation','fit','label','fit_range','sensitivity','specificity','relay_flip'))
-        if re.search('贡献|分量|分解|回传|信号',content):
+        if selected and re.search('贡献|分量|分解|回传|信号',content):
             keep.update(('by_pillar','receiver_signals'))
         rows = [{k:v for k,v in row.items() if k in keep} for row in facts[name]['directions']]
         facts[name] = dict(facts[name],directions=rows)
@@ -522,7 +544,7 @@ def _measure_opening(e, content, history=()):
     return ''
 
 
-def _pair_opening(e, content, first):
+def _pair_opening(e, content, first, history=()):
     pair = e['pair']
     line = pair['day_comparison'] if first or re.search('双向日干|日主|日干|互看|谁对谁',content) else ''
     if first and re.search('合.{0,6}冲|冲.{0,6}合|合冲|冲合',content):
@@ -538,6 +560,9 @@ def _pair_opening(e, content, first):
             return line
         timed = e['clock'].get('specified') or _TIME.search(content)
         natal = re.search('本命|原局',content)
+        scope = _pair_scope(content, history)
+        if scope:
+            timed, natal = scope != 'natal', scope != 'timed'
         sections = []
         for label,view in [('本命',pair if natal or not timed else None),
                            ('该时点',e.get('pair_at') if timed or not natal else None)]:
@@ -634,7 +659,7 @@ def answer(people, mode, scene, content, history, at, zone):
                'question': content}
     opening = '' if independent else _measure_opening(e,content,history)
     if mode == 'pair' and not independent:
-        opening = _pair_opening(e,content,not history)
+        opening = _pair_opening(e,content,not history,history)
     if (not independent and e['clock'].get('specified')
             and re.search('排到|排出|流时|时柱|四柱|推时',content)):
         pillars = e['clock']['pillars']

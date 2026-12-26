@@ -3,7 +3,7 @@ import unittest
 from copy import deepcopy
 from unittest.mock import patch
 import advisory as chat
-from advisory_prompts import RENLI, PROFESSIONAL, JSON_REPLY, TEXT_REPLY
+from advisory_prompts import RENLI, RENLI_CHAT, PROFESSIONAL, JSON_REPLY, TEXT_REPLY
 import streaming
 from storage import Fault
 
@@ -19,6 +19,319 @@ def upstream(parts):
 
 
 class AppVoiceTests(unittest.TestCase):
+    def test_identical_news_can_mean_different_things_in_different_threads(self):
+        question = '今天领到门卡了，照片里我还眨着眼。'
+        for prior in ('四年前只敢在剧团门口看，今年终于考进去了。',
+                      '这批工作照我给大家拍，目标是零废片。'):
+            memory = {'current_thread':[record('user', prior), record('assistant', '后来呢？')]}
+            with (self.subTest(prior=prior),
+                  patch.object(chat, 'model_json', return_value={'route':'chat'}),
+                  patch.object(streaming, 'model_text', side_effect=upstream(['示例'])) as writer):
+                chat.answer(question, memory, None, None, on_delta=lambda _:None, on_mode=lambda _:None)
+                writer.assert_called_once()
+                system, data, *_ = writer.call_args.args
+                self.assertEqual(system, RENLI_CHAT + TEXT_REPLY)
+                self.assertEqual((data['memory'], data['question']), (memory, question))
+                self.assertNotIn(prior, system)
+
+    def test_a_feeling_word_does_not_force_listening_over_a_request(self):
+        # The same practical task can include the speaker's or somebody else's feelings.
+        # The writer must see the difference in the question, not a competing system task.
+        preference = {'confirmed': '平时想有人听我说完。'}
+        instructions = set()
+        for topic in ('朋友说项目取消了', '朋友抱怨项目取消了', '我很难过，朋友的项目取消了'):
+            question = topic + '，我怎么安慰她？给两个做法。'
+            with (self.subTest(topic=topic),
+                  patch.object(chat, 'model_json', return_value={'route':'chat'}),
+                  patch.object(streaming, 'model_text', side_effect=upstream(['两个做法。'])) as writer):
+                chat.answer(question, {'current_thread':[]}, None, None, on_delta=lambda _:None,
+                            on_mode=lambda _:None, companion=lambda _:preference)
+                writer.assert_called_once()
+                system, data, *_ = writer.call_args.args
+                self.assertEqual(data['question'], question)
+                self.assertEqual(data['companion_preferences'], preference)
+                self.assertNotIn(preference['confirmed'], system)
+                instructions.add(system)
+        self.assertEqual(len(instructions), 1)
+
+    def test_message_for_somebody_else_after_a_correction_keeps_the_requested_words(self):
+        memory = {'current_thread':[record('user', '姐姐给我推荐了这个班。'),
+                                    record('assistant', '她也想去吗？')]}
+        question = '是我报名。替我给老师写一句确认，原样保留“先问一下周三还有没有位置”。'
+        parts = ['老师好，我想报名，', '先问一下周三还有没有位置。']
+        visible = []
+        with (patch.object(chat, 'model_json', return_value={'route':'chat','chart_request':'text_task'}),
+              patch.object(streaming, 'model_text', side_effect=upstream(parts)) as writer):
+            result = chat.answer(question, memory, {'birthplace':'北京'}, None, on_delta=visible.append,
+                                 on_mode=lambda _:None, companion=self.fail, previous_mode='tianji')
+        writer.assert_called_once()
+        system, data, *_ = writer.call_args.args
+        self.assertTrue(system.startswith(RENLI))
+        self.assertTrue(data['text_task'])
+        self.assertEqual((data['question'], data['memory']), (question, memory))
+        self.assertNotIn('saved_profile', data)
+        self.assertEqual((visible, result), (parts, (''.join(parts), [])))
+
+    def test_ordinary_requests_keep_their_facts_even_if_the_router_only_says_chat(self):
+        invitation = record('user', '邻居约我替他带一周的狗，我只能去一次。')
+        budget = record('user', '16份点心，预算90元。蛋挞4元，蛋糕7元，两种都要。')
+        supplies = record('user', '两组各14人，胶棒一盒12支，只能领整盒。')
+        for prior, question, hint in [
+                (invitation, '癸癸，这事儿我到底怎么跟邻居开口才好？', '不补时间、期限、理由或承诺'),
+                (invitation, '一条回信怎么写比较合适？', '不替别人表态'),
+                (record('user', '帮我们合盘。'), '他说“要不试试合盘”，怎么回绝好？', '只用给定事实'),
+                (budget, '要尽量多买蛋糕，能帮我配一下两种各要几份吗？', '每份差价'),
+                (supplies, '那两组各要几盒？', '首句只给可行结论'),
+                (supplies, '再多来三个人，还够不够？', '首句只给可行结论'),
+                (invitation, '27根彩绳分给五组，怎么分？', '首句只给可行结论'),
+                (budget, '蛋糕要是占一半，另付8元运费，这点钱还差多少？', '无解或缺条件就直说'),
+                (budget, '刚才的预算改成70元，两样各8份，合起来够不够？', '逐一核对全部限制')]:
+            memory = {'current_thread':[prior, record('assistant', '知道了。')]}
+            with (self.subTest(question=question),
+                  patch.object(chat, 'model_json', return_value={'route':'chat'}),
+                  patch.object(streaming, 'model_text', side_effect=upstream(['示例'])) as writer):
+                chat.answer(question, memory, None, None, on_delta=lambda _:None, on_mode=lambda _:None)
+                writer.assert_called_once()
+                system, data, *_ = writer.call_args.args
+                self.assertTrue(system.startswith(RENLI_CHAT))
+                self.assertEqual(system.count(hint), 1)
+                self.assertNotIn('按八字', system)
+                self.assertFalse(data.get('text_task'))
+                self.assertEqual((data['memory'], data['question']), (memory, question))
+
+    def test_only_an_active_optimization_goal_replaces_the_first_sentence_rule(self):
+        # 18 portions, 128 total, fee 9: the 29 left after 18 cheap items buys
+        # nine upgrades at 3 each. A tenth would cost 129 in total.
+        choices = '128元买18份，贝果5元，酥饼8元，另收9元配送费。'
+        for prior, question, optimize in [
+                (choices + '酥饼尽量多。', '两种各要几份？', True),
+                ('展览要32张卡片，8张一包11元，5张一包8元。', '两种各买几包最划算？', True),
+                (choices, '两种各要几份？尽量少写几句。', False),
+                (choices + '酥饼尽量多。', '换个话题，午饭25元，12元一份，买两份行吗？', False)]:
+            with (self.subTest(question=question),
+                  patch.object(chat, 'model_json', side_effect=[{'route':'chat'}, {'answer':'示例'}]) as model):
+                chat.answer(question, {'current_thread':[record('user', prior)]}, None, None, on_mode=lambda _:None)
+                system = model.call_args.args[0]
+                self.assertEqual('每份差价' in system, optimize)
+                self.assertEqual('仅当总量固定、两档中要多选高价项时' in system, optimize)
+                self.assertEqual('首句只给可行结论' in system, not optimize)
+
+    def test_a_brief_decline_keeps_only_the_requested_alternative(self):
+        history = [record('user', '我不方便代收快递，想让他去问问前台。')]
+        for question, refusal in [('帮忙拟一句就行。', True),
+                                  ('这张图前面配句啥？', True),
+                                  ('后头搭一句怎么写？', True),
+                                  ('替我写一句婉拒，再建议对方问一下门店。', True),
+                                  ('我不接这单，帮我回一句，不要提供替代去处。', True),
+                                  ('不发内部文档，但公开链接可以发，给这张图配文。', True),
+                                  ('帮我拟一句，我不留手机号，可以用工作邮箱。', True),
+                                  ('我没法替室友跑腿，但愿意整理资料。帮我回句话。', True),
+                                  ('帮我回一句谢谢她。', False),
+                                  ('接着演，我不想参加，但可以把车借给你。', False),
+                                  ('他婉拒了我，让我去问总台，帮我回一句谢谢。', False)]:
+            for route in ({'route':'chat'}, {'route':'chat', 'chart_request':'text_task'}):
+                with (self.subTest(question=question, route=route),
+                      patch.object(chat, 'model_json', return_value=route.copy()),
+                      patch.object(streaming, 'model_text', side_effect=upstream(['示例'])) as writer):
+                    chat.answer(question, {'current_thread':history}, None, None,
+                                on_delta=lambda _:None, on_mode=lambda _:None)
+                    writer.assert_called_once()
+                    system, data, *_ = writer.call_args.args
+                    self.assertEqual('仅当用户给出或要求另一种选择时' in system, refusal)
+                    self.assertNotIn('建议先问', system)
+                    self.assertEqual(data['question'], question)
+
+    def test_mentions_and_other_speakers_do_not_create_an_assignment(self):
+        budget = record('user', '矿泉水25元一箱，果茶48元一箱，最多花100元。')
+        for question, rows in [
+                ('她问我果茶买几箱，没等我说话就下单了。', [budget]),
+                ('你还记得她当时怎么回复我的吗？', []),
+                ('同事发来一句“这条我咋回她”，我没理。', []),
+                ('下班这么晚，我现在到底怎么回家？', [budget]),
+                ('我在写一本书，每天写两小时够不够？', []),
+                ('刚接到一份工作，提前20分钟报到够不够？', [budget]),
+                ('今天拍了三张照片，每张修10分钟够不够？', []),
+                ('坐车要40分钟，我提前一小时出门够不够？', []),
+                ('烤箱调到180度够不够？', [budget]),
+                ('成年人最少要睡几小时？', [budget]),
+                ('每天至少练8分钟，最后一周怎么分配？', [budget]),
+                ('那还够不够？', [record('user', '走到会场需要35分钟，我留了45分钟。')]),
+                ('我等了50分钟了，听我说，够不够？', [budget]),
+                ('刚买几张贴纸就花了25块，真心疼。', []),
+                ('我不想搬家，又不想通勤，怎么选都是亏。', [budget]),
+                ('那两种各要几份？', [dict(budget, is_current=False), record('assistant', budget['content'])])]:
+            with (self.subTest(question=question),
+                  patch.object(chat, 'model_json', side_effect=[{'route':'chat'}, {'answer':'示例'}]) as model):
+                chat.answer(question, {'current_thread':rows}, None, None, on_mode=lambda _:None)
+                self.assertEqual(model.call_args.args[0], RENLI_CHAT + JSON_REPLY)
+
+    @patch.object(streaming, 'PROVIDER', 'openai')
+    def test_low_reasoning_is_reserved_for_constrained_choices_in_ordinary_chat(self):
+        order = record('user', '128元买18份，贝果5元，酥饼8元，邮费9元。酥饼尽量多。')
+        capacity = record('user', '总容量42格，甲每份7格，乙每份4格，两类至少各两份。甲尽量多。')
+        split = record('user', '要配16个，甲每个7，乙每个11。乙尽量多。')
+        prices = record('user', '大包9根收17，小包5根收11，至少凑到37根。')
+        for question, rows, optimize in [
+                ('预算一百元，两款每份五元或八元，要十五份，贵的最多能买几份？', [], True),
+                ('总容量50格，三种包装各占6、8、13格，每种至少一件。怎么组合能尽量多装？', [], True),
+                ('预算改成一百二十元，两种各买多少？', [order], True),
+                ('我就一百三十块，两样拿多少？合起来多少钱？', [split], True),
+                ('预算改为130，配送加4，还是按130算，哪种拿多少？', [split], True),
+                ('哪种拿多少？', [order], True),
+                ('哪样要几份？', [order], True),
+                ('总额128元，配送费9元，哪类单价更低？', [order], True),
+                ('哪种运动适合初学者？', [order], False),
+                ('哪样更适合面试穿？', [order], False),
+                ('哪类小说读起来轻松？', [order], False),
+                ('一共怎么花最少？', [prices], True),
+                ('一共花多少？', [prices], False),
+                ('两样拿多少？费用呢？', [dict(split, is_current=False)], False),
+                ('那配送费收十二元呢？', [order], True),
+                ('总容量变成三十八格呢？', [capacity], True),
+                ('那两种各买几份？', [dict(order, is_current=False), record('assistant', order['content'])], False),
+                ('那配送费收十二元呢？', [order, record('user', '换个话题。')], False),
+                ('上午和下午各练几分钟？', [order], False),
+                ('哪种组合最划算？', [], False),
+                ('要5份和8份，单价6元和9元，合计多少钱？尽量少说几句。', [], False),
+                ('预算100元，8元一份，最多能买几份？', [], False)]:
+            with self.subTest(question=question, optimize=optimize):
+                data = dict(route='chat', answer_mode='renli', question=question, memory={'archive':rows})
+                before = deepcopy(data)
+                request = streaming.chat_request('writer', data, 'answer')
+                expected = (streaming.SOL, 'low') if optimize else ('gpt-6.1-terra', 'none')
+                self.assertEqual((request['model'], request['reasoning_effort']), expected)
+                self.assertEqual(data, before)
+
+    def test_pair_context_follows_the_users_across_partial_birth_details(self):
+        history = [record('user', '想给两位队友合盘，生日都有。'),
+                   record('assistant', '他们的时间呢？'),
+                   record('user', '一个有出生记录，另一个的中午十二点是我估填的。'),
+                   record('assistant', '那就用十二点看宫位。')]
+        for question, rows in [('合盘要给哪些信息？', []), ('这样算靠谱吗？', history),
+                               ('告诉我合盘需要哪些资料。', []),
+                               ('他说不知道具体时辰，我俩合盘该怎么填？', []),
+                               ('我想问我和对象合盘需要哪些资料？', []),
+                               ('他说不知道具体时辰，我想问我俩合盘该怎么填？', []),
+                               ('时间是随便填的，家里也没人记得了。', history),
+                               ('对方的出生时间是估的，还能看吗？',
+                                [record('user', '请问我和对象合盘怎么填？')]),
+                               ('还差哪些资料？', history), ('那另一位呢？', history),
+                               ('那还能看吗？', history + [record('user', '她只知道是早上，八点是估的。')]),
+                               ('我们想了解合盘，不用看风水。', []),
+                               ('只想了解西洋占星合盘的方法。', history)]:
+            with (self.subTest(question=question),
+                  patch.object(chat, 'model_json', return_value={'route':'chat','chart_request':'other'}),
+                  patch.object(streaming, 'model_text', side_effect=upstream(['示例'])) as writer):
+                chat.answer(question, {'current_thread':rows}, {'birthplace':'北京'}, None,
+                            on_delta=lambda _:None, on_mode=lambda _:None, companion=self.fail)
+                writer.assert_called_once()
+                system, data, *_ = writer.call_args.args
+                self.assertTrue(system.startswith(RENLI))
+                self.assertIn('指定的体系', system)
+                self.assertIn('按八字', system)
+                self.assertIn('估填', system)
+                self.assertNotIn('十二点', system)
+                self.assertEqual((data['question'], data['memory']['current_thread']), (question, rows))
+                self.assertNotIn('saved_profile', data)
+
+    def test_joint_request_continues_across_missing_time_boundary_and_score(self):
+        rows = []
+        for question in ('我和朋友想合盘。', '第二个人还要填哪些资料？', '她的时辰没有记录。',
+                         '可能在两个时辰交界，怎么分？', '图里标的76分是成功概率吗？'):
+            with (self.subTest(question=question),
+                  patch.object(chat, 'model_json', return_value={'route':'chat','chart_request':'other'}),
+                  patch.object(streaming, 'model_text', side_effect=upstream(['示例'])) as writer):
+                chat.answer(question, {'current_thread':rows}, None, None,
+                            on_mode=lambda _:None, on_delta=lambda _:None)
+                writer.assert_called_once()
+                system, data, *_ = writer.call_args.args
+                self.assertEqual(data['memory']['current_thread'], rows)
+                self.assertIn('按八字', system)
+                self.assertIn('必要缺项', system)
+                self.assertIn('未知', system)
+                self.assertIn('占位', system)
+                self.assertIn('分开核对', system)
+                self.assertIn('样本', system)
+                self.assertNotIn('76', system)
+            rows += [record('user', question), record('assistant', '示例')]
+
+    def test_conversational_pair_request_keeps_birth_date_questions_in_scope(self):
+        for start, question in [('我们想合个盘。', '那我得去问她的生日吗？'),
+                                ('能给两个人合一下盘吗？', '能拿我自己的八字推算他的生日吗？'),
+                                ('想给我俩合个盘。', '他的生日我还不知道。')]:
+            history = [record('user', start), record('assistant', '你们已经有什么资料？')]
+            with (self.subTest(question=question),
+                  patch.object(chat, 'model_json', return_value={'route':'chat','chart_request':'other'}),
+                  patch.object(streaming, 'model_text', side_effect=upstream(['示例'])) as writer):
+                chat.answer(question, {'current_thread':history}, None, None,
+                            on_mode=lambda _:None, on_delta=lambda _:None)
+                writer.assert_called_once()
+                system, data, *_ = writer.call_args.args
+                self.assertIn('不能从一人的八字推出另一人的生日', system)
+                self.assertEqual(data['memory']['current_thread'], history)
+                self.assertEqual(data['question'], question)
+
+    def test_image_score_has_evidence_guidance_without_an_unsolicited_reading(self):
+        import chat_images
+        from test_chat_images import WHITE
+        with patch.object(streaming, 'model_text', side_effect=upstream(['示例'])) as writer:
+            chat_images.answer('上面的评分能说明成功率吗？', [WHITE], {}, None, None,
+                               lambda _:None, answer_mode='renli')
+        writer.assert_called_once()
+        system = writer.call_args.args[0]
+        self.assertIn('样本', system)
+        self.assertIn('概率', system)
+        self.assertNotIn('按八字', system)
+
+    def test_pair_hint_does_not_come_from_other_threads_assistant_or_cancelled_tasks(self):
+        pair = record('user', '帮我们合盘。')
+        stop = record('user', '先别合盘了，聊点别的。')
+        for question, rows in [
+                ('还差什么？', [dict(pair, is_current=False), record('assistant', '你要合盘吗？')]),
+                ('我买到票了！', [pair, stop]),
+                ('不用合盘了，陪我聊会儿。', [pair]),
+                ('先别谈命盘，听我说就好。', [pair]),
+                ('不要算了，先停一下。', [pair]),
+                ('家里还剩半棵白菜，晚上做什么好？', [pair]),
+                ('他连我生日都忘了，真烦。', [pair]),
+                ('不知道生日礼物挑什么。', [pair]),
+                ('我去问她怎么过生日吧。', [pair]),
+                ('不知道生日祝福怎么说。', [pair]),
+                ('我问的是星盘，得给出生时间吗？', [pair]),
+                ('先不用给他们合一下盘了。', [pair]),
+                ('要去问他生日吗？', [record('user', '她说想合个盘。')]),
+                ('要去问他生日吗？', [record('user', '帮我结合盘面解释一下日主。')]),
+                ('他问我合盘需要哪些资料，我想婉拒。', []),
+                ('同事刚问我和对象合盘需要哪些资料。', []),
+                ('他想问我合盘的事，我想婉拒。', [pair]),
+                ('八字里什么是日主？', [pair]),
+                ('图上说再等15分钟，我们来得及吗？', [pair]),
+                ('这回英语考了86分！', [pair]),
+                ('两个人出差也要补票？', [pair]),
+                ('对方的信息我都懒得回了。', [pair]),
+                ('她的时辰没记载。', [record('user', '我朋友想合盘。')]),
+                ('图里的匹配分是什么意思？', [pair, stop]),
+                ('然后呢？', [pair, record('user', '我今晚打算煮面。')]),
+                ('还缺什么？', [pair, record('user', '这事先停一下。')]),
+                ('那另一位呢？', [record('user', '同事跟我说朋友想去合盘。')]),
+                ('你猜后来怎么了？', [pair, record('user', '不看八字了，说说我今天遇到的事。')]),
+                ('这个词什么意思？', [record('user', '翻译这句：你会合盘吗？')])]:
+            with (self.subTest(question=question),
+                  patch.object(chat, 'model_json', side_effect=[{'route':'chat'}, {'answer':'示例'}]) as model):
+                chat.answer(question, {'archive':rows}, None, None, on_mode=lambda _:None)
+                self.assertEqual(model.call_args.args[0], RENLI_CHAT + JSON_REPLY)
+
+    def test_ordinary_writer_drops_known_pair_on_exit_and_stays_out(self):
+        # Isolate the ordinary writer from the separate two-chart calculator.
+        pair = record('user', '合盘。甲方壬子 癸卯 甲寅 丙寅，乙方辛酉 丁酉 乙卯 丁亥。')
+        stop = record('user', '现在不合盘了，咱们说点别的。')
+        for question, rows in [(stop['content'], [pair]), ('还差哪些资料？', [pair, stop])]:
+            with (self.subTest(question=question),
+                  patch.object(chat, 'model_json', side_effect=[{'route':'chat'}, {'answer':'示例'}]) as model):
+                chat.answer(question, {'current_thread':rows}, None, None, ordinary=True,
+                            previous_mode='tianji', on_mode=lambda _:None)
+                self.assertEqual(model.call_args.args[0], RENLI_CHAT + JSON_REPLY)
+
     def test_current_turn_correction_and_memory_reach_the_writer_once(self):
         question = '怕吵的是我妹，我喜欢热闹。'
         archive = [record('user', '我妹妹不喜欢去音乐节。', current=False),
@@ -35,7 +348,7 @@ class AppVoiceTests(unittest.TestCase):
         writer.assert_called_once()
         self.assertEqual((modes, seen, result), (['renli'], parts, (''.join(parts), [])))
         system, data, *_ = writer.call_args.args
-        self.assertTrue(system.startswith(RENLI))
+        self.assertTrue(system.startswith(RENLI_CHAT))
         self.assertIn('重复的铺垫词', system)
         self.assertIn('连问两轮', system)
         self.assertNotIn('河边', system)
@@ -67,11 +380,12 @@ class AppVoiceTests(unittest.TestCase):
         with patch.object(chat, 'model_json', side_effect=[{'route':'chat'}, {'answer':text}]) as model:
             answer = chat.answer('汤怎么调味？', {'archive':archive}, None, None, on_mode=lambda _:None)
         self.assertEqual([call.args[2] for call in model.call_args_list], ['routing','answer'])
-        self.assertEqual(model.call_args.args[0], RENLI + JSON_REPLY)
+        self.assertEqual(model.call_args.args[0], RENLI_CHAT + JSON_REPLY)
         self.assertEqual(answer, (text, []))
 
     def test_ongoing_translation_keeps_target_and_quoted_question(self):
-        memory = {'current_thread':[record('user','接下来都翻译成英文，只要译文。'),
+        memory = {'current_thread':[record('user','我想合盘。'),
+                                    record('user','接下来都翻译成英文，只要译文。'),
                                     record('assistant','Shall we go?'), record('assistant','Where to?')]}
         route = {'route':'chat', 'chart_request':'text_task', 'delivery_language':'en'}
         modes = []
@@ -84,6 +398,7 @@ class AppVoiceTests(unittest.TestCase):
         self.assertIn(RENLI, system)
         self.assertIn('BCP 47）为 en', system)
         self.assertNotIn('连问两轮', system)
+        self.assertNotIn('合盘', system)
         self.assertNotIn('saved_profile', data)
         self.assertEqual(data['question'], '我的八字是什么？')
 

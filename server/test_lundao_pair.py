@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -15,6 +16,18 @@ def people():
 
 
 class Boundary(unittest.TestCase):
+    def test_hour_explanation_requires_matching_rule_and_actual_sample_count(self):
+        a, b = people()
+        a['pillars'].pop()
+        for mode, count in (('split-zi', 12), ('other', 13)):
+            line = dao_compute.day_comparison(dict(
+                people=[a, b], missing_hours=['甲方'], zi_mode=mode, samples=count,
+                directions=[dict(source=src, receiver=dst, day_role='劫财')
+                            for src, dst in [('甲方', '乙方'), ('乙方', '甲方')]]))
+            self.assertIn(f'{count}种时柱组合', line)
+            self.assertNotIn('子时', line)
+            self.assertIn('不代表概率', line)
+
     def test_half_requires_cross_chart_center_and_incomplete_natal_trio(self):
         def notes(a, b):
             return dao_compute._cross_half({'甲方': a.split(), '乙方': b.split()})
@@ -73,12 +86,154 @@ class Boundary(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             pair_evidence(people())
 
+    def test_reject_mixed_source_and_different_observation(self):
+        a, b = people()
+        for other in (dict(b, birth={}), dict(b, profile=True)):
+            with self.assertRaises(ValueError):
+                pair_evidence([a, other])
+        a['pillars'] += [None, '丙午', '庚子', '己未', '甲子']
+        b['pillars'] += ['甲寅', '丙午', '庚子', '己未', '乙丑']
+        with self.assertRaises(ValueError):
+            pair_evidence([a, b])
+
+    @patch('lundao_pair.Path.is_file', return_value=True)
+    @patch('lundao_pair.subprocess.run')
+    def test_failed_worker_is_never_treated_as_bad_user_input_or_a_reading(self, run, installed):
+        for error in (subprocess.TimeoutExpired('worker', 15), OSError('unavailable')):
+            run.side_effect = error
+            with self.assertRaises(RuntimeError):
+                pair_evidence(people())
+        run.side_effect = None
+        for response in (b'{', b'{}', b'null', b'{"people": [], "directions": []}'):
+            run.return_value = subprocess.CompletedProcess([], 0, response)
+            with self.assertRaises(RuntimeError):
+                pair_evidence(people())
+
 
 ROOT = Path(os.environ.get('GUIGUI_RELATIONS_ROOT', '/opt/example-app/relations'))
 
 
 @unittest.skipUnless((ROOT / 'matching/study.py').exists(), '必须单独安装双人算核')
 class Integration(unittest.TestCase):
+    def test_app_and_regular_lab_bind_the_same_two_people_before_writing(self):
+        import advisory
+        import lab_store
+        from test_feng_shui import FengShuiTests
+
+        fixture = FengShuiTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        sid = lab_store.create_session(fixture.db, 'a')['session']['id']
+        lab_store.update_chart(fixture.db, 'a', sid, dict(
+            pillars=dict(year='甲子', month='癸酉', day='戊辰', hour='戊午')))
+        payloads = []
+
+        def model(system, data, purpose):
+            if purpose == 'routing':
+                return dict(route='chat', chart_request='other')
+            self.assertEqual(purpose, 'answer')
+            payloads.append(data)
+            return dict(answer='核对完成。', source_ids=[])
+
+        def stream(system, data, purpose, emit):
+            text = model(system, data, purpose)['answer']
+            emit(text)
+            return text
+
+        with patch.object(advisory, 'model_json', side_effect=model), patch('streaming.model_text', side_effect=stream):
+            q = '合盘看合作\n乙方（女）辛酉 丁酉 乙卯 丁亥\n甲方（男）丙戌 庚子 己亥 甲戌'
+            for i, question in enumerate((q, '改看双方的婚姻呢', '换个人合盘', '合盘的分数怎么看')):
+                payloads.clear()
+                app = fixture.send(question, str(i), answer_mode='renli')['message']
+                lab = lab_store.send_turn(fixture.db, 'a', sid, dict(client_id=str(i), content=question))
+                self.assertEqual(app['content'], lab['assistant'])
+                if i == 2:
+                    self.assertIn('分两行', app['content'])
+                    self.assertFalse(payloads)
+                    continue
+                self.assertEqual(len(payloads), 2)
+                if i == 3:
+                    self.assertTrue(all('pair_reading' not in p for p in payloads))
+                    continue
+                pair = payloads[0]['pair_reading']
+                self.assertEqual(pair, payloads[1]['pair_reading'])
+                self.assertEqual(pair['scene'], ('team', 'partners')[i])
+                self.assertEqual([(p['id'], p['pillars'][2]) for p in pair['people']],
+                                 [('甲方', '己亥'), ('乙方', '乙卯')])
+                self.assertIn('以乙方日主乙看甲方日干己，是偏财', app['content'])
+                self.assertIn('以甲方日主己看乙方日干乙，是七杀', app['content'])
+                self.assertTrue(all('按输入顺序' not in p['instruction'] for p in payloads))
+
+    def test_asymmetric_roles_missing_hour_and_same_chart(self):
+        a = dict(pillars='丙戌 庚子 己亥 甲戌'.split())
+        b = people()[1]
+        for cols in (4, 3):
+            first = dict(a, pillars=a['pillars'][:cols])
+            raw = dao_compute.pair([first, b])
+            reversed_pair = dao_compute.pair([b, first])
+            opening = '以乙方日主乙看甲方日干己，是偏财。反过来，以甲方日主己看乙方日干乙，是七杀。'
+            if cols == 4:
+                self.assertEqual(dao_compute.day_comparison(raw), opening)
+            else:
+                self.assertTrue(dao_compute.day_comparison(raw).startswith(opening))
+            for report, side in ((raw, '甲方'), (reversed_pair, '乙方')):
+                if cols == 3:
+                    line = dao_compute.day_comparison(report)
+                    self.assertIn(side + '时辰不详', line)
+                    self.assertIn('13种时柱组合', line)
+                    self.assertIn('子时分早晚', line)
+                    self.assertIn('不代表概率', line)
+                source = next(d for d in report['directions'] if d['source'] == side)
+                other = next(d for d in report['directions'] if d['receiver'] == side)
+                self.assertEqual((source['day_role'], other['day_role']), ('偏财', '七杀'))
+                self.assertEqual(source['source_pillars']['日柱己亥']['明干'], '己偏财')
+                self.assertEqual(other['source_pillars']['日柱乙卯']['明干'], '乙七杀')
+                self.assertEqual(len(source['source_pillars']), cols)
+            key = 'fit' if cols == 4 else 'fit_range'
+            self.assertEqual([d[key] for d in raw['directions']], [d[key] for d in reversed_pair['directions'][::-1]])
+        same = dao_compute.pair([a, a])
+        left, right = same['directions']
+        self.assertEqual(left['day_role'], '比肩')
+        self.assertEqual(left['fit'], right['fit'])
+        self.assertNotEqual(left['source'], right['source'])
+        self.assertEqual(same, dao_compute.pair([a, a]))
+
+    def test_both_zi_hours_are_admitted_but_not_an_unrelated_stem(self):
+        a, b = people()
+        for hour in ('甲子', '丙子'):
+            a['pillars'][-1] = hour
+            report = pair_evidence([a, b])
+            self.assertEqual(report['people'][0]['pillars'][-1], hour)
+        a['pillars'][-1] = '戊子'
+        with self.assertRaisesRegex(ValueError, '五鼠'):
+            pair_evidence([a, b])
+
+    def test_conditional_ranges_and_known_positions_survive_two_missing_hours(self):
+        import dao_context
+        a, b = '壬子 癸卯 甲寅', '甲戌 庚午 戊午'
+        result = pair_evidence([dict(pillars=s.split()) for s in (a, b)])
+        self.assertEqual(result['samples'], 169)
+        # The separate maxima occur at different hour pairs. Neither is a joint verdict.
+        vals = {d['receiver']: d['fit_range'] for d in result['directions']}
+        self.assertAlmostEqual(vals['甲方']['high'], .04212768)
+        self.assertAlmostEqual(vals['乙方']['high'], .05160740)
+        self.assertTrue(all(row['signs'] == [-1, 1] for row in vals.values()))
+        self.assertIn('乙方月/日支午、甲方年支子六冲', result['relations'])
+        self.assertIn('乙方月/日支午、乙方年支戌、甲方日支寅三合（候选火）', result['relations'])
+        pair = dao_context.comparison(f'合盘。甲方{a}，乙方{b}', [], None)
+        self.assertEqual(pair['relations'], result['relations'])
+        line = pair['day_comparison']
+        self.assertIn('固定三柱', line)
+        self.assertIn('子时分早晚', line)
+        self.assertIn('每人13种，两两搭配共169种时柱组合', line)
+        self.assertIn('不代表概率', line)
+        self.assertIn('不能确定时辰', line)
+        import feng_shui
+        self.assertLessEqual(len(line), feng_shui.SHORT_LIMIT)
+        for direction in pair['directions']:
+            self.assertEqual(len(direction['source_pillars']), 3)
+            self.assertTrue({'fit', 'fit_range', 'reading', 'label'}.isdisjoint(direction))
+
     def test_cross_half_coexists_with_clash_outside_scoring(self):
         a = dict(pillars='丙戌 庚子 己亥 甲戌'.split())
         b = dict(pillars='甲子 癸酉 戊辰 戊午'.split())

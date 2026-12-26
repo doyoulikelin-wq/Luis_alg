@@ -5,6 +5,7 @@ import re
 
 import advisory
 from advisory_prompts import RENLI
+import dao_context
 import streaming
 from storage import Fault
 
@@ -86,6 +87,12 @@ VISION = """
 """
 
 
+def _use_account_chart(question):
+    text = dao_context.account_request(question)
+    return bool(re.search(r'(?:用|按|结合|参考|对照|关联|根据|比较|将|把)(?:一下)?(?:我的八字|选中盘)'
+                          r'|(?:和|与|跟)(?:我|我的八字|选中盘)合盘', text))
+
+
 def answer(question, image, memory, profile, shape, on_delta, *, answer_mode='tianji'):
     recent = memory.get('current_thread')
     if recent is None:
@@ -93,7 +100,7 @@ def answer(question, image, memory, profile, shape, on_delta, *, answer_mode='ti
     payload = {'question': question, 'current_thread': recent[-10:], 'image_jpeg': image}
     if shape:
         payload['shape_context'] = shape
-    if profile and profile.get('pillars') and re.search('我的八字|我的命盘|我的生辰|我的档案|结合我|与我合盘|和我合盘', question):
+    if profile and profile.get('pillars') and _use_account_chart(question):
         payload['account_pillars'] = profile['pillars']
     if answer_mode == 'renli':
         system = RENLI + VISION

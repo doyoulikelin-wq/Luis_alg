@@ -691,7 +691,7 @@ class _PersonalReading:
 
 def answer(question, memory, profile, native, lookup=None, observation_context=None, on_delta=None, on_progress=None,
            *, username=None, daily_fortune=None, missing_birth=(), test_chart=None, on_reading=None, calendar_zone=None,
-           on_mode=None, previous_mode=None, ordinary=False, companion=None):
+           on_mode=None, previous_mode=None, ordinary=False, companion=None, same_pair_profile=None):
     def mark_reading():
         if on_mode and on_progress:
             on_mode('tianji')
@@ -730,6 +730,15 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         app=bool(on_mode and on_reading),
     )
 
+    withheld_chat_profile = False
+    if not text_task and dao_context.pair_excludes_account(question, nearby):
+        # A data restriction alone does not ask for a third-party reading.
+        withheld_chat_profile = routes.get('route') == 'chat' and not routes.get('chart_request')
+        routes = dict(routes, chart_request='other')
+        # Keep the existing whole-question terminology fallback while excluding the profile.
+        if withheld_chat_profile and advisory_routing._TERM_QUESTION.fullmatch(question.strip()):
+            routes['route'] = 'theory'
+
     def recalled_memory():
         terms = routes.get('memory_terms')
         if lookup and 'archive' not in memory and isinstance(terms, list):
@@ -741,6 +750,8 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     task = advisory_routing.active_task(question, routes.get('route')) if on_mode and not text_task else question
     if task != question:
         ordinary = advisory_routing.ordinary_request(task)
+    if ordinary and not text_task and (natal_request := dao_context.pasted_natal_request(question)):
+        ordinary = advisory_routing.ordinary_request(natal_request)
     if on_mode and (ordinary or text_task or (previous_mode == 'renli' and advisory_routing.continues_topic(question))):
         # A correction must precede local calendar/reading fallbacks and missing-profile prompts.
         on_mode('renli')
@@ -782,7 +793,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                     r'(?:我的)?(?:八字|本命)?(?:说)?(?:我喜什么五行|喜用|用神)', question):
                 routes.update(route='personal', chart_request='self', reading_focus=['favorable'])
         calendar_now = {**calendar_now, **calendar_context(question,nearby,clock)}
-        pair = dao_context.comparison(question, nearby, profile)
+        pair = dao_context.comparison(question, nearby, profile, same_profile=same_pair_profile)
         if isinstance(pair, str):
             if on_delta:
                 on_delta(pair)
@@ -880,8 +891,8 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         ).answer(intent)
     renli = False
     if on_mode:
-        mode = advisory_routing.chat_mode(question, previous_mode,
-                                          other_route=routes.get('route') if subject == 'other' else None)
+        other_route = routes.get('route') if subject == 'other' and not withheld_chat_profile else None
+        mode = advisory_routing.chat_mode(question, previous_mode, other_route=other_route)
         on_mode(mode)
         renli = mode == 'renli'
     return _chat_answer(question, memory, profile, calendar_now, routes, missing_birth, text_task,

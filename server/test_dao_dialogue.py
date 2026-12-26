@@ -248,3 +248,20 @@ class EvidenceSelection(TestCase):
             w=dao._writer_evidence(e,question,[])
             self.assertIn('sensitivity',w['pair_at']['directions'][0])
             self.assertIn('sensitivity',w['pair']['directions'][1])
+        for request in ('只看原局，列两边对照差值', '当前只看本命，列两边对照差值'):
+            facts = dao._writer_evidence(e, request, [])
+            self.assertNotIn('pair_at', facts)
+            self.assertTrue(all(c['layers'] is None for c in facts['charts']))
+            self.assertNotIn('该时点', dao._pair_opening(e, request, False))
+        facts = dao._writer_evidence(e, q, [])
+        self.assertIn('fit', facts['pair_at']['directions'][0])
+        self.assertNotIn('fit', facts['pair']['directions'][0])
+        self.assertIn('source_pillars', facts['pair']['directions'][0])
+        for change, natal in (('我刚才说只看本命，现在改为只看时点', False), ('不只看本命，流时也要列', True)):
+            request = change + '，列双方的对照差值'
+            facts = dao._writer_evidence(e, request, [])
+            line = dao._pair_opening(e, request, False)
+            self.assertIn('delta', facts['pair_at']['directions'][0])
+            self.assertIn('该时点', line)
+            self.assertEqual('delta' in facts['pair']['directions'][0], natal)
+            self.assertEqual('本命' in line, natal)

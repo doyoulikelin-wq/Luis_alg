@@ -28,6 +28,7 @@ import impressions
 import impression_insight
 import admin_chat
 import chat_images
+import dao_context
 import admin_view
 import usage_meter
 import shape_context
@@ -212,7 +213,19 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 if not prior and 'shape_context' in body:
                     con.execute('INSERT INTO shape_turns(user_message,shape_json) VALUES(?,?)',
                                 (uid,json.dumps(shape,ensure_ascii=False)))
-                attempt=admin_chat.begin_attempt(con,uid,token,request_ip,started_at,admin_chat.chart_snapshot(profile,{} if missing else body))
+                chart = admin_chat.chart_snapshot(profile, {} if missing else body)
+                if (not missing and route.kind == 'chat' and dao_context.uses_account_pair(question)
+                        and (not route.ordinary or dao_context.pasted_natal_request(question))):
+                    chart['pair_revision'] = revision
+                attempt=admin_chat.begin_attempt(con,uid,token,request_ip,started_at,chart)
+            def same_pair_profile(source):
+                # Bind the original request to its completed attempt in this conversation.
+                # Neither its snapshot nor the revision belongs in the model's history.
+                row = con.execute("""SELECT a.chart_json FROM messages u LEFT JOIN chat_attempts a
+                    ON a.user_message=u.id AND a.status='completed'
+                    WHERE u.conversation=? AND u.role='user' AND u.id<>? AND u.content=?
+                    ORDER BY u.rowid DESC,a.id DESC LIMIT 1""", (thread,uid,source)).fetchone()
+                return bool(row and row[0] and json.loads(row[0]).get('pair_revision') == revision)
             def check_snapshot():
                 fresh=db.authenticate(con,token)
                 db.own_thread(con,acct,thread)
@@ -229,6 +242,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                      'companion': lambda today: impression_insight.for_reply(impressions.context(con,acct), today),
                      'on_mode': on_mode, 'previous_mode': previous_mode,
                      'observation_context': body.get('observation_context'), 'missing_birth': missing}
+            if route.kind == 'chat':
+                options['same_pair_profile'] = same_pair_profile
             if not missing and 'daily_fortune' in body and body.get('profile_revision') == revision:
                 options['daily_fortune'] = current_daily_fortune(
                     body['daily_fortune'], body.get('observation_context'), advisory.instant(started_at))

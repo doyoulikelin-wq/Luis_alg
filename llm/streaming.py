@@ -665,6 +665,38 @@ _budget_lock = threading.Lock()
 _until_upgrade = 0
 
 
+_QUANTITY = re.compile(r'\d+(?:\.\d+)?|[零一二两三四五六七八九十百千万]+')
+_COST = re.compile(r'预算|[元块钱价费]|(?:花|付).{0,4}(?:多|少|低)')
+_OPTIMIZE = re.compile(r'最优|最省(?!时)|最便宜|(?<!不)划算|尽(?:量|可能)[^，,。；]{0,5}[多少](?![说写讲])|'
+                       r'最[多少][^，,。；]{0,5}(?:几|多少)|上限[是为]?多少|求.{0,5}上限|'
+                       r'(?:花|付|费用|成本|总价).{0,4}最[少低]')
+
+
+def _constrained_choice(payload):
+    """A live allocation or cost question, a numerical problem and an explicit objective."""
+    q = payload.get('question', '')
+    revision = re.fullmatch(r'[^，,。？！]{0,6}(?:预算|费用?|容量|总量)[^，,。？！]{1,12}[。？?]?', q)
+    if (not (revision or re.search(r'几|多少|哪|怎么|怎样|如何|方案|组合|买法|总价|求|帮我', q))
+            or re.search(r'只(?:想)?[算问]|不需要最|翻译|代写|问我|[他她]说|听我说|[“「]|分钟|小时|时间|秒|多少度', q)):
+        return False
+    # Do not carry the last objective into a new self-contained calculation.
+    amounts = sum(n != '一' for n in _QUANTITY.findall(q))
+    split = re.search(r'各|分别|[每两几][种类样]|搭配|组合|容量', q)
+    if not split and re.search(r'哪[种类样]', q):
+        split = amounts or _COST.search(q) or re.search(r'几|多少|数量|分配|配比|配置|[多少]配|怎么配|便宜|划算', q)
+    if (split or (amounts < 2 and _COST.search(q))) and not re.search(r'换个?(?:话题|问题)|不用考虑|不算了', q):
+        memory = payload.get('memory', {})
+        rows = memory.get('current_thread', memory.get('archive', []))
+        prior = next((r['content'] for r in reversed(rows) if r['role'] == 'user'
+                      and r.get('is_current', 'current_thread' in memory)), '')
+        if not re.search(r'问我|[他她]说|[“「]', prior):
+            q += '，' + prior
+            amounts += sum(n != '一' for n in _QUANTITY.findall(prior))
+    if amounts < 3 or not _OPTIMIZE.search(q):
+        return False
+    return bool(_COST.search(q) or re.search(r'容量|总量|分[给配]', q) and re.search(r'每|各|组合', q))
+
+
 def writer(payload):
     question = payload.get('question', '')
     professional = payload.get('route') in ('personal', 'theory') and not payload.get('chart_limit')
@@ -692,6 +724,8 @@ def writer(payload):
         return FAST_MODEL, 'none'
     if (payload.get('setup_requested') or len(question) > 100 or
             re.search(r'担心|害怕|委屈|难过|失落|焦虑|伤心|烦|想哭|孤单|孤独|沮丧|紧张|不开心|陪我|抱怨|吐槽|安慰|记得|上次|刚才|之前|记错|说过|自杀|自残', question)):
+        return SOL, 'low'
+    if payload.get('route') == 'chat' and _constrained_choice(payload):
         return SOL, 'low'
     return 'gpt-6.1-terra', 'none'
 
