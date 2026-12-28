@@ -1,5 +1,6 @@
 """Select one App answer path before saving the question; never write or charge here."""
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -30,6 +31,7 @@ class Route:
     city: tuple[str, ZoneInfo] | None = None
     ordinary: bool = False
     translation: str | None = None
+    image_chart: dict | None = None
 
     @property
     def local(self):
@@ -50,6 +52,9 @@ def select(con, thread, question, profile, revision, missing, body, shape, captu
     """Read history in the same snapshot as the profile, before inserting this turn."""
     city = city_reading.location(body.get('current_city'))
     photo = 'image_jpeg' in body
+    if 'image_reference' in body:
+        from image_chart import pinned
+        return Route('image', image_chart=pinned(con, thread, body['image_reference'], question))
     translation = advisory_routing.ongoing_translation(question, db.translation_requests(con, thread, recent))
     if translation:
         # Text still gets its usual semantic pass (including target language and explicit exits).
@@ -57,8 +62,15 @@ def select(con, thread, question, profile, revision, missing, body, shape, captu
         return Route('image' if photo else 'chat', selected=None if photo else shape, city=city,
                      ordinary=photo, translation=translation)
     question = advisory_routing.active_task(feng_shui.active_request(question))
+    if not photo and not captured and not (shape and shape['mode'] == 'explicit'):
+        from image_chart import followup
+        chart = followup(con, thread, question, recent)
+        if chart:
+            return Route('image', image_chart=chart)
     if advisory_routing.ordinary_request(question, photo=photo):
         return Route('image' if photo else 'chat', selected=shape, city=city, ordinary=True)
+    if photo and re.search(r'(?:^|只|仅|帮我|请)抄(?:一下|出|录|图|这|四柱|八字)', question):
+        return Route('image', ordinary=True)
     previous_layout = db.last_feng_shui(con, thread)
     layout = feng_shui.select(question, previous_layout, photo=photo)
     if photo:
@@ -117,8 +129,29 @@ _READING_FACT = re.compile(
     r'(?:喜用神?|用神|喜|忌)[为是取用：、和与金木水火土]*[金木水火土]')
 
 
+_OPEN_DETAIL = re.compile(
+    r'(?:(?:具体|更多|完整)?(?:分析|内容|解释)?(?:请|可以|可)?(?:点击|点开|打开|展开|下方|查看|看|见)+'
+    r'[「“"]?(?:详细(?:推演|分析|解读|内容|说明)?|详情|全文|原文)[」”"]?(?:查看|看原文)?'
+    r'|(?:详细(?:推演|分析|解读)|详情)(?:请)?(?:点击|点开|展开|查看)+)(?:[。.!！：:\n]+|$)\s*')
+
+
+def _without_invite(text, *, pair=False):
+    """Remove a stand-alone UI instruction, never an actual reading condition."""
+    prefix = ''
+    if pair or text.startswith(NO_VISION + '\n\n'):
+        header, gap, body = text.partition('\n\n')
+        if gap and not _OPEN_DETAIL.match(header):
+            prefix, text = header + gap, body
+    while invite := _OPEN_DETAIL.match(text):
+        text = text[invite.end():]
+    if not text:
+        raise db.Fault(502, 'model_response', '模型未返回完整答复，请重试。')
+    return prefix + text
+
+
 def local_display(text):
     """Use only the verified text for local readings and unavailable summaries."""
+    text = _without_invite(text)
     if len(text) <= feng_shui.SHORT_LIMIT:
         return text, None
     notice = NO_VISION if text.startswith(NO_VISION + '\n\n') else ''
@@ -126,22 +159,123 @@ def local_display(text):
     return notice + feng_shui.checked_excerpt(opening, feng_shui.SHORT_LIMIT - len(notice)), text
 
 
+def _opening(text):
+    """Use only a complete, standalone paragraph from the checked writer."""
+    first, gap, rest = text.partition('\n\n')
+    if (not gap or len(first) > 85 or not first.endswith(('。', '！', '？', '.', '!', '?'))
+            or _OPEN_DETAIL.match(first) or re.search(r'[《》“”「」〖〗"\n]', first) or not rest.strip()):
+        return None
+    # A qualification at the start of the next paragraph belongs to the verdict.
+    if feng_shui.decision_paragraph(text) == first:
+        return first
+
+
+_VALUE = r'[\d零〇一二两三四五六七八九十百]{1,4}(?:[.点]\d+)?'
+_PERSON = r'(?:[甲乙]方?|[AB我你他她]|对方)'
+_SIDE = fr'(?:{_PERSON}(?:对|向|给|→|⇒|->){_PERSON}|[甲乙]方|[正反单]向|双向|两个方向|[较更]?[高低]的一方)'
+_RATING = r'(?:合盘分|总分|分数|分值|评分|得分|方向分|单向分|匹配度|契合度|合拍度|权重)'
+_PAIR_CLAIM = re.compile(
+    fr'{_RATING}(?:为|是|约|[:=])*(?:{_VALUE}(?![步次天])|[偏更较]?[高低]|由|取|按|等于|来自|源于|代表|意味着|计算|公式|分解)|'
+    fr'{_SIDE}的?{_RATING}?(?:分别|各)?(?:占比?|为|是|约|[:=])*(?:{_VALUE}(?:%|成|分(?!钟|钱|之)|(?=[,、;/。]|$))|[偏较更]?[高低](?=于|了|一些|一点|[,。!?]|$))|'
+    fr'(?:\d{{2,3}}|[一二三四五六七八九]十[一二三四五六七八九]?|一百)分(?!钟|钱|之)|'
+    fr'{_VALUE}%[+×]|合盘(?:算法|公式)[:为是]|(?:高低分|两个方向|双向).{{0,10}}(?:加权|平均|取整)')
+
+
+def review_pair(text):
+    """Screen whole sentences before emitting any part of a pair reading."""
+    def claim(part):
+        compact = ''.join(unicodedata.normalize('NFKC', part).split())
+        compact = re.sub(_VALUE + '[点时]' + _VALUE + '分', '时刻', compact)
+        return _PAIR_CLAIM.search(compact)
+
+    if not claim(text):
+        return text
+    parts = re.split(r'(?<=[。！？!?；;\n])', text)
+    kept = ''.join(part for part in parts if not claim(part)).strip()
+    if not kept or claim(kept):
+        raise db.Fault(502, 'model_response', '没能核对完整的合盘答复，请重试。')
+    return kept
+
+
+def _pair_short(question, text):
+    # Both pasted and photographed pairs start with dao_compute.day_comparison.
+    comparison, _, body = text.partition('\n\n')
+    if len(comparison) <= feng_shui.SHORT_LIMIT:
+        clauses = [part for part in re.split(r'[，,。！？!?；;\n]', feng_shui.active_request(question))
+                   if not re.search(r'(?:别|不用|不要|不想|不)再?[看讲说问谈提听]', part)]
+        # The verified prefix names the affected person(s). A count of possible
+        # hours answers an enumeration question, but not the limits of a reading.
+        known, missing, _ = comparison.partition('时辰不详')
+        if missing:
+            if any(re.search(r'(?:几|多少)种(?:时柱|时辰)?组合|(?:时柱|时辰|组合)(?:一共|总共)?有?(?:几种|多少|数量)', part)
+                   for part in clauses):
+                return comparison
+            scope = r'(?:能|可以|无法|没法)(?:确认|确定|判断|看出)'
+            if any(re.search(r'(?:哪些|什么).{0,5}' + scope + '|' + scope + r'(?:的是|的有)?(?:哪些|什么)', part)
+                   for part in clauses):
+                return known + missing + '，能核对已知三柱，但不能确定补上时柱后会多出哪些合冲。'
+        for clause in clauses:
+            if (re.search(r'日[干主元]|十神|比肩|劫财|食神|伤官|[正偏][财官印]|七杀', clause)
+                    and re.search(r'方向|谁看谁|互看|互相|相互|怎么看|[谁哪]个?是|是(?:什么|谁|哪|不|否)|'
+                                  r'[甲乙]方?[看对][甲乙]|只[看说问]', clause)):
+                return comparison
+    return local_display(body.strip() or text)[0]
+
+
 class ReadingDelivery:
-    """Buffer only a semantic reading, before even its first introductory token."""
-    def __init__(self, delta, progress=None):
+    """Only the App's checked prose may cross the early display boundary."""
+    def __init__(self, delta, progress=None, *, single_pass=False):
         self.delta = delta
         self.progress = progress
+        self.single_pass = single_pass
         self.parts = None
+        self.pair = False
+        self.shown = None
 
-    def begin(self, *, local=False, theory=False):
+    def begin(self, *, local=False, theory=False, pair=False):
         self.theory = theory
         self.local = local
+        self.pair = pair
+        self._reset_draft()
+        return self._receive if self.delta else None
+
+    def _reset_draft(self):
         self.parts = []
-        return self.parts.append if self.delta else None
+        self.provider = streaming.provider()
+        self.peek = self.single_pass and not (self.local or self.theory or self.pair)
+
+    def _receive(self, piece):
+        if self.shown:
+            return
+        if self.provider != streaming.provider():
+            # The upstream writer restarts from scratch on a pre-display takeover.
+            self._reset_draft()
+        self.parts.append(piece)
+        if self.peek:
+            checked = ''.join(self.parts)
+            # CitedProse delivers checked sentences, carrying the paragraph break
+            # on the first *following* sentence. Never send the break by itself.
+            if re.search(r'\n\n[^\n]*[。！？!?\n]', checked):
+                self.peek = False
+                if short := _opening(checked):
+                    self.delta(short)
+                    self.shown = short
+            elif len(checked.rstrip()) > 85:
+                self.peek = False
 
     def finish(self, question, text):
         if self.parts is None:
             return text, None
+        if self.pair:
+            text = review_pair(text)
+        text = _without_invite(text, pair=self.pair)
+        if self.shown:
+            if not text.startswith(self.shown + '\n\n'):
+                raise db.Fault(502, 'model_response', '答复不完整，请重试。')
+            if len(text) <= feng_shui.SHORT_LIMIT:
+                self.delta(text[len(self.shown):])
+                return text, None
+            return self.shown, text
         if len(text) <= feng_shui.SHORT_LIMIT:
             # A provider switch may have discarded a draft after buffering its first sentences.
             # Publish only the checked result, preserving chunk boundaries when they match.
@@ -152,6 +286,11 @@ class ReadingDelivery:
             return text, None
         if self.local:
             return local_display(text)
+        if self.single_pass and not self.theory:
+            if self.pair:
+                return _pair_short(question, text), text
+            if short := _opening(text):
+                return short, text
         # Keep an explicit condition with its verdict, even if a paraphrase could be shorter.
         first = feng_shui.decision_paragraph(text)
         if (len(first) <= feng_shui.SHORT_LIMIT and first.endswith(('。', '！', '？', '.', '!', '?'))
@@ -170,6 +309,7 @@ class ReadingDelivery:
             from streaming import plain_text
             short = ' '.join(plain_text(summary).split())
             if (0 < len(short) <= feng_shui.SHORT_LIMIT and not re.search(r'[《》“”「」〖〗"]', short)
+                    and not _OPEN_DETAIL.match(short)
                     and not re.search(r'详细推演|详细分析|展开详情|点击查看', short)
                     and set(_READING_FACT.findall(short)) <= set(_READING_FACT.findall(text))):
                 return re.sub(r'[;；]\s*', '。', short) if re.search(r'[一-鿿]', short) else short, text
@@ -205,27 +345,65 @@ def caption_reply(caption, mode, translation, delta):
 def photo_answer(route, question, context, profile, body, options):
     delta = options.get('on_delta')
     delivery = ReadingDelivery(delta)
+    progress = options.get('on_progress')
     mode = advisory_routing.chat_mode(question, options.get('previous_mode'), ordinary=route.ordinary, image=True)
     try:
-        streaming.begin_photo()
-        if route.kind == 'image_intent':
-            route = (Route('feng_shui') if feng_shui.photo_layout(question, context)
-                     else Route('image', selected=route.selected))
-        if route.kind == 'feng_shui':
-            options['on_mode']('tianji')
-            answer, citations, detail = feng_shui.answer(
-                question, context, image=body['image_jpeg'], on_progress=options.get('on_progress'))
-            return route, answer, citations, detail
-        options['on_mode'](mode)
-        if mode == 'tianji' and options.get('on_progress'):
-            options['on_progress']('composing')
-        writer_delta = delivery.begin(local=True) if mode == 'tianji' else delta
-        text = chat_images.answer(question, body['image_jpeg'], context, None if route.translation else profile,
-                                  route.selected, writer_delta, answer_mode=mode)
+        if route.image_chart:
+            text = route.image_chart
+        else:
+            streaming.begin_photo()
+            if route.kind == 'image_intent':
+                route = (Route('feng_shui') if feng_shui.photo_layout(question, context)
+                         else Route('image', selected=route.selected))
+            if route.kind == 'feng_shui':
+                options['on_mode']('tianji')
+                answer, citations, detail = feng_shui.answer(
+                    question, context, image=body['image_jpeg'], on_progress=progress)
+                return route, answer, citations, detail
+
+            announced = False
+
+            def ordinary_delta(piece):
+                nonlocal announced
+                if not announced:
+                    options['on_mode']('renli')
+                    announced = True
+                delta(piece)
+
+            receive = delivery.begin(local=True) if mode == 'tianji' else (ordinary_delta if delta else None)
+            text = chat_images.answer(question, body['image_jpeg'], context, None if route.translation else profile,
+                                      route.selected, receive, answer_mode=mode, detect=not route.ordinary)
+        if isinstance(text, dict):
+            from image_chart import answer as read_chart
+            route = Route('image', image_chart=text)
+            mode = 'tianji'
+            options['on_mode'](mode)
+            if progress:
+                progress('composing')
+            buffered = delivery.begin(local=True)
+
+            def begin(*, pair=False):
+                nonlocal delivery
+                if pair:
+                    # Same complete-pair check and writer opening as pasted charts.
+                    delivery = ReadingDelivery(delta, progress, single_pass=True)
+                    return delivery.begin(pair=True)
+                return buffered
+
+            text, citations = read_chart(text, question, begin, progress, profile=profile)
+            text, detail = delivery.finish(question, text)
+            return route, text, citations, detail
+        if not announced:
+            options['on_mode'](mode)
+        # A prose-only response about a chart has no verified pillars for the next turn.
+        if not route.ordinary and re.search(r'命盘|排盘|时柱|四柱|八字', question + text):
+            route = Route('image', image_chart=dict(charts=[], selected=None))
     except streaming.ImageUnavailable:
         if route.kind == 'feng_shui':
             mode = 'tianji'
         options['on_mode'](mode)
+        if route.kind == 'image' and not route.ordinary:
+            route = Route('image', image_chart=dict(charts=[], selected=None))
         # Older clients put the automatic picture prompt in content.
         caption = '' if question in PHOTO_QUESTIONS else body.get('content', question)
         if not caption or mode != 'tianji':
@@ -254,7 +432,9 @@ def generate(route, question, profile, body, options):
     missing = options['missing_birth']
     if 'image_jpeg' in body:
         return photo_answer(route, question, context, profile, body, options)
-    delivery = ReadingDelivery(delta, options.get('on_progress'))
+    if route.image_chart:
+        return photo_answer(route, question, {}, profile, body, options)
+    delivery = ReadingDelivery(delta, options.get('on_progress'), single_pass=route.kind == 'chat')
     if route.kind == 'ripple':
         text, citations = ripple_chat.answer(
             question, context, route.reading, missing, delivery.begin() if route.reading.result else delta,

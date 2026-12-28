@@ -27,7 +27,7 @@ def _history(con, account, offset, *, since=None):
     # a photo, or a generated placeholder in place of the user's own words.
     import chat_images
     return [dict(row) for row in con.execute("""
-        SELECT u.id,u.conversation AS thread,r.id AS reply_id,u.content AS text,
+        SELECT u.id,u.conversation AS thread,r.id AS reply_id,u.content AS text,u.created_at AS source_at,
                coalesce(m.answer_mode,'tianji') AS mode,date(u.created_at,?) AS day
         FROM conversations c JOIN messages u ON u.conversation=c.id AND u.role='user'
         JOIN messages r ON r.conversation=u.conversation AND r.client_id=u.client_id AND r.role='assistant'
@@ -48,17 +48,41 @@ def _answers(con, account):
 
 def _note(con, account, offset=0):
     return con.execute("""SELECT n.user_message AS id,n.text,n.source,n.confirmed,n.welcomed,
-                                 m.conversation AS thread,date(m.created_at,?) AS day
+                                 n.edited_at,m.created_at AS source_at,m.conversation AS thread,date(m.created_at,?) AS day
                           FROM impression_notes n JOIN messages m ON m.id=n.user_message
                           WHERE n.account=? AND n.text IS NOT NULL""", (f'{offset} minutes',account)).fetchone()
 
 
 def _public(row):
-    return dict(id=row['id'], text=row['text'], source=row['source'], confirmed=bool(row['confirmed']))
+    import impression_insight as insight
+
+    # Legacy edits had no timestamp. Never date a correction by the old chat.
+    edited = row['edited_at'] is not None or (row['confirmed'] and not insight.is_generated(row['text']))
+    return dict(id=row['id'], text=row['text'], confirmed=bool(row['confirmed']),
+                source=row['text'] if edited else row['source'],
+                source_kind='user_edit' if edited else 'message',
+                source_at=row['edited_at'] if edited else row['source_at'])
 
 
-def context(con, account):
+_VETO = (r'(?:(?:别|不要|不再|不用|不许|不准|不必|无需|我不想你|我不希望你)(?:再|继续)?'
+         r'(?:[使套沿引]?用|参考|按|根据|结合|拿|提起?|记住?|把[这那][个条]?当成?)|不用)')
+_PREFERENCE = r'(?:你对我|我|你|之前|以前|过去|原来|上次|记住|记下|保存|[这那][条个份]?|旧|的){0,6}(?:印象|偏好|记忆)'
+_NO_PREFERENCES = re.compile(
+    r'(?:^|[。！!；;\n，,])\s*(?:我希望|请|你|这次|这回|这轮|以后|今后|先|就)*'
+    rf'(?:{_VETO}{_PREFERENCE}|{_PREFERENCE}(?:是错的|不对|有误)?[，, ]*(?:以后|这次|请|你)*{_VETO})')
+
+
+def context(con, account, question=''):
     """Read only explicit, still-current memories. Never infer or issue a question here."""
+    if question and re.search(r'印象|偏好|记忆', question):
+        # This turn can decline personalization without editing the account.
+        import feng_shui
+        import impression_questions as questions
+        for part in re.split(r'[。！!；;\n]', questions._QUOTE.sub('', feng_shui.active_request(question))):
+            veto = _NO_PREFERENCES.search(part)
+            if veto and not (questions._OTHER.search(part[:veto.start()]) or feng_shui.TRANSLATION.search(part)
+                             or re.search(r'代写|帮我写|改写|润色|台词|扮演|假设', part[:veto.start()])):
+                return {'impression': None, 'answers': []}
     note = _note(con, account)
     return {'impression': _public(note) if note and note['confirmed'] else None,
             'answers': _answers(con, account)}
@@ -67,7 +91,7 @@ def context(con, account):
 def _dismiss(con, account, note):
     import impression_insight as insight
 
-    con.execute("""UPDATE impression_notes SET text=NULL,source=NULL,confirmed=0
+    con.execute("""UPDATE impression_notes SET text=NULL,source=NULL,confirmed=0,edited_at=NULL
                    WHERE account=? AND user_message=?""", (account, note['id']))
     # Deleting a conversation also deletes its exclusions. Keep only the last
     # eligible ID per older thread so none can resurface when this one is gone.
@@ -127,9 +151,13 @@ def _change(con, account, day, action, body):
         text = _value(body, 'text') if action == 'edit' else note['text']
         if action == 'dismiss':
             _dismiss(con, account, note)
+        elif action == 'edit' and text != note['text']:
+            when = datetime.now(timezone.utc).isoformat(timespec='seconds')
+            con.execute("""UPDATE impression_notes SET text=?,edited_at=?,confirmed=1
+                           WHERE account=? AND user_message=?""", (text, when, account, key))
         else:
-            con.execute("""UPDATE impression_notes SET text=?,confirmed=1
-                           WHERE account=? AND user_message=?""", (text, account, key))
+            con.execute("""UPDATE impression_notes SET confirmed=1
+                           WHERE account=? AND user_message=?""", (account, key))
         replaces_memory = note['confirmed'] and (action == 'dismiss' or text != note['text'])
     if action in ('answer', 'edit') and questions.declines_followup(
             [dict(text=answer if action == 'answer' else text)]):
@@ -142,7 +170,8 @@ def _change(con, account, day, action, body):
 
 
 def _stopped(con, account, day):
-    return con.execute("SELECT stopped FROM impression_days WHERE account=? AND day=?", (account, day)).fetchone()[0]
+    return con.execute("SELECT 1 FROM impression_days WHERE account=? AND day=? AND stopped=1",
+                       (account, day)).fetchone() is not None
 
 
 def _question(con, account, day, history, answers, action, note):
@@ -190,7 +219,7 @@ def _impression(con, account, history, note, page, action):
                                     (account, guess['id'])).fetchone():
             return
         source = next(row for row in history if row['id'] == guess['id'])
-        page['impression'] = guess | {'confirmed':False}
+        page['impression'] = guess | {'confirmed':False, 'source_kind':'message', 'source_at':source['source_at']}
         if action == 'preview':
             if source['mode'] == 'renli' and not con.execute(
                     'SELECT 1 FROM impression_days WHERE account=? LIMIT 1', (account,)).fetchone():
@@ -245,21 +274,29 @@ def route(con, token, verb, query, body):
                 _stale()
             return page | {'answers':[]}
         first = False
+        reviewing = False
         if action == 'open':
             first = con.execute('INSERT OR IGNORE INTO impression_days(account,day) VALUES(?,?)',
                                 (account, day)).rowcount == 1
         elif action != 'preview':
-            if body.get('day') != day or not con.execute(
+            if body.get('day') != day:
+                _stale()
+            if action in ('edit', 'dismiss'):
+                current = _note(con, account)
+                reviewing = bool(current and current['confirmed'])
+            if not reviewing and not con.execute(
                     'SELECT 1 FROM impression_days WHERE account=? AND day=?', (account, day)).fetchone():
                 _stale()
             page['feedback'] = _change(con, account, day, action, body)
         note = _note(con, account, offset)
         # Once a note is frozen the home-screen preview needs no archive scan.
-        needs_history = action in ('open','answer','skip','edit') or (action == 'preview' and not note)
+        needs_history = (not reviewing and action in ('open','answer','skip','edit')) or (action == 'preview' and not note)
         history = _history(con, account, offset) if needs_history else []
         page['answers'] = _answers(con, account)
         _impression(con, account, history, note, page, action)
         if action != 'preview':
-            page['question'] = _question(con, account, day, history, page['answers'], action, note)
+            # Reviewing a confirmed impression never issues, retires or answers a daily question.
+            page['question'] = _question(con, account, day, history, page['answers'],
+                                         'preview' if reviewing else action, note)
             page['ask'] = first and page['question'] is not None
         return page

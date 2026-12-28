@@ -111,28 +111,30 @@ class ProfessionalDetailTests(unittest.TestCase):
 
     def test_personal_stream_and_followup_preserve_analysis_without_leaking_it(self):
         stream = Mock(spec=server.TurnStream)
+        # A soft line wrap doesn't promise an independent short answer.
+        detail = DETAIL.replace('\n\n', '\n')
         self.model.side_effect = [PERSONAL, {'summary': SHORT}, PERSONAL, {'summary': SHORT}]
 
         def writer(system, data, purpose, receive):
             self.assertEqual((data['route'], purpose), ('personal', 'answer'))
             if data['question'] != QUESTION:
-                self.assertIn(DETAIL, data['memory']['archive'][-1]['content'])
-            for part in (DETAIL[:28], DETAIL[28:]):
+                self.assertIn(detail, data['memory']['archive'][-1]['content'])
+            for part in (detail[:28], detail[28:]):
                 receive(part)
-            return DETAIL
+            return detail
 
         with patch('streaming.model_text', side_effect=writer) as model:
             answer = self.send(QUESTION, stream=stream)
             self.assertEqual(self.send(QUESTION), answer)
             self.assertEqual(model.call_count, 1)
             self.assertEqual(self.deltas(stream), [SHORT])
-            self.assertEqual((answer['content'], answer['detail']), (SHORT, DETAIL))
+            self.assertEqual((answer['content'], answer['detail']), (SHORT, detail))
             self.assertIsNone(storage.last_feng_shui(self.db, 'c'))
             self.assertEqual(storage.as_message(storage.turn_messages(self.db, 'c')[-1]), answer)
-            self.assertEqual(self.send('那我应该提前做什么？', 'two', Mock(spec=server.TurnStream))['detail'], DETAIL)
+            self.assertEqual(self.send('那我应该提前做什么？', 'two', Mock(spec=server.TurnStream))['detail'], detail)
         self.assertEqual([c.args[2] for c in self.model.call_args_list], ['routing', 'summary'] * 2)
         summary_input = self.model.call_args_list[1].args[1]
-        self.assertEqual(summary_input['detail'], DETAIL)
+        self.assertEqual(summary_input['detail'], detail)
         self.assertEqual(summary_input['question'], QUESTION)
 
     def test_theory_summary_failure_preserves_full_text(self):
@@ -159,9 +161,10 @@ class ProfessionalDetailTests(unittest.TestCase):
         self.assertEqual([c.args[2] for c in self.model.call_args_list], ['routing','answer'])
 
     def test_placeholder_summary_falls_back_to_the_original_verdict(self):
-        self.model.side_effect = [PERSONAL, {'answer':DETAIL, 'source_ids':[]}, {'summary':'具体分析请展开详情查看。'}]
+        detail = DETAIL.replace('\n\n', '\n')
+        self.model.side_effect = [PERSONAL, {'answer':detail, 'source_ids':[]}, {'summary':'具体分析请展开详情查看。'}]
         result = self.send(QUESTION)
-        self.assertEqual((result['content'],result['detail']), (DETAIL.splitlines()[0],DETAIL))
+        self.assertEqual((result['content'],result['detail']), (detail.splitlines()[0],detail))
         self.assertEqual([c.args[2] for c in self.model.call_args_list], ['routing','answer','summary'])
 
     def test_local_excerpt_joins_wrapped_prose_and_preserves_separate_rows(self):

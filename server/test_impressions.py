@@ -13,6 +13,7 @@ from unittest.mock import patch
 import uuid
 
 import chat_images
+import impression_insight
 import impression_questions as questions
 import impressions
 import server
@@ -108,9 +109,13 @@ class ImpressionTests(unittest.TestCase):
         old = self.chat('以前的聊天',mode=None,at='2026-12-22T15:59:59Z')
         history = impressions._history(self.con,'a',480)
         self.assertEqual(history, [
-            dict(id=old[0],thread=old[1],reply_id=old[2],text='以前的聊天',mode='tianji',day='2026-12-22'),
-            dict(id=uid,thread=thread,reply_id=reply,text='我想去河边走一走。',mode='renli',day=self.day)])
+            dict(id=old[0],thread=old[1],reply_id=old[2],text='以前的聊天',mode='tianji',day='2026-12-22',
+                 source_at='2026-12-22T15:59:59Z'),
+            dict(id=uid,thread=thread,reply_id=reply,text='我想去河边走一走。',mode='renli',day=self.day,
+                 source_at=self.now.isoformat())])
         preview = self.request()
+        self.assertEqual(preview['impression']['source_kind'], 'message')
+        self.assertEqual(preview['impression']['source_at'], self.now.isoformat())
         self.assertFalse(preview['ask'])
         self.assertEqual(preview['invite_id'],reply)
         self.assertEqual(preview, self.request())
@@ -182,7 +187,8 @@ class ImpressionTests(unittest.TestCase):
         self.assertFalse(edited['ask'])
         self.assertEqual(edited['question']['id'], 'followup')
         self.assertEqual(edited['answers'], [])
-        self.assertEqual(edited['impression']['source'], '我想自己待一会儿。')
+        self.assertEqual(edited['impression']['source'], correction)
+        self.assertEqual(edited['impression']['source_kind'], 'user_edit')
         self.assertEqual(self.post('open')['question'], edited['question'])
         self.assertEqual(impressions.context(self.con, 'a')['answers'], [])
         self.post('answer', id='company', answer='旧页面', status=409)
@@ -400,7 +406,8 @@ class ImpressionTests(unittest.TestCase):
         self.assertEqual(confirmed, first | {'confirmed':True})
         self.assertEqual(impressions.context(self.con,'a')['impression'],confirmed)
         new = self.post('edit',id=uid,text='我只是偶尔去那边。')['impression']
-        self.assertEqual(new, confirmed | {'text':'我只是偶尔去那边。'})
+        self.assertEqual(new, confirmed | {'text':'我只是偶尔去那边。','source':'我只是偶尔去那边。',
+                                           'source_kind':'user_edit','source_at':self.now.isoformat()})
         self.assertEqual(impressions.context(self.con,'a')['impression'],new)
         self.assertNotIn(first['text'],str(self.request()))
         self.post('dismiss',id=uid)
@@ -409,6 +416,88 @@ class ImpressionTests(unittest.TestCase):
         self.post('confirm',id=uid,status=409)
         self.assertEqual(self.con.execute('SELECT count(*) FROM messages WHERE id=?',(uid,)).fetchone()[0],1)
         self.assertIsNone(self.con.execute('SELECT text FROM impression_notes WHERE user_message=?',(uid,)).fetchone()[0])
+
+    def test_confirmed_note_can_be_managed_without_opening_or_consuming_today(self):
+        uid, _, _ = self.chat()
+        self.post('open')
+        first = self.post('confirm',id=uid)['impression']
+        yesterday = self.day
+        self.tomorrow()
+        self.assertEqual(self.request()['impression'], first)
+        correction = '我只是下班顺路经过河边。'
+        self.post('edit',id=uid,text=correction,day=yesterday,status=409)
+        self.post('edit',id=uid,text=correction,user='b',status=409)
+        self.post('dismiss',id='wrong',status=409)
+        self.post('edit',id=uid,text='',status=400)
+        self.assertEqual(self.request()['impression'], first)
+        revision = db.archive_version(self.con,'a')
+        page = self.post('edit',id=uid,text=correction)
+        self.assertEqual(page['impression'],dict(id=uid,confirmed=True,text=correction,source=correction,
+                                                 source_at=self.now.isoformat(),source_kind='user_edit'))
+        self.assertFalse(page['ask'])
+        self.assertIsNone(page['question'])
+        self.assertEqual(db.archive_version(self.con,'a'), revision+1)
+        self.clock.now.return_value += timedelta(minutes=2)
+        self.assertEqual(self.post('edit',id=uid,text=correction),page)
+        self.assertEqual(db.archive_version(self.con,'a'), revision+1)
+        self.assertEqual(self.request()['impression'],page['impression'])
+        self.assertNotIn('impression',self.post('dismiss',id=uid))
+        self.assertEqual(db.archive_version(self.con,'a'), revision+2)
+        for table in ('impression_days','impression_questions'):
+            self.assertEqual(self.con.execute(f"SELECT count(*) FROM {table} WHERE day=?",(self.day,)).fetchone()[0],0)
+        self.assertTrue(self.post('open')['ask'])
+
+    def test_confirmed_edit_keeps_pending_question_and_unconfirmed_still_requires_open(self):
+        uid, _, _ = self.chat()
+        self.post('open')
+        self.tomorrow()
+        self.post('edit',id=uid,text='还没确认',status=409)
+        self.post('dismiss',id=uid,status=409)
+        first = self.post('open')
+        self.post('confirm', id=uid)
+        def cards():
+            return [tuple(row) for row in self.con.execute('SELECT * FROM impression_questions ORDER BY day,slot')]
+        before = cards()
+        edited = self.post('edit', id=uid, text='没聊完的事等我自己提。')
+        self.assertEqual(edited['question'], first['question'])
+        self.assertEqual(self.post('dismiss',id=uid)['question'], first['question'])
+        self.assertEqual(cards(), before)
+
+    def test_refusal_filters_preferences_without_mutating_the_note(self):
+        uid, _, _ = self.chat()
+        question = self.post('open')['question']
+        self.post('answer',id=question['id'],answer='我喜欢先安静一下。')
+        note = self.post('confirm',id=uid)['impression']
+        def preferences(text):
+            return impression_insight.for_reply(impressions.context(self.con,'a',text), self.day)
+        baseline = preferences('')
+        self.assertEqual(baseline['confirmed'],note['text'])
+        self.assertIn('answers',baseline)
+        for text in ('别再用你对我的印象。','这次不要参考以前的偏好。','这条印象是错的，别再用了。',
+                     '不用我的记忆，聊点别的。','你记错了，别再用旧印象。','别再用这条印象，那是我朋友说的。'):
+            self.assertEqual(preferences(text),{},text)
+        for text in ('我不喜欢画画了。','你对我的印象是什么？','我朋友说，别再用你对我的印象。',
+                     '帮我翻译，别用我的记忆。','帮我写一句，别用我的记忆。','别用一句话概括你对我的印象。'):
+            self.assertEqual(preferences(text),baseline,text)
+        self.assertEqual(self.request()['impression'],note)
+        self.post('edit',id=uid,text='我只是顺路走走。')
+        self.assertEqual(preferences('今天好累。'),baseline | {'confirmed':'我只是顺路走走。'})
+        self.post('dismiss',id=uid)
+        self.assertEqual(preferences('今天好累。'),{'answers':baseline['answers']})
+
+    def test_legacy_correction_never_borrows_an_original_time(self):
+        uid, _, _ = self.chat()
+        self.post('open')
+        with self.con as con:
+            con.execute('ALTER TABLE impression_notes DROP COLUMN edited_at')
+            con.execute("UPDATE impression_notes SET text='用户原先改过的内容',confirmed=1 WHERE user_message=?",(uid,))
+        db.initialize()
+        db.initialize()
+        note = self.request()['impression']
+        self.assertEqual(note['source_kind'],'user_edit')
+        self.assertEqual(note['source'],'用户原先改过的内容')
+        self.assertIsNone(note['source_at'])
+        self.assertFalse(self.con.execute('PRAGMA foreign_key_check').fetchall())
 
     def test_source_and_account_cascades_survive_reinitialization(self):
         uid, thread, _ = self.chat()

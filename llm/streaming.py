@@ -71,6 +71,7 @@ FIRST_TEXT_TIMEOUT = 30
 FIRST_IMAGE_TIMEOUT = 60
 _peer = ContextVar('guigui_stream_peer', default=None)
 _turn = ContextVar('guigui_app_turn', default=None)
+_writer_scope = ContextVar('guigui_writer_scope', default=None)
 
 
 class TemporaryModelError(Fault):
@@ -201,9 +202,12 @@ def retry_before_output(request):
 def request_scope(peer):
     marker = _peer.set(peer)
     turn = _turn.set(_AppTurn() if PROVIDER == 'openai' else None)
+    scope = {}
+    writer = _writer_scope.set(scope)
     try:
-        yield
+        yield scope
     finally:
+        _writer_scope.reset(writer)
         _turn.reset(turn)
         _peer.reset(marker)
         if peer is not None:
@@ -746,6 +750,13 @@ def caption_text(text):
 
 
 def chat_request(system, payload, purpose):
+    # Bind optional display facts to the actual writer, not a guess from the
+    # question or the routing model. Never copy its prompt or profile here.
+    scope = _writer_scope.get()
+    if purpose == 'answer' and scope is not None:
+        scope['task'] = bool(payload.get('text_task') or payload.get('delivery_language'))
+        scope['personal'] = (payload.get('route') == 'personal' and bool(payload.get('saved_profile'))
+                             and not payload.get('pair_reading') and not payload.get('chart_limit'))
     # Only the trusted photo adapter sets this top-level field. Keep pixels out of text.
     text_only = provider() == 'deepseek'
     if text_only and any(k in payload for k in ('image_jpeg', 'image_jpegs', 'image_url', 'image_id', 'image_ids')):

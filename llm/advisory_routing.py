@@ -5,6 +5,7 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 import feng_shui
+import light_dialogue
 import advisory_days
 import reading_context
 import shape_knowledge
@@ -178,7 +179,14 @@ def ordinary_request(question, *, photo=False):
     final = re.split(r'[，,。！？!?；;\n]', question.rstrip().rstrip('，,。！？!?；;'))[-1].strip()
     if re.fullmatch(r'(?:今天)?(?:请|先|就)*(?:停(?:止|下|一下)?|算了|到此为止|别说了|聊?到这[里儿]?)吧?', final):
         return True
-    if photo and re.search(r'抄(?:写|下来|出来)|誊写|读出|提取|(?:什么|哪)(?:[一二两三四几]个?)?字'
+    if photo and re.search(r'抄(?!袭)|誊写', question):
+        # The last clause may only specify layout or decline interpretation.
+        request = re.sub(r'(?:别|不用|不要|不必|无需|不)再?(?:解读|解释|分析|算命|看盘|推演)', '', question)
+        request = re.sub(r'(?:帮我|请)?看(?:看|下|一下)(?:这张|那张)?图', '', request)
+        if not re.search(r'(?:别|不用|不要|不必|无需|不是|不)(?:要你|再|只|照|光)*(?:抄|誊写)'
+                         r'|解读|解盘|分析|解释|推演|算算|看盘|看看|运势如何|(?:再|顺便|请|帮我)(?:说|看|算)', request):
+            return True
+    if photo and re.search(r'读出|提取|(?:什么|哪)(?:[一二两三四几]个?)?字'
                            r'|(?:(?:图|照片|拍得|看得).{0,6}|个字|文字|字迹)(?:清楚|清晰|模糊)(?:吗|么|吧)?$', final):
         return True
     if _SUPPORT_REQUEST.fullmatch(final):
@@ -435,6 +443,9 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
         saved_pillars = (profile or {}).get('pillars') or {}
         available = [k for k in ('year','month','day','hour') if reading_context.valid_pillar(saved_pillars.get(k))]
         routing = ROUTING
+        if light_dialogue.incident(question):
+            routing += ('\n偶发小事、民俗好奇或担心征兆都按 chat，不需要本人命盘。'
+                        '若是台词或翻译、代写，仍按原任务标 text_task。另有明确解盘请求时按所问解读。')
         if previous_mode:
             domain = '命理等专业解读' if previous_mode == 'tianji' else '普通对话'
             routing += ('\n本会话上一次完成的是' + domain + '，仅在省略式追问时参考。'
@@ -468,10 +479,15 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
         routes = dict(routes, route='chat')
     route=routes.get('route')
     subject = routes.get('chart_request')
-    text_task = (subject == 'text_task' or shape_knowledge.text_task(feng_shui.active_request(question))
+    active = feng_shui.active_request(question)
+    text_task = (subject == 'text_task' or shape_knowledge.text_task(active)
                  or (route == 'chat' and bool(routes.get('delivery_language'))))
-    if route == 'chat' and not text_task:
-        text_task = bool(ongoing_translation(question, (r['content'] for r in reversed(nearby) if r['role'] == 'user')))
+    if not text_task:
+        casual = app and (light_dialogue.incident(active) or light_dialogue.life_choice(active))
+        if casual and light_dialogue.writing_task(active):
+            text_task = True
+        elif route == 'chat' or casual:
+            text_task = bool(ongoing_translation(question, (r['content'] for r in reversed(nearby) if r['role'] == 'user')))
     # Apply the account boundary before any early return to the ordinary writer.
     if not text_task and not test_chart:
         active = advisory_days.active_text(question)

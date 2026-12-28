@@ -15,6 +15,7 @@ import classics_search
 import reading_context
 import shape_knowledge
 import feng_shui
+import light_dialogue
 from storage import Fault
 import usage_meter
 from advisory_prompts import (ROUTING, PERSONA, PROFESSIONAL, JSON_REPLY, TEXT_REPLY,
@@ -752,13 +753,18 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         ordinary = advisory_routing.ordinary_request(task)
     if ordinary and not text_task and (natal_request := dao_context.pasted_natal_request(question)):
         ordinary = advisory_routing.ordinary_request(natal_request)
-    if on_mode and (ordinary or text_task or (previous_mode == 'renli' and advisory_routing.continues_topic(question))):
+    guidance = ''
+    if (on_mode and not (resumed or test_chart or text_task or routes.get('setup_requested') or routes.get('route') == 'profile')
+            and light_dialogue.incident(feng_shui.active_request(task))):
+        # An anecdote must not reopen a prior daily reading or send birth data to the writer.
+        guidance = light_dialogue.INCIDENT
+    if on_mode and (guidance or ordinary or text_task or (previous_mode == 'renli' and advisory_routing.continues_topic(question))):
         # A correction must precede local calendar/reading fallbacks and missing-profile prompts.
         on_mode('renli')
         if not text_task:
             memory = recalled_memory()
         return _chat_answer(question, memory, profile, calendar_now, routes, missing_birth, text_task,
-                            on_delta, on_progress, renli=True, companion=companion)
+                            on_delta, on_progress, renli=True, companion=companion, guidance=guidance)
     # A dated lookup is independent of the homepage card, live GX sample and
     # the classifier's estimate of which calendar layers are available.
     if (not text_task and routes.get('chart_request') != 'other' and not routes.get('delivery_language')
@@ -799,7 +805,8 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                 on_delta(pair)
             return pair, []
         if pair:
-            delta = reading_delta()
+            mark_reading()
+            delta = on_reading(pair=True) if on_reading else on_delta
             opening = pair['day_comparison'] + '\n\n'
             if delta:
                 delta(opening)
@@ -861,6 +868,13 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                                 recent=nearby,clock=clock,calendar_now=calendar_now,on_progress=on_progress,period_question=intent.period_question)
         fields = routes.get('fields') if isinstance(routes.get('fields'),list) else []
         asks_chart = route=='profile' and ('pillars' in fields or 'day_master' in fields or re.search(r'日主|日元|日干',task))
+        if (on_mode and route in ('chat', 'personal') and not (test_chart or resumed or text_task
+                or routes.get('setup_requested') or _GX_DETAIL.search(task) or _PERSONAL_RESULT.search(task))
+                and light_dialogue.life_choice(task)):
+            on_mode('renli')
+            return _chat_answer(question, recalled_memory(), profile, calendar_now, routes, missing_birth,
+                                text_task, on_delta, on_progress, renli=True,
+                                companion=companion, guidance=light_dialogue.CHOICE)
         if route=='personal' or asks_chart:
             notice = birth_notice(missing_birth)
             if routes.get('setup_requested') is True:
@@ -900,13 +914,13 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
 
 
 def _chat_answer(question, memory, profile, calendar_now, routes, missing_birth, text_task,
-                 on_delta, on_progress, *, renli, companion=None):
+                 on_delta, on_progress, *, renli, companion=None, guidance=''):
     subject = routes.get('chart_request')
     data = dict(question=question, memory=memory, calendar_now=calendar_now, evidence={}, native={},
-                instruction='', route='chat', profile_saved=bool(profile))
+                instruction=guidance, route='chat', profile_saved=bool(profile))
     if renli:
         data['answer_mode'] = 'renli'
-    if not text_task and subject != 'other':
+    if not text_task and not guidance and subject != 'other':
         data['saved_profile'] = model_profile(profile)
     if text_task:
         data['text_task'] = True

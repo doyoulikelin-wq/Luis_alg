@@ -368,7 +368,7 @@ class AppTakeoverTests(unittest.TestCase):
 
     def test_summary_timeout_extracts_verified_answer_without_switching(self):
         self.personal()
-        detail = '眼下不建议签约。\n\n' + DETAIL
+        detail = '眼下不建议签约。\n' + DETAIL  # No standalone first paragraph.
         self.replies = [body(PERSONAL), text(detail), self.stall(), body({'summary':'眼下建议签约。'})]
         chunks, result = self.finish(self.request(QUESTION))
         self.assertEqual((chunks,result['message']['detail']), ('眼下不建议签约。', detail))

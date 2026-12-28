@@ -28,6 +28,8 @@ import impressions
 import impression_insight
 import admin_chat
 import chat_images
+import image_chart
+import dialogue_view
 import dao_context
 import admin_view
 import usage_meter
@@ -175,12 +177,14 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 archive_version=db.archive_version(con,acct)
                 if account['id'] != acct: raise Fault(404,'not_found','会话不存在。')
                 prior=db.turn_messages(con,thread,client)
+                reference=image_chart.reference(body)
                 requested_shape=body.get('shape_context')
                 if isinstance(requested_shape,dict):
                     allowed = ripple_chat.FIELDS if ripple_chat.is_card(requested_shape) else shape_context.FIELDS
                     if set(requested_shape)-allowed: shape_context.invalid()
                     requested_shape={k:v for k,v in requested_shape.items() if v is not None}
                 if prior and (prior[0]['content'] != question or db.image_digests(con, prior[0]['id']) != image_digests
+                              or db.as_message(prior[0]).get('image_reference') != reference
                               or db.as_message(prior[0]).get('shape_context') != requested_shape):
                     raise Fault(409,'id_conflict','请为新内容使用新的发送标识。')
                 if len(prior)==2:return {'user_message':db.as_message(prior[0]),'message':db.as_message(prior[1])}
@@ -210,6 +214,9 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     con.execute("UPDATE conversations SET updated_at=?, title=CASE WHEN title='新对话' THEN ? ELSE title END WHERE id=? AND account=?",(now,question[:25],thread,acct))
                     if images:
                         db.save_images(con, uid, image_digests, images)
+                    if reference:
+                        con.execute('INSERT INTO image_references(user_message,reference_json) VALUES(?,?)',
+                                    (uid,json.dumps(reference)))
                 if not prior and 'shape_context' in body:
                     con.execute('INSERT INTO shape_turns(user_message,shape_json) VALUES(?,?)',
                                 (uid,json.dumps(shape,ensure_ascii=False)))
@@ -239,7 +246,7 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 nonlocal answer_mode
                 answer_mode = mode
             options={'username':account['username'], 'lookup': lambda terms: db.memory(con,acct,thread,terms,uid),
-                     'companion': lambda today: impression_insight.for_reply(impressions.context(con,acct), today),
+                     'companion': lambda today: impression_insight.for_reply(impressions.context(con,acct,question), today),
                      'on_mode': on_mode, 'previous_mode': previous_mode,
                      'observation_context': body.get('observation_context'), 'missing_birth': missing}
             if route.kind == 'chat':
@@ -273,9 +280,24 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 options['on_progress']=progress
                 progress('understanding')
             detail = None
+            writer = {}
+
+            def build_view():
+                if route.translation or route.ordinary or writer.get('task'):
+                    return None
+                mode = answer_mode or 'tianji'
+                if ((images or route.image_chart) and
+                        (mode != 'tianji' or not route.image_chart or not route.image_chart.get('selected'))):
+                    return None
+                own = (mode == 'tianji' and route.kind == 'chat' and not route.image_chart
+                       and not missing and writer.get('personal'))
+                return dialogue_view.build(question, text, detail, mode, chart=route.image_chart,
+                                           profile=profile if own else None, kind=route.kind)
+
             if not route.local:
-                with streaming.request_scope(stream):
+                with streaming.request_scope(stream) as writer:
                     route, text, citations, detail = turn_router.generate(route, question, profile, body, options)
+                view = build_view()
             if stream is not None:
                 stream.check_connection()
             with con:
@@ -291,11 +313,15 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     text = turn_router.local_answer(route, question, profile, missing, quota_allowed=quota_allowed)
                     text, detail = turn_router.local_display(text)
                     citations = []
+                    view = build_view()
                 now=db.stamp();aid=str(uuid.uuid4());con.execute("INSERT INTO messages VALUES (?,?,?,'assistant',?,?,?)",(aid,thread,client,text,json.dumps(citations,ensure_ascii=False),now))
                 # Local readings can finish without calling the chat writer.
                 con.execute('INSERT INTO answer_modes(answer,answer_mode) VALUES(?,?)', (aid, answer_mode or 'tianji'))
                 ripple_chat.remember(con,aid,revision,route.reading)
                 db.save_detail(con, aid, detail, kind='feng_shui' if route.kind == 'feng_shui' else 'professional')
+                if route.image_chart:
+                    image_chart.save(con, aid, uid, route.image_chart)
+                db.save_view(con, aid, view)
                 con.execute('UPDATE conversations SET updated_at=? WHERE id=? AND account=?',(now,thread,acct))
                 admin_chat.finish_attempt(con, attempt, 'completed', time.monotonic()-started, meter.summary())
                 both=db.turn_messages(con,thread,client)
@@ -305,7 +331,7 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     with BACKGROUND_LOCK:
                         if BACKGROUND_TURNS.pop(turn_key, None) is None:
                             raise PeerClosed()
-            if stream is not None and (route.local or detail):
+            if stream is not None and not sent_mode and (route.local or detail):
                 # The quota and answer are now durable; a retry replays this exact result.
                 attempt=None
                 emit_delta(text)
@@ -713,9 +739,10 @@ class Handler(BaseHTTPRequestHandler):
         if (verb,path)==('GET','/memory/search'):
             query=parse_qs(parts.query).get('q',[''])[0].strip()[:250]
             if not query:return {'messages':[]}
-            rows = con.execute(f'SELECT m.*,d.detail,a.answer_mode,{db.IMAGE_COLUMNS} FROM messages m JOIN conversations c ON m.conversation=c.id '
+            rows = con.execute(f'SELECT m.*,d.detail,a.answer_mode,v.view_json,{db.IMAGE_COLUMNS} FROM messages m JOIN conversations c ON m.conversation=c.id '
                                'LEFT JOIN chat_images i ON i.user_message=m.id '
                                'LEFT JOIN answer_modes a ON a.answer=m.id '
+                               'LEFT JOIN answer_views v ON v.answer=m.id '
                                'LEFT JOIN feng_shui_details d ON d.answer=m.id WHERE c.account=? AND '
                                '(instr(lower(m.content),lower(?))>0 OR instr(lower(d.detail),lower(?))>0) '
                                'ORDER BY m.rowid DESC',(acct,query,query))

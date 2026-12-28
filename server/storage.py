@@ -32,6 +32,9 @@ CREATE INDEX IF NOT EXISTS archive_conversation ON messages(conversation);
 CREATE TABLE IF NOT EXISTS answer_modes (
  answer TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
  answer_mode TEXT NOT NULL CHECK(answer_mode IN ('renli','tianji')));
+CREATE TABLE IF NOT EXISTS answer_views (
+ answer TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ view_json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS impression_days (
  account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  day TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0,
@@ -45,7 +48,8 @@ CREATE TABLE IF NOT EXISTS impression_questions (
 CREATE TABLE IF NOT EXISTS impression_notes (
  account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  user_message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
- text TEXT, source TEXT, confirmed INTEGER NOT NULL DEFAULT 0, welcomed INTEGER NOT NULL DEFAULT 0);
+ text TEXT, source TEXT, confirmed INTEGER NOT NULL DEFAULT 0, welcomed INTEGER NOT NULL DEFAULT 0,
+ edited_at TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS impression_current ON impression_notes(account) WHERE text IS NOT NULL;
 CREATE TABLE IF NOT EXISTS chat_images (
  user_message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
@@ -105,15 +109,19 @@ def initialize():
         if 'kind' not in {r['name'] for r in con.execute('PRAGMA table_info(feng_shui_details)')}:
             con.execute("ALTER TABLE feng_shui_details ADD COLUMN kind TEXT NOT NULL DEFAULT 'feng_shui' "
                         "CHECK(kind IN ('feng_shui','professional'))")
+        if 'edited_at' not in {r['name'] for r in con.execute('PRAGMA table_info(impression_notes)')}:
+            con.execute('ALTER TABLE impression_notes ADD COLUMN edited_at TEXT')
         con.commit()
         import identity
         import lab_store
         import materials
         import user_insights
+        import image_chart
         identity.initialize(con)
         user_insights.initialize(con)
         lab_store.initialize(con)
         materials.initialize(con)
+        image_chart.initialize(con)
     DB.chmod(0o600)
 
 
@@ -219,6 +227,8 @@ def as_message(row):
     result.update(image_fields(row))
     if 'shape_json' in row.keys() and row['shape_json']:
         result['shape_context'] = json.loads(row['shape_json'])
+    if 'reference_json' in row.keys() and row['reference_json']:
+        result['image_reference'] = json.loads(row['reference_json'])
     if 'detail' in row.keys() and row['detail']:
         result['detail'] = plain_text(row['detail']) if assistant and isinstance(row['detail'], str) else row['detail']
     # A history refresh can recover a committed turn without resubmitting a cancelled request.
@@ -226,13 +236,17 @@ def as_message(row):
         result['client_id'] = row['client_id']
     if 'answer_mode' in row.keys() and row['answer_mode']:
         result['answer_mode'] = row['answer_mode']
+    if 'view_json' in row.keys() and row['view_json']:
+        result['tianji_view'] = json.loads(row['view_json'])
     return result
 
 
 def turn_messages(con, thread, client=None):
-    query = (f'SELECT m.*, s.shape_json, {IMAGE_COLUMNS}, d.detail, a.answer_mode FROM messages m '
+    query = (f'SELECT m.*, s.shape_json, r.reference_json, {IMAGE_COLUMNS}, d.detail, a.answer_mode, v.view_json FROM messages m '
              'LEFT JOIN answer_modes a ON a.answer=m.id '
+             'LEFT JOIN answer_views v ON v.answer=m.id '
              'LEFT JOIN shape_turns s ON s.user_message=m.id '
+             'LEFT JOIN image_references r ON r.user_message=m.id '
              'LEFT JOIN chat_images i ON i.user_message=m.id '
              'LEFT JOIN feng_shui_details d ON d.answer=m.id '
              'WHERE m.conversation=?')
@@ -278,6 +292,12 @@ def translation_requests(con, thread, recent):
 def save_detail(con, aid, detail, *, kind='feng_shui'):
     if detail:
         con.execute('INSERT INTO feng_shui_details(answer,detail,kind) VALUES(?,?,?)', (aid, detail, kind))
+
+
+def save_view(con, aid, view):
+    if view is not None:
+        con.execute('INSERT INTO answer_views(answer,view_json) VALUES(?,?)',
+                    (aid, json.dumps(view, ensure_ascii=False, separators=(',', ':'), allow_nan=False)))
 
 
 def last_feng_shui(con, thread):
