@@ -150,11 +150,35 @@ def task_window(question, recent, size, agreement=None):
     return turns
 
 
+def outlook_task(question):
+    """Match only an explicit outlook request. Keep the original text for the writer."""
+    if '运气' not in question and '运势' not in question:
+        return question
+    parts = re.split(r'[，,。！？!?；;\n]+', question.rstrip('，,。！？!?；; \n'), maxsplit=1)
+    if '运气' not in parts[-1] and (len(parts) == 1 or '运势' not in parts[-1]):
+        return question
+    if len(parts) == 2:
+        # A mishap may have its own date. Don't count that as another requested day.
+        if (not light_dialogue.incident(parts[0]) or light_dialogue.writing_task(parts[0])
+                or advisory_days._OTHER_SUBJECT.search(parts[0]) or re.search(r'说|问|转述', parts[0])):
+            return question
+    task = parts[-1].strip().replace('运气', '运势').replace('咋样', '怎么样')
+    if feng_shui.declines_reading(task, _READING_TOPICS):
+        return task
+    task = re.sub(r'^那么?[，,\s]*', '', task)
+    if (re.search(r'看|算|查|问|想知道|分析|解读|怎么样|怎样|如何|好不好|好吗', task)
+            and (_ANNUAL_QUERY.fullmatch(task) or _FORTUNE_REQUEST.fullmatch(advisory_days._without_dates(task)))):
+        return task
+    return question
+
+
 def active_task(question, route=None):
     """Scope a refusal to its domain without changing the model's original input."""
     question = feng_shui.requested_before_refusal(question, _READING_TOPICS, _ASK_READING)
     if route is None:
         return question
+    if route in ('chat', 'personal'):
+        question = outlook_task(question)
     parts = re.split(r'[，,。！？!?；;\n]+', question, maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
         return question
@@ -581,7 +605,7 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
         saved_pillars = (profile or {}).get('pillars') or {}
         available = [k for k in ('year','month','day','hour') if reading_context.valid_pillar(saved_pillars.get(k))]
         routing = ROUTING
-        if light_dialogue.incident(question):
+        if light_dialogue.incident(outlook_task(question) if app else question):
             routing += ('\n偶发小事、民俗好奇或担心征兆都按 chat，不需要本人命盘。'
                         '若是台词或翻译、代写，仍按原任务标 text_task。另有明确解盘请求时按所问解读。')
         if previous_mode:

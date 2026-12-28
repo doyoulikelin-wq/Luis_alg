@@ -185,7 +185,10 @@ class ScopeTests(unittest.TestCase):
                 return dict(route='theory',reading_focus=[],knowledge_terms=['冬月调候','印星'])
             self.assertEqual(set(data['native']),{'joint_reading'})
             self.assertFalse(data['evidence'])
-            self.assertIn('不等于单用无效',data['native']['joint_reading'])
+            meaning = data['native']['joint_reading']
+            for fact in ('单独加入都有正增益', '联合净增益比只取其中任何一部分都高',
+                         '结果中明确标出的主用和辅助', '用量比例不能从排名推出'):
+                self.assertIn(fact, meaning)
             return {'answer':'就是把两项当作一组来比较。','source_ids':[]}
         with (patch.object(advisory,'model_json',side_effect=model),
               patch.object(advisory.classics_search,'retrieve') as retrieve,

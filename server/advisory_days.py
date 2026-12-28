@@ -174,7 +174,17 @@ def dates_for(text, today, prior=None):
 
 
 def _without_dates(text):
-    return _DATE.sub('', _SPAN.sub('', text)).removeprefix('从')
+    # Drop a conjunction only between dates, never between people or topics.
+    text = _SPAN.sub('', text)
+    parts = []
+    end = 0
+    for match in _DATE.finditer(text):
+        gap = text[end:match.start()]
+        if not end or gap.strip() not in ('和', '与', '跟', '以及', '、', '，', ','):
+            parts.append(gap)
+        end = match.end()
+    parts.append(text[end:])
+    return ''.join(parts).removeprefix('从')
 
 
 def _without_period(text):
@@ -277,6 +287,8 @@ def _resolve(text, clock, prior, classified=False):
 
 def resolve(question, recent, clock, *, classified=False):
     """Only the user's uninterrupted thread can supply a missing date, never a model claim."""
+    from advisory_routing import outlook_task
+
     text = active_text(question)
     if not text:
         return None
@@ -286,7 +298,8 @@ def resolve(question, recent, clock, *, classified=False):
             continue
         at = instant(row['at']).astimezone(clock.tzinfo) if row.get('at') else clock
         try:
-            prior = _resolve(active_text(row['content']), at, prior)
+            # History stores the original utterance, including any dated background.
+            prior = _resolve(active_text(outlook_task(row['content'])), at, prior)
         except ValueError:
             prior = None
     try:
@@ -360,7 +373,7 @@ def facts_for(request, profile):
 
 _GUIDE = """本轮已排出 chart_reading.periods.day 中 requested_period 对应的流日。多日逐一看 windows。
 程序会逐日展示干支、日干对日主的十神、合冲、黄历宜忌、交节及换日，只需要你补上贴合问题的一句生活解读。
-按每一天单独的日主关系、interactions 和所问主题，给一个可尝试的做法和理由，逐日有区别。不作成败预测。
+按每天的日主关系、interactions 和所问主题，说清当天可以怎么做、为什么。建议尽量在28字内，体现当天的差别，不套通用提醒，不作成败预测。
 只输出每个日期一行，格式为 YYYY-MM-DD 加一个空格再加一句建议，不用标题或前后说明。
 不复述日期以外的数字、干支、十神、黄历、时辰、成数或分数，不猜个人喜用。历史回复中任何缺盘、无法排日的说法均已失效。"""
 _HINTS = {

@@ -286,10 +286,9 @@ for _relation, (_same, _opposite) in zip(('与日主同五行', '日主所生', 
         _TERMS[_name] = f'{_name}按天干相对日主的生克和阴阳来定，属{_relation}，与日主阴阳{_polarity}。'
 
 
-_JOINT_GLOSS = ('联合方案把其中几个五行作为一组，比较它们在这张盘、这个时点一起纳入试算的相对效果。'
-                '合格方案中的元素各自有正增益，合用的净增益高于任一真子组。这个结果不等于单用无效、'
-                '命里缺这些元素、两者用量相等、需要一比一搭配、现实生活少了一项便办不成事。'
-                '有无固定主次只能看这条结果是否实际标明。')
+_JOINT_GLOSS = ('共同入选说的是这张盘在这个时点的试算结果。每一项单独加入都有正增益，'
+                '整组的联合净增益比只取其中任何一部分都高。'
+                '主次只按结果中明确标出的主用和辅助来讲。合用时的用量比例不能从排名推出。')
 
 
 def reading_text(row):
@@ -628,7 +627,7 @@ class _PersonalReading:
         if ranking:
             instructions+=' 只回答所问榜单和名次，包括并列。没有所问数据时直接说明。不要补报其他候选、章节或未要求的分数。被问到分数时，delta_J 在正文称「增益」，V 称「净增益」。'
         elif any('actions' in section for section in public.values()):
-            instructions+=' actions 是逐一加入一种干支动作后的排名，delta_J 为相对原盘的增益。directions 是五行组合的联合试算排名，V 为扣除组合复杂度的净增益。保留算核的名次及并列；只有 alternatives 中入选的整组是喜用。只答被问到的榜及对应时点，不把单动作、尊神或佐神当作五行喜用。baseline 中的尊神和佐神是日干月支的取法；典籍只支持这个取法，具体分数与排名由算核给出。只有正文用到该取法才选它的 source_ids。解释共同入选时按这组比较的含义说，不表示两种元素缺一不可、单用无效或数量相等，更不代表现实中一定缺什么。'
+            instructions+=' actions 是逐一加入一种干支动作后的排名，delta_J 为相对原盘的增益。directions 是五行组合的联合试算排名，V 为扣除组合复杂度的净增益。保留算核的名次及并列；只有 alternatives 中入选的整组是喜用。只答被问到的榜及对应时点，不把单动作、尊神或佐神当作五行喜用。baseline 中的尊神和佐神是日干月支的取法；典籍只支持这个取法，具体分数与排名由算核给出。只有正文用到该取法才选它的 source_ids。问到共同入选时，只解释所问的区别。' + _JOINT_GLOSS
         else:
             instructions+=' 把实际使用结果的 source_ids 原样列出。'
         named_work = bool(re.search(r'《[^《》]+》',self.question)) or any(

@@ -349,8 +349,10 @@ def _element_answer(text, pillars, known):
             locations[item['element']][2].append(f"{label[0]}支{branch}藏{detail}")
         columns.append(f"{label}{pillars[key]}，{stem['stem']}属{stem['element']}，{branch}属{hidden[0]['element']}，"
                        f"{label[0]}支{branch}藏{'、'.join(column_hidden)}。")
-    lines = [] if known else ['时柱未知，只核对年、月、日三柱，不能断定全盘缺哪一行。']
+    lines = []
     missing = '、'.join(e for e in targets if not any(locations[e]))
+    if not known and (missing or len(targets) > 1):
+        lines.append('时柱未知，只核对年、月、日三柱。')
     if len(targets) == 5:
         visible_missing = '、'.join(e for e in targets if not any(locations[e][:2]))
         lines.append(('两种看法的结果相同。' if visible_missing == missing else '两种看法的结果不同。')
@@ -361,8 +363,6 @@ def _element_answer(text, pillars, known):
             if hidden and not stems and not branches:
                 lines.append(f"{element}只见于藏干，{'、'.join(hidden)}。")
         lines.extend(columns)
-    elif not missing:
-        lines.append(f'盘里有{"、".join(targets)}，不能说完全缺。')
     for element in targets:
         stems, branches, hidden = locations[element]
         if not any((stems, branches, hidden)):
@@ -370,12 +370,17 @@ def _element_answer(text, pillars, known):
             continue
         if len(targets) == 5:
             continue
+        partial = not known and len(targets) == 1
+        if not stems and not branches:
+            limit = '时柱未知，已知三柱的' if partial else ''
+            lines.append(f'有{element}，{"、".join(hidden)}。{limit}天干和地支本属都未见{element}。')
+            continue
         visible = [f'{"、".join(names)}属{element}' if names else f'{layer}未见{element}'
                    for names, layer in ((stems, '天干'), (branches, '地支本属'))]
-        if not stems and not branches:
-            visible = [f'天干和地支本属都未见{element}，但藏干中有']
-        lines.append('，'.join(visible) + '。' + ('、'.join(hidden) or f'藏干未见{element}') + '。')
-    lines.append('五行没见到也不代表该补，还要另看喜忌。')
+        lines.append(('时柱未知，' if partial else '') + '，'.join(visible) + '。'
+                     + ('、'.join(hidden) or f'藏干未见{element}') + '。')
+    if not known and missing:
+        lines.append(f'时柱里还可能有{missing}，要等补齐时柱再判断。')
     return '\n'.join(lines)
 
 

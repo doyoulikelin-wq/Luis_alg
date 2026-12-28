@@ -447,19 +447,33 @@ class AppTakeoverTests(unittest.TestCase):
     def test_cancel_during_photo_classification_does_not_switch(self):
         self.check_cancel(question='镜子对着床会照到换衣服的人吗？', image_jpeg=WHITE)
 
-    def test_no_backup_keeps_original_timeout_and_non_app_never_switches(self):
-        def slow(handler):
-            time.sleep(0.35)
-            handler.wfile.write(text('较慢的原答。').encode())
-        self.replies = [slow, 503, 503]
+    def test_no_backup_text_deadline_allows_retry(self):
         self.keys['GUIGUI_MODEL_KEY'] = ''
-        self.assertEqual(self.finish(self.request())[0], '较慢的原答。')
-        self.keys['GUIGUI_MODEL_KEY'] = 'secondary-fixture'
+        self.replies = [self.stall(heartbeat=': beat\n\n'), text('重试完成。')]
+        chunks, _ = self.finish(self.request(), error='model_stream_incomplete')
+        self.assertEqual(chunks, '')
+        self.assertTrue(self.stopped.wait(1))
+        self.assertEqual(self.finish(self.request())[0], '重试完成。')
+        self.expect('/gpt','/gpt')
+
+    def test_no_backup_image_deadline_uses_local_notice(self):
+        self.keys['GUIGUI_MODEL_KEY'] = ''
+        self.replies = [self.stall(), self.stall()]
+        for client, question, notice in [('caption', '图中是什么颜色？', '请稍后重试。'),
+                                         ('photo', '', '可以用文字描述一下你想让我看的内容吗？')]:
+            self.stopped.clear()
+            chunks, _ = self.finish(self.request(question, client=client, image_jpeg=BLACK))
+            self.assertEqual(chunks, turn_router.NO_VISION + notice)
+            self.assertTrue(self.stopped.wait(1))
+        self.expect('/gpt','/gpt')
+
+    def test_non_app_and_direct_deepseek_never_switch(self):
+        self.replies = [503, 503]
         with self.assertRaises(storage.Fault):
             advisory.model_json('非 App',{},'routing')
         with patch.object(streaming,'PROVIDER','deepseek'):
             self.finish(self.request(client='old'), error='model_unavailable')
-        self.expect('/gpt','/gpt','/ds')
+        self.expect('/gpt','/ds')
 
     def test_invalid_request_is_not_a_temporary_outage(self):
         self.replies = [400]

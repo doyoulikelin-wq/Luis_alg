@@ -26,7 +26,7 @@ class Boundary(unittest.TestCase):
                             for src, dst in [('甲方', '乙方'), ('乙方', '甲方')]]))
             self.assertIn(f'{count}种时柱组合', line)
             self.assertNotIn('子时', line)
-            self.assertIn('不代表概率', line)
+            self.assertIn('只计排法，不算概率', line)
 
     def test_half_requires_cross_chart_center_and_incomplete_natal_trio(self):
         def notes(a, b):
@@ -182,7 +182,7 @@ class Integration(unittest.TestCase):
                     self.assertIn(side + '时辰不详', line)
                     self.assertIn('13种时柱组合', line)
                     self.assertIn('子时分早晚', line)
-                    self.assertIn('不代表概率', line)
+                    self.assertIn('只计排法，不算概率', line)
                 source = next(d for d in report['directions'] if d['source'] == side)
                 other = next(d for d in report['directions'] if d['receiver'] == side)
                 self.assertEqual((source['day_role'], other['day_role']), ('偏财', '七杀'))
@@ -226,8 +226,8 @@ class Integration(unittest.TestCase):
         self.assertIn('固定三柱', line)
         self.assertIn('子时分早晚', line)
         self.assertIn('每人13种，两两搭配共169种时柱组合', line)
-        self.assertIn('不代表概率', line)
-        self.assertIn('不能确定时辰', line)
+        self.assertIn('只计排法，不算概率', line)
+        self.assertIn('出生记录', line)
         import feng_shui
         self.assertLessEqual(len(line), feng_shui.SHORT_LIMIT)
         for direction in pair['directions']:

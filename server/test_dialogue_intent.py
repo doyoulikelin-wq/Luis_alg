@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import advisory
+import advisory_days
 import advisory_routing
 import server
 import test_feng_shui
@@ -42,6 +43,64 @@ class DialogueIntent(unittest.TestCase):
     def save_profile(self):
         with self.app.db as con:
             con.execute("UPDATE accounts SET profile=? WHERE id='a'", (json.dumps(PROFILE),))
+
+    def test_explicit_luck_requests_use_the_reading_path_even_if_classified_as_chat(self):
+        for q in ('我最近运气怎么样？', '请帮我算算最近的运气。', '我的运势如何？'):
+            self.assertIn('生辰资料', self.turn(q, 'tianji'))
+            self.assertNotIn('answer', self.calls)
+        self.save_profile()
+        for q in ('运气怎么样？', '我最近运气怎么样？', '下个月运气如何？', '明年我的运气怎么样？'):
+            self.turn(q, 'tianji')
+            self.assertEqual((self.writer['route'], self.writer['question']), ('personal', q))
+            self.assertIn('chart_reading', self.writer)
+
+    def test_separate_outlook_question_after_mishap_uses_only_the_requested_day(self):
+        from test_advisory_days import CalendarClock
+        self.enterContext(patch.object(advisory, 'datetime', CalendarClock))
+        self.enterContext(patch('storage.stamp', return_value='2026-12-20T09:04:00Z'))
+        self.save_profile()
+        for route in ({'route':'chat', 'chart_request':'none'},
+                      {'route':'personal', 'chart_request':'self', 'reading_focus':['day']}):
+            self.route = route
+            for q, date in (('今天打碎了杯子，明天运气怎么样？', '2026-12-21'),
+                            ('今天打碎了杯子，明天运势怎么样？', '2026-12-21'),
+                            ('今天打碎了杯子，那明天运气怎么样？', '2026-12-21'),
+                            ('今天打碎了杯子，那明天运势怎么样？', '2026-12-21'),
+                            ('昨天摔了一跤，后天运气咋样？', '2026-12-22'),
+                            ('昨天摔了一跤，那么我后天运气咋样？', '2026-12-22')):
+                with self.subTest(route=route['route'], question=q):
+                    for question in (q, '那天的财运呢？'):
+                        self.turn(question, 'tianji')
+                        self.assertEqual(question, self.writer['question'])
+                        day = self.writer['chart_reading']['periods']['day']
+                        self.assertEqual(day.get('requested_period'), date, question)
+            for q in ('昨天摔了一跤，那明后天的运势如何？', '今天打碎了杯子，明天和后天的运气怎么样？',
+                      '今天打碎了杯子，明天和后天的运势怎么样？', '今天打碎了杯子，那明天与后天的运气如何？'):
+                with self.subTest(route=route['route'], question=q):
+                    for question in (q, '那两天的财运呢？'):
+                        self.turn(question, 'tianji')
+                        self.assertEqual(question, self.writer['question'])
+                        days = self.writer['chart_reading']['periods']['day']['windows']
+                        self.assertEqual([d['requested_period'] for d in days], ['2026-12-21', '2026-12-22'])
+
+    def test_only_conjunctions_between_dates_are_removed(self):
+        self.assertEqual(advisory_days._without_dates('明天、后天和大后天我和对方的运气怎么样？'),
+                         '我和对方的运气怎么样？')
+        self.assertEqual(advisory_days._without_dates('我和明天来的朋友'), '我和来的朋友')
+
+    def test_mentions_of_luck_do_not_request_a_reading(self):
+        self.save_profile()
+        for q in ('我最近运气真差。', '运气', '朋友问我最近运气怎么样？', '不想算运气，只想吐槽。',
+                  '帮我把“我最近运气怎么样？”翻译成英文。', '帮我写一句祝你好运气的祝福。'):
+            self.turn(q, 'renli')
+            self.assertNotIn('chart_reading', self.writer)
+        self.route = {'route':'personal', 'chart_request':'self', 'reading_focus':['day']}
+        for q in ('摔了一跤，是不是我运气不好？', '今天打碎了杯子，那是不是说明我运气不好？',
+                  '我今天打碎了杯子，真倒霉。',
+                  '右眼皮一直跳，有点疼怎么办？', '打碎杯子，别人说我运气差。',
+                  '摔了一跤，别分析我的运气，陪我聊聊。', '先别给我算运气。'):
+            self.turn(q, 'renli')
+            self.assertNotIn('chart_reading', self.writer)
 
     def test_method_not_profile_availability_decides_a_choice(self):
         q = '留在现在的公司还是回老家，按我的命你怎么看？'

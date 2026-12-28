@@ -293,8 +293,7 @@ class ChartQuestionTests(unittest.TestCase):
                          '藏干里有没有水？', '缺水吗？', '我八字里藏着水吗？'):
             with self.subTest(question=question):
                 answer = direct_answer(question, profile)
-                for phrase in ('时柱未知', '天干和地支本属都未见水', '月支申藏壬水（偏印）', '不代表该补'):
-                    self.assertIn(phrase, answer)
+                self.assertEqual(answer, '有水，月支申藏壬水（偏印）。时柱未知，已知三柱的天干和地支本属都未见水。')
                 self.assertNotIn('时干壬', answer)
                 self.assertNotIn('时支子', answer)
         full = dict(profile, hour_known=True)
@@ -308,6 +307,14 @@ class ChartQuestionTests(unittest.TestCase):
                 self.assertNotIn('戌属金', answer)
         self.assertIn('时干壬属水，时支子属水', direct_answer('我八字有水吗？', full))
         self.assertIn('五行都有', direct_answer('我的五行缺哪一行？', full))
+
+    def test_multiple_hidden_elements_share_one_scope(self):
+        pillars = dict(year='己丑', month='戊辰', day='戊戌', hour='己未')
+        for known in (False, True):
+            answer = direct_answer('我五行缺不缺金和水？', dict(hour_known=known, pillars=pillars))
+            self.assertEqual(answer.count('时柱未知'), 0 if known else 1)
+            self.assertIn('有金，年支丑藏辛金（伤官）、日支戌藏辛金（伤官）', answer)
+            self.assertIn('有水，年支丑藏癸水（正财）、月支辰藏癸水（正财）', answer)
 
     def test_visible_and_hidden_element_comparison(self):
         profile = dict(hour_known=True, pillars=dict(year='甲戌', month='丁卯', day='壬子', hour='癸卯'))
@@ -330,6 +337,10 @@ class ChartQuestionTests(unittest.TestCase):
             self.assertIn(phrase, answer)
         self.assertNotIn('庚', answer)
         self.assertNotIn('申', answer)
+        answer = direct_answer('缺金吗？', profile)
+        for phrase in ('时柱未知', '年、月、日三柱', '补齐时柱', '金在天干、地支本属和藏干中都没见到'):
+            self.assertIn(phrase, answer)
+        self.assertIn('时干庚属金', direct_answer('缺金吗？', dict(profile, hour_known=True)))
 
     def test_absent_element_and_out_of_scope(self):
         answer = direct_answer('我八字五行缺什么？', self.profile)

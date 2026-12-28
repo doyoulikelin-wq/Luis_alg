@@ -39,7 +39,7 @@ def day_comparison(result):
             line += '共' if len(missing) == 1 else '每人13种，两两搭配共'
         else:
             line += '时辰不详，本次共比较了'
-        line += f'{samples}种时柱组合。仅供对照，不代表概率，也不能确定时辰。'
+        line += f'{samples}种时柱组合。只计排法，不算概率。时辰请查出生记录。'
     return line
 
 

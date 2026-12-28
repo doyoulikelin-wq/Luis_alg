@@ -58,7 +58,7 @@ def model_key(purpose):
             turn.allow_takeover = False
         if not key:
             raise TemporaryModelError(503, 'model_unconfigured', '服务尚未配置，请稍后再试。')
-        if turn.backup and not turn.visible:
+        if not turn.visible:
             if turn.deadline is None:
                 turn.deadline = time.monotonic() + (FIRST_IMAGE_TIMEOUT if turn.photo else FIRST_TEXT_TIMEOUT)
             turn.remaining()
