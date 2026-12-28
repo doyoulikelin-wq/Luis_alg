@@ -22,25 +22,15 @@ def read(question, detail=TEXT, **options):
 
 
 class DialogueViewTests(unittest.TestCase):
-    def test_self_chart_reuses_natal_facts_and_original_sections(self):
-        view = read('请全面分析我的八字。')
-        self.assertEqual((view['version'], view['layout_kind']), (1, 'full_chart'))
-        self.assertEqual((view['summary'], view['body']), (LEAD, TEXT))
-        self.assertEqual(view['sections'], [
-            {'title': '事业', 'summary': '先谈清楚你能决定什么。', 'body': WORK},
-            {'title': '感情', 'summary': LOVE, 'body': LOVE}])
-        self.assertEqual(view['chart']['source'], 'profile')
-        pillars = view['chart']['pillars']
-        self.assertEqual(pillars['day']['stem']['ten_god'], '日主')
-        self.assertEqual(pillars['year']['stem']['ten_god'], '劫财')
-        self.assertEqual([s['ten_god'] for s in pillars['day']['hidden_stems']], ['正印', '劫财'])
-        self.assertNotIn('地址不应展示', json.dumps(view, ensure_ascii=False))
-
-    def test_absent_time_never_uses_a_stale_fourth_pillar(self):
-        view = dialogue_view.build('看看我的八字', LEAD, TEXT, 'tianji',
-                                   profile=dict(PROFILE, hour_known=False))
-        self.assertFalse(view['chart']['hour_known'])
-        self.assertEqual(set(view['chart']['pillars']), {'year', 'month', 'day'})
+    def test_text_only_no_profile_no_duplicates(self):
+        expected = {'version': 1, 'layout_kind': 'focused_reading', 'summary': LEAD, 'body': TEXT,
+                    'sections': [{'title': '事业', 'body': WORK}, {'title': '感情', 'body': LOVE}]}
+        for profile in (PROFILE, dict(PROFILE, hour_known=False), None):
+            with self.subTest(profile_present=bool(profile)), patch('reading_context.build', side_effect=AssertionError):
+                view = dialogue_view.build('请全面分析我的八字。', LEAD, TEXT, 'tianji', profile=profile)
+                self.assertEqual(view, expected)
+                self.assertEqual(json.loads(json.dumps(view)), expected)
+                self.assertIn('[1]', view['sections'][0]['body'])
 
     def test_long_and_conditional_sections_stay_intact_without_misleading_summaries(self):
         long = ('你在项目里能决定什么，和你最后要为哪些结果负责，要一起问清楚。'
@@ -50,18 +40,23 @@ class DialogueViewTests(unittest.TestCase):
         caveat = '可以先试一周。\n\n但如果下周还要继续值班，就先不要答应。'
         body = f'{LEAD}\n\n事业：{long}\n\n家庭：{caveat}\n\n感情\n{LOVE}'
         view = read('解读一下我的命盘', body)
-        self.assertEqual(view['layout_kind'], 'full_chart')
+        self.assertEqual(view['layout_kind'], 'focused_reading')
         work, home, love = view['sections']
         self.assertEqual([s['body'] for s in (work, home, love)], [long, caveat, LOVE])
         self.assertNotIn('summary', work)
         self.assertNotIn('summary', home)
-        self.assertEqual(love['summary'], LOVE)
+        self.assertNotIn('summary', love)
         self.assertEqual(view['body'], body)
+        with_intro = read('解读一下我的命盘', body.replace(LEAD, LEAD + long, 1))
+        self.assertEqual(with_intro['intro'], LEAD + long)
+        self.assertNotIn('summary', with_intro)
         for tail in ('只有对方先支付定金，才能接。', '项目有变，不能只看收益，要暂停。',
                      '月令只是这次判断的依据之一。\n\n但是对方不肯签字就先别接。'):
             scoped = body.replace(caveat, '可以接。\n\n' + tail).replace(LEAD, long)
             expanded = read('解读一下我的命盘', scoped)
-            self.assertEqual(expanded['intro'], long)
+            self.assertNotIn('intro', expanded)
+            self.assertEqual(expanded['sections'][0]['body'], long)
+            self.assertEqual(expanded['body'], scoped)
             self.assertNotIn('summary', expanded['sections'][1])
             self.assertTrue(expanded['sections'][1]['body'].endswith(tail))
 
@@ -69,9 +64,9 @@ class DialogueViewTests(unittest.TestCase):
         for q in ('这是我朋友的盘，分析一下', '帮我看看这张图的八字'):
             with self.subTest(question=q):
                 view = read(q, chart=IMAGE, kind='image')
-                self.assertEqual(view['layout_kind'], 'full_chart')
-                self.assertEqual(view['chart']['source'], 'image')
-                self.assertNotIn('hour', view['chart']['pillars'])
+                self.assertEqual(view['layout_kind'], 'focused_reading')
+                self.assertNotIn('chart', view)
+                self.assertNotIn('不会传出', str(view))
                 self.assertEqual([s['title'] for s in view['sections']], ['事业','感情'])
                 self.assertNotIn('chart', read(q, kind='chat') or {})
         self.assertEqual(read('这是我朋友的盘，只看事业', chart=IMAGE)['layout_kind'], 'focused_reading')
@@ -84,10 +79,10 @@ class DialogueViewTests(unittest.TestCase):
         for question, opts in [('帮我全面分析一下我的八字', {}), ('分析一下', dict(chart=IMAGE, kind='image'))]:
             with self.subTest(question=question):
                 view = read(question, body, **opts)
-                self.assertEqual(view['layout_kind'], 'full_chart')
+                self.assertEqual(view['layout_kind'], 'focused_reading')
                 sections = view['sections']
                 self.assertEqual([s['title'] for s in sections], ['寒暖如何取舍', '能否互相照应'])
-                self.assertEqual(view['intro'] + ''.join('\n\n' + s['title'] + '\n' + s['body'] for s in sections), body)
+                self.assertEqual(view['summary'] + ''.join('\n\n' + s['title'] + '\n' + s['body'] for s in sections), body)
                 self.assertEqual(view['body'], body)
                 self.assertNotIn('summary', sections[1])
         self.assertNotIn('sections', read('按我的命盘看事业', body))
@@ -109,33 +104,16 @@ class DialogueViewTests(unittest.TestCase):
                 self.assertEqual(view['layout_kind'], 'focused_reading')
                 self.assertNotIn('sections', view)
 
-    def test_selected_image_is_the_only_source_even_on_followup(self):
-        chart = {'charts': [*IMAGE['charts'], {'index': 2, 'pillars': ['甲子','丙寅','乙巳','庚辰']}],
-                 'selected': 1}
-        view = read('只谈事业呢？', chart=chart)
-        self.assertEqual(view['layout_kind'], 'focused_reading')
-        self.assertNotIn('sections', view)
-        card = view['chart']
-        self.assertEqual((card['source'], card['index'], card['hour_known']), ('image', 1, False))
-        self.assertNotIn('image_index', card)
-        self.assertNotIn('hour', card['pillars'])
-        self.assertNotIn('不会传出', json.dumps(view, ensure_ascii=False))
-        self.assertEqual([(s['stem'], s['ten_god']) for s in card['pillars']['day']['hidden_stems']],
-                         [('庚','食神'), ('壬','偏财'), ('戊','比肩')])
-        self.assertEqual(read('第二张呢？', chart=dict(chart, selected=2))['chart']['pillars']['day']['ganzhi'], '乙巳')
+    def test_selected_image_and_continuations_expose_no_visual_data(self):
+        charts = [dict(IMAGE['charts'][0], image_index=1),
+                  {'image_index': 1, 'index': 2, 'pillars': ['甲子','丙寅','乙巳','庚辰']}]
+        for index in (1, 2):
+            chart = dict(charts=charts, selected=index)
+            view = read('只谈事业呢？', chart=chart, kind='image')
+            self.assertEqual(view, {'version': 1, 'layout_kind': 'focused_reading', 'summary': LEAD, 'body': TEXT})
+            self.assertIsNone(read('另一方向呢？', chart=dict(chart, paired=True)))
 
-    def test_two_charts_on_one_image_keep_both_numbers(self):
-        chart = {'charts': [dict(IMAGE['charts'][0], image_index=1),
-                            {'image_index': 1, 'index': 2, 'pillars': ['甲子','丙寅','乙巳','庚辰']}],
-                 'selected': 2}
-        view = read('分析一下第二份盘', chart=chart, kind='image')
-        self.assertEqual(view['layout_kind'], 'full_chart')
-        self.assertEqual((view['chart']['image_index'], view['chart']['index']), (1, 2))
-        self.assertEqual(view['chart']['pillars']['hour']['ganzhi'], '庚辰')
-        self.assertEqual(read('只讲月令', chart=chart)['layout_kind'], 'focused_reading')
-        self.assertIsNone(read('另一方向呢？', chart=dict(chart, paired=True)))
-
-    def test_verified_solo_selection_after_pairing_keeps_the_image_card(self):
+    def test_verified_solo_selection_after_pairing_keeps_the_answer_text(self):
         chart = image_chart.extract(dict(image_kind='bazi_chart', charts=[
             dict(image_index=1, pillars=['庚辰', '壬午', '戊申', None]),
             dict(image_index=2, pillars=['甲子', '丙寅', '癸卯', None])]), 2)
@@ -147,9 +125,8 @@ class DialogueViewTests(unittest.TestCase):
                 self.assertEqual(len(image_chart.choose(chart, question)), 1)
                 view = read(question, '这次不合盘。两人合作时，先把自己的职责写清楚。', chart=chart, kind='image')
                 self.assertEqual(view['layout_kind'], 'focused_reading')
-                card = view['chart']
-                self.assertEqual((card['source'], card['index'], card['image_index']), ('image', 2, 2))
-                self.assertEqual(card['pillars']['day']['ganzhi'], '癸卯')
+                self.assertNotIn('chart', view)
+                self.assertEqual(view['body'], '这次不合盘。两人合作时，先把自己的职责写清楚。')
         self.assertIsNone(read('两张图合盘', chart=chart, kind='image'))
         self.assertIsNone(read('那事业呢？', chart=dict(chart, pair_scene='general'), kind='image'))
         self.assertIsNone(read('请结合盘面分析事业', '方向分各占一半。', chart=chart, kind='image'))
@@ -164,16 +141,14 @@ class DialogueViewTests(unittest.TestCase):
                 self.assertNotIn('chart', read('看看我的八字', chart=chart) or {})
         self.assertNotIn('chart', read('请分析我的八字', kind='image') or {})
 
-    def test_declining_own_chart_preserves_only_a_verified_single_image_reading(self):
+    def test_declining_own_chart_preserves_the_verified_image_answer(self):
         question = '别用我的八字，只看他的事业。'
         for q in (question, '不用我的八字，那他今年的事业呢？', '不要用我自己的命盘，只看她的财运。'):
             with self.subTest(question=q):
                 view = read(q, chart=IMAGE, kind='image')
                 self.assertEqual(view['layout_kind'], 'focused_reading')
-                card = view['chart']
-                self.assertEqual((card['source'], card['index']), ('image', 1))
-                self.assertEqual(card['pillars']['day']['ganzhi'], '戊申')
-                self.assertNotIn('hour', card['pillars'])
+                self.assertNotIn('chart', view)
+                self.assertEqual(view['body'], TEXT)
                 self.assertNotIn('戊午', str(view))
         for chart in (None, dict(IMAGE, selected=None), dict(IMAGE, pair_scene='general')):
             self.assertIsNone(read(question, chart=chart, kind='image'))
@@ -197,7 +172,7 @@ class DialogueViewTests(unittest.TestCase):
     def test_topic_and_prose_are_not_inferred_from_punctuation(self):
         view = read('按我的八字看事业', TEXT)
         self.assertEqual(view['layout_kind'], 'focused_reading')
-        self.assertEqual(view['chart']['source'], 'profile')
+        self.assertNotIn('chart', view)
         self.assertNotIn('sections', view)
         for body in ('先听听你怎么想。\n\n选项：甲。\n\n备选：乙。', '“事业：你说了算。感情：听听他的。”',
                      '眼下可以接。\n\n但如果范围没变，就先不要接。', '先谈好再说，' * 18 + '再决定。'):
@@ -212,7 +187,7 @@ class DialogueViewTests(unittest.TestCase):
         view = read('分析一下我的八字', body)
         self.assertEqual(view['body'], body.replace('**', ''))
         self.assertEqual(view['sections'][0]['body'], '事业上，先谈边界。[1]')
-        self.assertTrue(all(view['body'].count(s['summary']) == 1 for s in view['sections']))
+        self.assertTrue(all(set(s) == {'title', 'body'} for s in view['sections']))
         incomplete = read('分析一下我的八字', body.replace('先谈边界。', '如果谈不拢，'))
         self.assertNotIn('summary', incomplete['sections'][0])
         self.assertEqual(incomplete['sections'][1], view['sections'][1])
@@ -224,16 +199,21 @@ class DialogueViewTests(unittest.TestCase):
                      ('请给我们合个盘', LEAD, TEXT, 'tianji'), ('继续说', LEAD, '方向分各占一半。', 'tianji')]:
             self.assertIsNone(dialogue_view.build(*args, profile=PROFILE))
 
-    def test_story_is_an_optional_separate_attachment(self):
-        question = '今天摔了一跤，有什么说法？'
-        answer = '这件事本身预示不了祸福。'
-        for mode in ('renli', 'tianji'):
-            view = dialogue_view.build(question, answer, None, mode, profile=PROFILE)
-            self.assertEqual((view['layout_kind'], view['body']), ('lore_note', answer))
-            self.assertTrue(view['lore_card']['source'])
-            self.assertNotIn('chart', view)
+    def test_no_automatic_story_or_extra_copy_of_short_replies(self):
+        for question in ('今天摔了一跤，有什么说法？', '左眼皮跳能预示发财吗？', '我打碎了碗，不吉利吗？'):
+            for mode in ('renli', 'tianji'):
+                with self.subTest(mode=mode, question=question):
+                    self.assertIsNone(dialogue_view.build(question, '这件事本身预示不了祸福。', None, mode,
+                                                          profile=PROFILE))
+        self.assertIsNone(dialogue_view.build('分析一下', LEAD, None, 'tianji', chart=IMAGE, kind='image'))
+        self.assertIsNone(dialogue_view.build('请分析我的八字', LEAD, '  ', 'tianji', profile=PROFILE))
+        self.assertIsNone(dialogue_view.build('今天聊点别的', LEAD, TEXT, 'renli', profile=PROFILE))
+
+    def test_no_empty_or_repeated_section_bodies(self):
+        for text in (f'{LEAD}\n\n事业：{LOVE}\n\n感情：{LOVE}', f'{LEAD}\n\n事业：{WORK}\n\n感情：'):
+            view = read('分析我的八字', text)
+            self.assertEqual(view['body'], text)
             self.assertNotIn('sections', view)
-        with patch('dialogue_view.light_dialogue.lore', return_value={'title': '缺出处', 'body': '未核验'}):
-            self.assertIsNone(dialogue_view.build(question, answer, None, 'renli'))
-        self.assertIsNone(dialogue_view.build(question, answer, None, 'renli', kind='image'))
-        self.assertIsNone(dialogue_view.build('请翻译这句话：' + question, answer, None, 'renli'))
+            self.assertNotIn('intro', view)
+        view = read('分析我的八字', f'{LEAD}\n\n{LEAD}\n\n{WORK}')
+        self.assertNotIn('summary', view)

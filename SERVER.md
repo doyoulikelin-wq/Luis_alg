@@ -32,13 +32,15 @@ App 选择 GPT 且备有不同的 DeepSeek 凭据时，从首个模型请求起�
 
 [人理回复](server/advisory_response.py)按当轮请求和当前会话接话。简单问候简短回应。用户只想倾诉时先听，明确要建议或代写时按要求给出做法或成稿。代写保留指定的事实、对象和措辞，区分本人请求和转述。遇到数量、预算或容量限制，先核对方案是否可行，缺条件时说明缺哪一项。
 
-[日常小事](server/light_dialogue.py)先回应当下的感受。偶发事件不据此断吉凶，用户确实想读盘时再进入专业解读。取舍问题缺少生辰资料时也可先比较现实选项。只在切题时参考本人确认的印象，区分本人原话和推测，优先采用当前纠正。适合延伸阅读的轻问可返回一则带出处的典故，阅读时无需再次请求模型。
+[人理与天机的分流](server/advisory_routing.py)先识别本轮请求。用户在倾诉、转述、代写、处理日常问题或明确拒绝推演时走人理。明确的命理、风水或合盘分析走天机，资料不足时先说明能判断的范围。省略式追问结合最近的话题和人物，用户改口时按新请求处理。明确情形可由本地规则处理，其余复用现有语义分类。
 
 选择 GPT 时，普通聊天中同时有数值约束、分配或费用问题及明确优化目标的请求，可走已有的 Sol `low` 分支。追问可沿用上一条相关条件，换题后不沿用旧目标。普通算术和仅提到预算的问句不因此升级。对照[分支与成文测试](server/test_companion_conversation.py)和[模型选择](server/streaming.py)核查。
 
 ## 癸癸眼中的我
 
-App 通过[独立接口](server/README.md#癸癸眼中的我)预览或打开印象。服务进程启动时 [storage.py](server/storage.py) 初始化每日状态、问题和印象表。服务更新需带上 [impressions.py](server/impressions.py)、[impression_questions.py](server/impression_questions.py)、[impression_insight.py](server/impression_insight.py)。先更新服务并核验空账号、确认、撤回与跨日，再启用新版 App。无需新模型凭证或定时任务。
+App 通过[独立接口](server/README.md#癸癸眼中的我)预览或打开印象。服务进程启动时 [storage.py](server/storage.py) 初始化每日状态、问题、印象及主动提及记录。服务更新需带上 [memory_events.py](server/memory_events.py)、[impressions.py](server/impressions.py)、[impression_questions.py](server/impression_questions.py)、[impression_insight.py](server/impression_insight.py)。先更新服务并核验空账号、确认、撤回与跨日，再启用新版 App。无需新模型凭证或定时任务。
+
+[旧事筛选](server/memory_events.py)在本地完成。问候实际展示后收取 `seen`，聊天生成后按答复内容核实是否已提及，二者共用来源记录。相同来源的主动关心最多一次。拒绝、另起话题、代他人提问时过滤无关旧事，用户主动追问和直接相关的后续分析可承接原对话。核查时需分别覆盖预览、展示、跨会话追问、拒绝后换题和消息重放。
 
 核查问答时，从 [server.save_turn](server/server.py) 传给 [advisory](server/advisory.py) 的读取函数追到 [人理回复](server/advisory_response.py)。`companion_preferences` 作为用户数据提供，当前意愿和更正优先。初次印象推断和选题均在服务本地完成。专业解读、题材路由和翻译不附上这份偏好。排查时用合成账号，不把对话或答案写进调试报告。
 
@@ -52,11 +54,11 @@ App 通过[独立接口](server/README.md#癸癸眼中的我)预览或打开印�
 
 [问答路由](server/turn_router.py)根据本轮实际解读分支区分日常对话和专业答复。App 的专业文字解读优先复用不超过 85 字的独立首段。流式输出先核对完整句和相邻段落的限定条件，再决定能否提前发送。依赖后文、缺少依据或超长的首段仍走整答核验，必要时再提炼简答。合盘先核对全文，日干和十神比较以算核输出为准。本地命盘与历法对比直接使用原文，不为摘录另调模型。
 
-新版 App 在人理中先展示专业简答。点「详细推演」才进入天机，定位到同一轮回答。服务端的 `answer_mode=tianji` 标记回答类型，客户端决定何时切换页面。打开详情和回看历史都无需重新提问。
+服务端通过 `answer_mode` 告知本轮回答模式，客户端决定页面切换。现有客户端在人理中展示专业简答，点「详细推演」可定位天机的同一轮回答。服务保留这套短答和详情协议，打开详情和回看历史无需重新提问。
 
 专业长答的 `delta` 只发送简答。JSON 回复、流式 `done` 和历史消息用 `content` 保存简答，`detail` 保留全文，`citations` 可独立展开。无详情的短答不重复存一份。相同 `client_id` 重试时读回已存答案，追问可以使用全文。风水详情按类型单独识别，迁移前的详情均归风水。
 
-完成的消息可附带 [`tianji_view`](server/dialogue_view.py)，当前版本为 1。综合命盘有可靠分节时用 `full_chart` 保留导语和各节原文。单项解读和无法可靠分节的长文用 `focused_reading`。轻问可附 `lore_note`。客户端遇到没有此字段或版本不支持的消息，继续展示原有答复、详情和引用。旧消息不按今天的档案重新计算。
+完成的消息可附带 [`tianji_view`](server/dialogue_view.py)，当前版本为 1。新的专业长答用 `focused_reading` 保留正文，有可靠分节时附上各节原文。取消对话中的四柱展示和典故附卡。解读依据仍由算核、图盘记录和引文提供。客户端遇到没有此字段或版本不支持的消息，继续展示原有答复、详情和引用。旧消息不按今天的档案重新计算。
 
 [附图提问](server/chat_images.py)先区分抄录、翻译、普通读图和解盘。解盘时核对图号、盘序与已识别的干支，再按[图盘记录](server/image_chart.py)生成解释。多图或同图多盘指向不明时先问清对象。朋友的盘缺时就保留缺项，不能拿本人的时柱补上。本人档案、图中人物与合盘双方分别处理。若[图片不可用](server/test_model_failover.py)，仅根据配文作答，简答和全文都保留未看到图片的提示。没有配文时请用户描述图片。
 

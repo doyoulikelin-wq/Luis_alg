@@ -21,10 +21,11 @@ def grams(s):
     return {g for ch in chunks for g in ([ch] if ch.isascii() or len(ch)==1 else [ch[i:i+n] for n in (2,3) for i in range(len(ch)-n+1)])}
 
 
-def memory(con, account, thread, question, current_id):
+def memory(con, account, thread, question, current_id, *, recall=None):
     # All prior messages are candidates across the owner's entire archive. Recent
     # turns remain in conversation order and lexical retrieval uses Chinese n-grams.
-    owned = """SELECT m.rowid AS seq,m.id,m.conversation,m.role,
+    turn_column = 'm.client_id,' if recall is not None else ''
+    owned = f"""SELECT m.rowid AS seq,m.id,m.conversation,{turn_column}m.role,
                coalesce(m.content || char(10) || d.detail, m.content) AS content,m.created_at,
                EXISTS(SELECT 1 FROM chat_images i WHERE i.user_message=m.id) AS photo
                FROM messages m JOIN conversations c ON c.id=m.conversation
@@ -44,9 +45,12 @@ def memory(con, account, thread, question, current_id):
     total = con.execute(f'SELECT COALESCE(SUM(length(content)+96),0) FROM ({owned})',
                         (account, current_id)).fetchone()[0]
     if total <= 48000:
+        rows = con.execute(owned + ' ORDER BY m.rowid', (account, current_id))
+        if recall is not None:
+            rows = recall.select(list(rows), question, clean)
         return {'archive': [{'role': r['role'], 'content': clean(r), 'at': r['created_at'],
                              'thread': r['conversation'], 'is_current': r['conversation']==thread}
-                            for r in con.execute(owned + ' ORDER BY m.rowid', (account, current_id))]}
+                            for r in rows]}
     recent = list(reversed(con.execute(owned + ' AND m.conversation=? ORDER BY m.rowid DESC LIMIT 18',
                                       (account, current_id, thread)).fetchall()))
     skip = {row['id'] for row in recent}
@@ -86,5 +90,13 @@ def memory(con, account, thread, question, current_id):
         return {'role': row['role'], 'content': value, 'at': row['created_at'],
                 'thread': row['conversation'], 'is_current': row['conversation']==thread}
 
-    return {'past_excerpts': [excerpt(selected[key], 600) for key in sorted(selected)],
+    past = [selected[key] for key in sorted(selected)]
+    if recall is not None:
+        # Decide on whole turns before clipping; an adjacent assistant reply may
+        # repeat a private fact even when its user turn did not match the query.
+        keep = {r['id']: r for r in recall.select(sorted(past + recent, key=lambda r:r['seq']), question, clean)}
+        # Clip the projected text, never the original refusal under the same ID.
+        past = [keep[r['id']] for r in past if r['id'] in keep]
+        recent = [keep[r['id']] for r in recent if r['id'] in keep]
+    return {'past_excerpts': [excerpt(row, 600) for row in past],
             'current_thread': [excerpt(row, 1500) for row in recent]}

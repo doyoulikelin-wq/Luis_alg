@@ -95,7 +95,7 @@ _FOCUS = re.compile(
     rf'(?:{_TOPIC}|为什么这么说)?{_ENDING}')
 _HOUR = re.compile(r'^(?:这是[他她]的|[他她]的?|补(?:充|上)?|第[一二三四1-4][份张个]盘?的?)?时柱'
                    r'(?:[，,：: ]|应该|其实|改成|改为|是|为)*([甲乙丙丁戊己庚辛壬癸][子丑寅卯辰巳午未申酉戌亥])[。！! ]*$')
-_NO_HOUR = re.compile(r'^(?:暂时?|先)?不补时(?:辰|柱)?(?:[，, ]*先?按三柱看)?[吧。！!]*$')
+_NO_HOUR = re.compile(r'^(?:那?就?先?(?:按|用)三柱看|(?:暂时?|先)?不补时(?:辰|柱)?(?:[，, ]*先?按三柱看)?)[吧。！!]*$')
 _NO_ACCOUNT = re.compile(r'^(?:不用|别用|不要用)我(?:自己)?的(?:八字|盘|档案|命盘)[，,。 ]*')
 _OTHER_TWO = r'(?:[他她](?:们(?:俩|两(?:个?人|位))?|俩)|两(?:个?人|位)自己)'
 _BOTH_IMAGES = re.compile(rf'[两2](?:张|幅|份)(?:截图|图|照片|盘)|图[中里上]的?这?[两2](?:个?人|位|份盘)|{_OTHER_TWO}')
@@ -135,14 +135,24 @@ def _drops_image(text):
     return dao_context._STOP.search(text) or _DROP_IMAGE.search(text)
 
 
+def photo_task(question):
+    """A request about the writing or the photo itself does not request a reading."""
+    text, _ = dao_context._source_scope(question)
+    return bool(re.search(r'帮我写|写成|改成(?:口语|[中英日]文)|怎么回(?!事)|(?:发|配).{0,4}朋友圈|怎么拍|(?:照片|图|拍得)好看'
+                          r'|只(?:想|要)?看.{0,10}(?:字体|配色|清晰度)', text))
+
+
 def followup(con, thread, question, recent):
     # Do not infer ownership from the account archive or from an assistant's prose.
     if not recent:
         return None
     task = _NO_ACCOUNT.sub('', question)
-    if advisory_routing.ordinary_request(task) or _drops_image(dao_context._source_scope(task)[0]):
+    if advisory_routing.ordinary_request(task, photo=True) or photo_task(task):
         return None
-    task = dao_context._DECLINE_PAIR.sub('', task.replace('分别', ''))
+    # An ordinal inside the sentence to be rewritten is not a new selection.
+    task, _ = dao_context._source_scope(task)
+    if _drops_image(task):
+        return None
     task = re.sub(r'[这那](?:位|个)(?:朋友|同事|人)', '此人', task)
     task = re.sub(r'^(?:那)?(?:再|继续|接着)([一-龥])\1', '', task)
     named_account = use_account(task) and (pairing(task) or re.search(r'对照|核对', task))
@@ -192,7 +202,7 @@ def pinned(con, thread, ref, question):
     task = _NO_ACCOUNT.sub('', question)
     text, scoped = dao_context._source_scope(task)
     if (_drops_image(text) or (_OWN_ONLY.search(scoped) and not pairing(question))
-            or advisory_routing.ordinary_request(task) or dao_context._GROUP.search(task)
+            or advisory_routing.ordinary_request(task, photo=True) or photo_task(task) or dao_context._GROUP.search(task)
             or (pairing(question) and not use_account(question))
             or (_INDEX.search(question) and choose(chart.copy(), question, True) != [chart['charts'][index-1]])):
         raise Fault(422, 'invalid_image_reference', '问题和引用的图盘不一致，请重新确认。')

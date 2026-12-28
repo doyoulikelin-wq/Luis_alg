@@ -453,10 +453,42 @@ def _pair_follow(text):
     return _follow_topic(text)
 
 
+def birth_pair_request(question):
+    """A request about us with a birth date, not a chart or consent to read one."""
+    if not _PAIR.search(question) or re.search(_PILLAR, question) or shape_knowledge.text_task(question):
+        return False
+    # A leading topic change ends the old pair. Only a new, complete command counts.
+    text = advisory_days.active_text(question.replace('\n', '，'))
+    text = re.sub(r'^换个?话题[，,。；;！!]+', '', text)
+    if _STOP.search(text) or _DECLINE_PAIR.search(text) or not re.search(r'出生|生于|生辰|生日|生的', text):
+        return False
+    # ISO dates and lunar dates without a final 日 are input cues only.
+    if not (BIRTH_DATE.search(text) or re.search(
+            r'\d{4}(?:[-./]\d{1,2}[-./]\d{1,2}|年.{1,3}月[初廿一二三四五六七八九十]{2,3})', text)):
+        return False
+    clauses = re.split(r'[，,。！？!?；;]', text)
+    if any(_INDIRECT_SPEECH.search(part) for part in clauses):
+        return False
+    for clause in clauses:
+        if '我' not in clause:
+            continue
+        request = _ACCOUNT_CHART.sub(_account_reference, clause)
+        request = re.sub(r'(?:按|用|根据)(?:生辰)?八字', '', request)
+        request = re.sub(r'([和跟与])(?:[男女]?朋友|同事|同学|伴侣)', r'\1对方', request)
+        if _REQUEST_PAIR.fullmatch(request):
+            return True
+    return False
+
+
 def comparison(question, recent, profile, *, same_profile=None):
     """Accept explicit pasted pairs or a deliberate selection plus one pasted chart.
     Follow only uninterrupted requests by the same user, never text from a model.
     """
+    if birth_pair_request(question):
+        # Free text cannot confirm a place/time zone. Let the user select both
+        # people in the existing form; do not infer, access or bind a chart.
+        note = '' if pair_excludes_account(question, recent) else '你的生辰如果已存好，直接选就行，不用重填。'
+        return note + '在合盘页点右上角「＋」添加对方，核对你们两人的生辰后，点「开始合盘」。'
     if _DECLINE_PAIR.search(question) or _STOP.search(question) or shape_knowledge.text_task(question):
         return None
     people = None

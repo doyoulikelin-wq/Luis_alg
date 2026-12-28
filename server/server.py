@@ -26,6 +26,7 @@ import materials
 import user_insights
 import impressions
 import impression_insight
+import memory_events
 import admin_chat
 import chat_images
 import image_chart
@@ -245,8 +246,14 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
             def on_mode(mode):
                 nonlocal answer_mode
                 answer_mode = mode
-            options={'username':account['username'], 'lookup': lambda terms: db.memory(con,acct,thread,terms,uid),
-                     'companion': lambda today: impression_insight.for_reply(impressions.context(con,acct,question), today),
+            recall = memory_events.Recall(con, acct, thread, question, advisory.instant(started_at),
+                                          advisory.observation_zone(body.get('observation_context')),
+                                          translating=bool(route.translation))
+            def companion(today):
+                state = impressions.context(con, acct, question)
+                return impression_insight.for_reply(recall.preferences(con, acct, state), today)
+            options={'username':account['username'], 'lookup': lambda terms: db.memory(con,acct,thread,terms,uid,recall=recall),
+                     'companion': companion,
                      'on_mode': on_mode, 'previous_mode': previous_mode,
                      'observation_context': body.get('observation_context'), 'missing_birth': missing}
             if route.kind == 'chat':
@@ -317,6 +324,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 now=db.stamp();aid=str(uuid.uuid4());con.execute("INSERT INTO messages VALUES (?,?,?,'assistant',?,?,?)",(aid,thread,client,text,json.dumps(citations,ensure_ascii=False),now))
                 # Local readings can finish without calling the chat writer.
                 con.execute('INSERT INTO answer_modes(answer,answer_mode) VALUES(?,?)', (aid, answer_mode or 'tianji'))
+                if answer_mode == 'renli':
+                    recall.completed(con, text)
                 ripple_chat.remember(con,aid,revision,route.reading)
                 db.save_detail(con, aid, detail, kind='feng_shui' if route.kind == 'feng_shui' else 'professional')
                 if route.image_chart:

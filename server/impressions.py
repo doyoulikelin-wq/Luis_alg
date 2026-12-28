@@ -1,14 +1,19 @@
 """Account-owned daily questions and a user-controlled impression for the App."""
 import json
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs
 
 import storage as db
+import memory_events
 
 
 def _invalid():
     raise db.Fault(400, 'invalid_input', '请核对输入内容。')
+
+
+def local_day(offset):
+    return (datetime.now(timezone.utc) + timedelta(minutes=offset)).date().isoformat()
 
 
 def _stale():
@@ -72,8 +77,7 @@ _NO_PREFERENCES = re.compile(
     rf'(?:{_VETO}{_PREFERENCE}|{_PREFERENCE}(?:是错的|不对|有误)?[，, ]*(?:以后|这次|请|你)*{_VETO})')
 
 
-def context(con, account, question=''):
-    """Read only explicit, still-current memories. Never infer or issue a question here."""
+def declines_preferences(question):
     if question and re.search(r'印象|偏好|记忆', question):
         # This turn can decline personalization without editing the account.
         import feng_shui
@@ -82,7 +86,14 @@ def context(con, account, question=''):
             veto = _NO_PREFERENCES.search(part)
             if veto and not (questions._OTHER.search(part[:veto.start()]) or feng_shui.TRANSLATION.search(part)
                              or re.search(r'代写|帮我写|改写|润色|台词|扮演|假设', part[:veto.start()])):
-                return {'impression': None, 'answers': []}
+                return True
+    return False
+
+
+def context(con, account, question=''):
+    """Read only explicit, still-current memories. Never infer or issue a question here."""
+    if declines_preferences(question):
+        return {'impression': None, 'answers': []}
     note = _note(con, account)
     return {'impression': _public(note) if note and note['confirmed'] else None,
             'answers': _answers(con, account)}
@@ -140,9 +151,6 @@ def _change(con, account, day, action, body):
         when = datetime.now(timezone.utc).isoformat(timespec='seconds') if answer else None
         con.execute("""UPDATE impression_questions SET state=?,answer=?,answered_at=?
                        WHERE account=? AND question_id=?""", (target, answer, when, account, key))
-        if key == 'followup' and answer:
-            # Only a fresh, explicit choice can re-enable a previously declined welcome.
-            con.execute("UPDATE impression_notes SET welcomed=0 WHERE account=? AND text IS NOT NULL", (account,))
         replaces_memory = state == 'answered'
     else:
         note = _note(con, account)
@@ -206,9 +214,28 @@ def _question(con, account, day, history, answers, action, note):
     return question
 
 
+def may_ask(con, account, proposal):
+    """The existing explicit opt-in allows the same quiet callbacks as no setting."""
+    import impression_questions as questions
+    preference = con.execute("""SELECT state,answer,answered_at FROM impression_questions
+                                WHERE account=? AND question_id='followup'""", (account,)).fetchone()
+    if preference and (preference['state'] != 'answered' or
+                       preference['answer'] != questions.BANK['followup']['choices'][2]):
+        return False
+    return memory_events.available(con, account, proposal, since=preference and preference['answered_at'])
+
+
 def _impression(con, account, history, note, page, action):
     import impression_insight as insight
 
+    if action == 'preview' and not note:
+        offer = memory_events.candidate(history, page['day'])
+        if offer and may_ask(con, account, offer):
+            # Existing clients acknowledge by impression.id. Only the neutral
+            # greeting leaves the server; this is not a saved or invited card.
+            page['impression'] = dict(id=offer['id'], text=offer['greeting'], source='', confirmed=False)
+            page['greeting'] = offer['greeting']
+            return
     if not note:
         if action not in ('preview', 'open'):
             return
@@ -227,20 +254,20 @@ def _impression(con, account, history, note, page, action):
         else:
             con.execute('INSERT INTO impression_notes(account,user_message,text,source) VALUES(?,?,?,?)',
                         (account, guess['id'], guess['text'], guess['source']))
+        note = source
+    else:
+        page['impression'] = _public(note)
+    if action not in ('preview','open'):
         return
-    page['impression'] = _public(note)
-    if action not in ('preview','open') or note['welcomed']:
-        return
-    if not note['day'] or note['day'] >= page['day']:
+    source = page['impression']['source']
+    if not note['day'] or not 1 <= (date.fromisoformat(page['day']) - date.fromisoformat(note['day'])).days <= memory_events.lifetime(source):
         return
     welcome = insight.welcome(page['impression'], page['answers'])
     if not welcome:
         return
-    import impression_questions as questions
-    # A later request in chat can withdraw permission but never grant it.
-    since = con.execute("""SELECT answered_at FROM impression_questions
-                           WHERE account=? AND question_id='followup'""", (account,)).fetchone()[0]
-    if questions.declines_followup(_history(con, account, 0, since=since)):
+    preference = con.execute("""SELECT answered_at FROM impression_questions
+                                WHERE account=? AND question_id='followup'""", (account,)).fetchone()
+    if not memory_events.available(con, account, page['impression'], since=preference[0]):
         return
     if welcome == 'ask':
         page['greeting'] = insight.greeting(page['impression'])
@@ -263,15 +290,27 @@ def route(con, token, verb, query, body):
     with con:
         con.execute('BEGIN' if action == 'preview' else 'BEGIN IMMEDIATE')
         account = db.authenticate(con, token)['id']
-        day = (datetime.now(timezone.utc) + timedelta(minutes=offset)).date().isoformat()
+        day = local_day(offset)
         page = {'day':day, 'ask':False}
         if action == 'seen':
             # Acknowledging a visible welcome must not open the daily questions.
             key = _value(body, 'id')
-            if body.get('day') != day or not con.execute(
+            if body.get('day') != day:
+                _stale()
+            if not con.execute(
                     """UPDATE impression_notes SET welcomed=1
                        WHERE account=? AND user_message=? AND text IS NOT NULL""", (account, key)).rowcount:
-                _stale()
+                # A silent preview has no saved impression. Validate its owner
+                # and eligibility before accepting a receipt, including retries.
+                if con.execute("""SELECT 1 FROM memory_mentions s JOIN messages m ON m.id=s.source
+                                  JOIN conversations c ON c.id=m.conversation
+                                  WHERE c.account=? AND s.source=?""", (account,key)).fetchone():
+                    return page | {'answers':[]}
+                preview = dict(day=day, answers=_answers(con, account))
+                _impression(con, account, _history(con,account,offset), _note(con,account,offset), preview, 'preview')
+                if not preview.get('greeting') or preview['impression']['id'] != key:
+                    _stale()
+            memory_events.mentioned(con, key)
             return page | {'answers':[]}
         first = False
         reviewing = False

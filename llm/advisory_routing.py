@@ -115,8 +115,8 @@ _FORTUNE_REQUEST = re.compile(
     r'(?:我的?)?(?:整体|个人)?(?:运势|财运|事业运|感情运|桃花运)' + _OUTLOOK)
 # A question about ability ("你能看八字吗") is not consent to read a personal chart.
 _CHART_REQUEST = re.compile(
-    r'(?:我?想|请你?|麻烦你?|(?:你?(?:能不能|能|可以))?(?:帮我|给我|替我)|再)*'
-    r'(?:看看?|算算?|解读|分析)(?:一下|下)?(?:我的?|本人)?(?:四柱八字|八字|四柱|命盘|命理)' + _OUTLOOK)
+    r'(?:我?想|请你?|麻烦你?|(?:你?(?:能不能|能|可以))?(?:帮我|给我|替我)|再|只)*'
+    r'(?:看看?|算算?|解读|分析)(?:一下|下)?(?:我(?:自己)?的?|本人)?(?:四柱八字|八字|四柱|命盘|命理)' + _OUTLOOK)
 _FLOW_QUESTIONED = re.compile(
     r'(?:只有|只[有能]?看[到见]?|只拿到|没(?:有|拿到|看到|读到)|缺[了少]?).{0,8}(?:本命|原局|流盘|流日|流时)'
     r'|(?:信息|资料).{0,6}(?:不够|不全|不完[善整]|缺少)')
@@ -158,7 +158,12 @@ def active_task(question, route=None):
     parts = re.split(r'[，,。！？!?；;\n]+', question, maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
         return question
+    import dao_context
+
     declined = feng_shui.declined_subject(parts[0], _READING_TOPICS)
+    if ((dao_context._DECLINE_PAIR.search(parts[0]) and _READING_TOPICS.search(parts[1]))
+            or (declined and re.search(dao_context._PAIR_VERB + '|合婚', parts[1]))):
+        return parts[1].strip()
     if not declined or declined == route or (declined == 'personal' and route == 'chat'):
         return question
     return parts[1].strip()
@@ -167,14 +172,37 @@ def active_task(question, route=None):
 # Match the whole request, so a negation, quotation or reported wish cannot
 # turn a question about a reading into a request for comfort.
 _SUPPORT_REQUEST = re.compile(
-    r'(?:我|你|请|先|只|就|想|要|需要|希望|让|被|可以|能不能|能|麻烦)*'
-    r'(?:安慰(?:一下|安慰)?我?|陪[陪伴]?我(?:聊聊?天?|说说话)?|陪伴|听我(?:说说?|讲讲?|吐槽)?|吐槽)'
+    r'(?:今天|现在)?(?:我|你|请|先|只|就|想|要|需要|希望|让|被|可以|能不能|能|麻烦)*'
+    r'(?:安慰(?:一下|安慰)?我?|陪[陪伴]?我(?:聊聊?天?|说说话)?|陪伴|(?:有人)?听我(?:说说?|讲讲?|吐槽)?|吐槽)'
     r'(?:一下|一?会儿?)?(?:就好|就行|好不好|好吗)?[吧吗呀啊呗~～]*')
+_JUST_LISTEN = re.compile(
+    r'(?:只|就)想(?:跟[你人]|找个人)?(?:说说|吐槽|倾诉|聊聊)(?:两句|一?会儿?|一下)?'
+    r'(?:[，,。](?:先)?(?:别|不用|不要|不必)(?:再|给我|帮我)*(?:分析|解读|劝|给建议|列计划|想办法)[^，,。！？!?]*)?[。！!]*$')
+
+
+def everyday_basis(question, previous_mode):
+    """Asking where a personal observation came from can require memory, not a chart."""
+    return (previous_mode != 'tianji'
+            and re.search(r'你(?:之前|刚才|怎么|为什么)?(?:说|觉得|认为|判断|知道)|你是从', question)
+            and re.search(r'从哪|依据|根据|怎么(?:看|得|判断|知道)|为什么|哪句|哪次|哪里', question)
+            and not (re.search(_CONCEPT, question) or _GX_DETAIL.search(question)
+                     or _JOINT_READING.search(question) or re.search(r'风水|合盘|喜忌|月令|典籍|古籍|哪本书', question)))
+
+
+def draft_request(question):
+    """Match the requested deliverable outside quoted material."""
+    text = advisory_days._QUOTES.sub('「」', question)
+    return bool(re.search(
+        r'(?:^|[，,。！？!?；;\n])(?:请你?|麻烦你?|能不能|可以|只要?|帮我|替我|给我|我想让你)*'
+        r'(?:代写|拟一|写(?:一[条句封首]|条|封)|写一[段篇].{0,12}(?:消息|话|文案|祝福|台词|邮件)|回(?:一下|复)?[他她]|帮[我他她]回)'
+        r'|(?:把|将).{0,40}(?:写成|改成|改为)(?:一[条句封段篇首份])?(?:消息|话|微信|短信|文案|祝福|台词|邮件)'
+        r'|「」.{0,12}(?:语气|措辞|怎么回|怎么改|通顺|自然吗|润色)'
+        r'|(?:怎么|如何)回(?:复)?(?:他|她|这句话|对方)', text))
 
 
 def ordinary_request(question, *, photo=False):
     """Only explicit refusals or a replacement task can veto an App reading."""
-    if shape_knowledge.text_task(question) or re.search(r'转录|转成文字|逐字抄|只(?:要|需)?(?:识别|提取|读出)', question):
+    if shape_knowledge.text_task(question) or draft_request(question) or re.search(r'转录|转成文字|逐字抄|只(?:要|需)?(?:识别|提取|读出)', question):
         return True
     final = re.split(r'[，,。！？!?；;\n]', question.rstrip().rstrip('，,。！？!?；;'))[-1].strip()
     if re.fullmatch(r'(?:今天)?(?:请|先|就)*(?:停(?:止|下|一下)?|算了|到此为止|别说了|聊?到这[里儿]?)吧?', final):
@@ -189,13 +217,23 @@ def ordinary_request(question, *, photo=False):
     if photo and re.search(r'读出|提取|(?:什么|哪)(?:[一二两三四几]个?)?字'
                            r'|(?:(?:图|照片|拍得|看得).{0,6}|个字|文字|字迹)(?:清楚|清晰|模糊)(?:吗|么|吧)?$', final):
         return True
-    if _SUPPORT_REQUEST.fullmatch(final):
+    if _SUPPORT_REQUEST.fullmatch(final) or _JUST_LISTEN.search(question):
+        return True
+    if re.fullmatch(r'你?(?:能|会|可以)(?:看|算|做)?(?:八字|命盘|合盘|算命)吗', final):
+        return True
+    if re.fullmatch(r'(?:今天|现在|先|就|我|想|只|还是|咱们|我们)*(?:随便聊聊?|聊聊天|聊聊?点?日常|聊聊?生活|说说话|聊点(?:别的|实际的)|倾诉)[吧啊呀]?', final):
+        return True
+    if re.fullmatch(r'(?:先|我|现在|我们)*(?:不想|不|别|不用|不要)再?(?:合盘|合婚|算|看盘|解盘)了?[吧啊]?', final):
+        return True
+    if advisory_days._QUOTES.search(question) and re.search(r'(?:只是|是在)(?:引用|转述)|没让你(?:算|看|解读)', question):
+        return True
+    if re.search(r'说|告诉我|听说', question) and _AFFECT.fullmatch(final):
         return True
     # A new layout request after declining a chart needs its own semantic decision.
     if not _READING_TOPICS.search(final):
         if feng_shui.spatial_question(final):
             return feng_shui.excluded(question)
-        if (re.search(r'(?:只想|就想|我想).{0,4}聊聊', final)
+        if (re.search(r'(?:只想|就想|我想|我们就|只).{0,4}聊聊', final)
                 and not (_DAY_SUBJECT.search(final) or re.search(_CONCEPT, final))):
             return True
     if _READING_TOPICS.search(question):
@@ -208,7 +246,7 @@ def continues_topic(question):
     period = re.sub(r'^那么?|呢$', '', question.rstrip('？?。'))
     return bool(shape_knowledge.FOLLOWUP.fullmatch(question) or shape_knowledge.MORE_DETAIL.fullmatch(question)
                 or _MONTH_WORD.fullmatch(period) or _YEAR_WORD.fullmatch(period)
-                or re.fullmatch(r'(?:那|那这个|那我|还有|然后|所以|那感情|那事业)呢[？?。]*', question))
+                or re.fullmatch(r'(?:那|那这个|那我|还有|然后|所以|那感情|那事业|那?[今明昨后]天)呢[？?。]*', question))
 
 
 def chat_mode(question, previous_mode, *, ordinary=False, other_route=None, image=False):
@@ -271,6 +309,94 @@ _SELF_TOPIC_REQUEST = re.compile(
     r'(?:来|出发|角度)?(?:帮我)?(?:看|分析|解读|算)(?:看|一下|下)?)'
     r'(?:我(?:自己|本人)?的?|本人(?:的)?)?(?:今年|明年|最近|以后的|未来的)?' + _LIFE_TOPIC +
     r'(?:运势?|方面|情况|走势)?(?:怎么样|如何)?(?:吗|呢|吧|可以吗)?[。！？!?～~\s]*')
+
+# A method explicitly requested by the speaker, not a chart mentioned in a story.
+_METHOD = re.compile(
+    r'(?:^|[，,。！？!?；;\n])\s*(?:请你?|麻烦你?|能不能|能否|可以|帮我|我想|想|还是|再|只|就|这次|现在)*'
+    r'(?:(?:按(?:照)?|从|用|结合|根据)(?:我(?:自己)?的?|本人)?(?:八字|命盘|四柱|命理|生辰)|按(?:照)?我(?:自己)?的命(?!令|名)'
+    r'|(?:我的?)?(?:八字|命盘)(?:里|上)?看)')
+
+
+def asks_personal_reading(question):
+    text = advisory_days._QUOTES.sub('', question)
+    # “按八字看，他……” or a general question about the method doesn't authorize a personal lookup.
+    method = _METHOD.search(text)
+    return bool((method and (re.search(r'我|本人', text[method.start():])
+                              or (light_dialogue.life_choice(text) and not re.search(r'他|她|对方', text))))
+                or _SELF_TOPIC_REQUEST.fullmatch(text.strip())
+                or re.fullmatch(r'(?:我?想|请|帮我|给我|能不能)*(?:看看?|分析|算算?|查查?|知道)(?:一下|下)?'
+                                r'(?:我的?|本人)?(?:最近|近期|今年|明年)?的?(?:财运|事业运|感情运|运势|日主|日元)'
+                                + _OUTLOOK, text))
+
+
+_PLACEHOLDER_HOUR = re.compile(
+    r'(?:那|我|能不能|可以|暂时|先|直接|随便)*(?:填|选)(?:个|成)?(?:中午|早上|晚上|凌晨|\d+点)'
+    r'(?:行不行|可以|吗|呢|吧)?[？?。]*')
+
+
+def _pair_action(text):
+    """A requested comparison or a question about its reliability, not a mention in a story."""
+    import advisory_response
+    import dao_context
+
+    if (not advisory_response._PAIR_TOPIC.search(text) or advisory_response._PAIR_STOP.search(text)
+            or shape_knowledge.text_task(text) or dao_context._DECLINE_PAIR.search(text)):
+        return None
+    for part in reversed(re.split(r'[，,。！？!?；;\n]', text)):
+        if not advisory_response._own_pair_clause(part):
+            continue
+        match = re.fullmatch(r'(.+?)(?:' + dao_context._PAIR_VERB + r'|合婚)[吗呢吧啊]*', part.strip())
+        if not match:
+            continue
+        before = match[1]
+        if before.endswith('影响'):
+            return 'method'
+        if re.fullmatch(r'(?:请|我想|只|先|再)*(?:看看?|解读|分析)(?:我们?|双方|两人|这两).{0,8}|'
+                        r'我(?:们俩?|俩|[和跟与].{1,6})?想(?:要|在.{1,8})?', before):
+            return 'compare'
+
+
+def pair_question(question, recent, previous_mode):
+    """Keep method questions distinct from an instruction to compute a pair."""
+    import advisory_response
+    import dao_context
+
+    if dao_context.birth_pair_request(question):
+        return 'compare'
+    text = advisory_days._QUOTES.sub('', question)
+    parts = [s.strip() for s in re.split(r'[，,。！？!?；;\n]', text) if s.strip()]
+    if not parts:
+        return None
+    action = _pair_action(text)
+    if action == 'method':
+        return action
+    explicit = action == 'compare' or advisory_response._pair_context([text])
+    if not explicit:
+        if previous_mode == 'renli' or re.search(r'换个?话题|先停|不合盘|别合盘|不看了', text):
+            return None
+        # Legacy messages have no mode. Require both a specific input issue
+        # and an uninterrupted, user-authored comparison task.
+        if not previous_mode and not re.search(r'出生|生辰|生日|时[辰柱]|年月日|资料|填|几点|\d[:：]\d', text):
+            return None
+        # A proposed placeholder continues a task but cannot establish one.
+        previous = [r['content'] for r in reversed(recent)
+                    if r['role'] == 'user' and not _PLACEHOLDER_HOUR.fullmatch(r['content'])]
+        if not (previous and (_pair_action(previous[0]) or advisory_response._pair_context(previous))):
+            return None
+    # A clock time, a person, or a number in isolation isn't a comparison.
+    if (re.search(r'(?:能|可以|可否|是否).{0,6}(?:推断|推[出算]|看出|说明|判断|证明|断定)|'
+                  r'(?:动机|心意|意图).{0,6}(?:能|看)|(?:能|可以|通过).{0,6}知道.{0,8}(?:动机|心意|想法|想什么)|'
+                  r'(?:时辰|时柱|生辰|生日|出生时间|资料).{0,8}(?:信|[真假]|错|准|估|缺|不详)|'
+                  r'(?:还|需要|准备|提供|填写|确认).{0,6}(?:哪些|资料|出生|时辰|信息)', text)
+            or _PLACEHOLDER_HOUR.fullmatch(text)
+            or (explicit and re.search(r'缺时|怎么[算看填]|有什么用|什么意思|怎么判断|能信|准吗|靠谱吗', text))
+            or (not dao_context._FOLLOW.search(text) and not continues_topic(text)
+                and advisory_response._pair_followup(parts))):
+        return 'method'
+    if action or (explicit and re.search(
+            r'(?:想|请|帮|给|替|只看|我们俩?|我[和跟与]|两人)[^，,。！？!?；;]{0,10}(?<![结配])合(?:个|一下)?[盘婚]'
+            r'|合(?:个|一下)?[盘婚][，,]?(?:帮我|请)?(?:看|算|分析|解读)', text)):
+        return 'compare'
 
 
 def personal_focus(question, routes, recent):
@@ -348,7 +474,7 @@ def resume_question(question, recent, *, previous_mode=None):
 
 
 _AFFECT = re.compile(
-    r'(?:有点|好|太|很|特别|真|挺|总是|一直|真的|我|今天|最近){0,4}(?:委屈|累|烦|不开心|开心|难过|失落|紧张|孤单|孤独|焦虑|沮丧|心烦|想哭)'
+    r'(?:有点|好|太|很|特别|真|挺|总是|一直|真的|我|今天|最近){0,4}(?:委屈|累|烦|不开心|开心|难过|失落|紧张|害怕|孤单|孤独|焦虑|沮丧|心烦|想哭)'
     r'(?:了|啊|呀|呢|死了|得很|的)?|(?:我|就|只|想|来|让我)*(?:吐槽|抱怨|说说|聊聊)(?:一?下|两句|一会儿?|而已)?[吧了]?')
 # A complete, self-contained comparison of stems is a theory question.
 _STEM_LIST = r'[甲乙丙丁戊己庚辛壬癸][金木水火土]?(?:[、和与，,][甲乙丙丁戊己庚辛壬癸][金木水火土]?){0,9}'
@@ -374,10 +500,14 @@ def card_readback(question, card):
 
 def local_intent(question, nearby):
     """Only skip semantic classification when its extra fields are unnecessary."""
+    import dao_context
+
     if len(question) > 160 or feng_shui.text_agreement({'current_thread':nearby}):
         return None
     if GREETING.fullmatch(question):
         return {'route': 'chat'}
+    if not nearby and dao_context._REQUEST_PAIR.fullmatch(question):
+        return {'route': 'chat', 'chart_request': 'other'}
     if '十神' in question and _STEM_QUESTION.fullmatch(question):
         return {'route': 'theory', 'knowledge_terms': ['十神', '日主']}
     if not nearby and re.fullmatch(
@@ -390,6 +520,14 @@ def local_intent(question, nearby):
     # Keep chart, third-person, calendar and cross-conversation requests on the full path.
     stripped = question.strip('。！!？? ')
     last = re.split(r'[，,。！？!?；;\n]', stripped)[-1].strip()
+    if (not (advisory_days._QUOTES.search(question) or advisory_days._OTHER_SUBJECT.search(question)
+             or shape_knowledge.text_task(question) or _METHOD.search(question)
+             or light_dialogue.writing_task(question) or _READING_TOPICS.search(question)
+             or re.search(r'对方|家人|亲人|[哥姐弟妹爸妈]|记得|记忆|回忆|以前|说过|原话|查|提取|依据|出处|'
+                          r'合盘|风水|测算|预测|运气|日期|生日|时区', question))
+            and (light_dialogue.incident(question) or _JUST_LISTEN.search(question)
+                 or (_SUPPORT_REQUEST.fullmatch(last) and not re.search(r'[?？]|[算测问]', stripped)))):
+        return {'route': 'chat'}
     if _SUPPORT_REQUEST.fullmatch(last) and not re.search(r'问|什么|怎么|哪|谁|为何|算一下|[？?]', stripped):
         if last == stripped or re.fullmatch(r'(?:先|暂时)?(?:别|不|不用)(?:再)?(?:聊|说|看|算|谈)(?:八字|命理|风水|这个)?了?[，,。]' + re.escape(last), stripped):
             return {'route': 'chat'}
@@ -482,11 +620,13 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
     active = feng_shui.active_request(question)
     text_task = (subject == 'text_task' or shape_knowledge.text_task(active)
                  or (route == 'chat' and bool(routes.get('delivery_language'))))
+    if not text_task and app and draft_request(active):
+        text_task = True
     if not text_task:
         casual = app and (light_dialogue.incident(active) or light_dialogue.life_choice(active))
         if casual and light_dialogue.writing_task(active):
             text_task = True
-        elif route == 'chat' or casual:
+        elif app or route == 'chat':
             text_task = bool(ongoing_translation(question, (r['content'] for r in reversed(nearby) if r['role'] == 'user')))
     # Apply the account boundary before any early return to the ordinary writer.
     if not text_task and not test_chart:

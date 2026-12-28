@@ -694,7 +694,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
            *, username=None, daily_fortune=None, missing_birth=(), test_chart=None, on_reading=None, calendar_zone=None,
            on_mode=None, previous_mode=None, ordinary=False, companion=None, same_pair_profile=None):
     def mark_reading():
-        if on_mode and on_progress:
+        if on_mode and (on_progress or on_reading):
             on_mode('tianji')
 
     def reading_delta():
@@ -748,16 +748,37 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                 return local_memory(lookup(question + ' ' + ' '.join(expanded)), clock.tzinfo)
         return memory
 
-    task = advisory_routing.active_task(question, routes.get('route')) if on_mode and not text_task else question
+    task = (advisory_routing.active_task(feng_shui.active_request(question), routes.get('route'))
+            if on_mode and not text_task else question)
     if task != question:
         ordinary = advisory_routing.ordinary_request(task)
+    if on_mode and advisory_routing.everyday_basis(task, previous_mode):
+        ordinary = True
     if ordinary and not text_task and (natal_request := dao_context.pasted_natal_request(question)):
         ordinary = advisory_routing.ordinary_request(natal_request)
+    pair_topic = None
+    if on_mode and on_reading and not (test_chart or text_task or ordinary or resumed
+                                      or dao_context._GROUP.search(question)):
+        pair_topic = advisory_routing.pair_question(task, nearby, previous_mode)
+        if pair_topic == 'method':
+            mark_reading()
+            return compose(dict(question=question, route='theory', calendar_now=calendar_now,
+                                memory={'current_thread': nearby}, evidence={}, native={},
+                                instruction='直接回答合盘方法能判断什么、哪些无法确认。只用已经明确的资料，'
+                                            '估填时辰一律当未知，不代填、不倒推。不从命盘推断对方动机或关系结局。'
+                                            '不要求先交两人资料，不代入账户档案。'), {}, on_reading(local=True), on_progress)
     guidance = ''
-    if (on_mode and not (resumed or test_chart or text_task or routes.get('setup_requested') or routes.get('route') == 'profile')
-            and light_dialogue.incident(feng_shui.active_request(task))):
-        # An anecdote must not reopen a prior daily reading or send birth data to the writer.
-        guidance = light_dialogue.INCIDENT
+    if on_mode and not (resumed or test_chart or text_task or routes.get('setup_requested') or routes.get('route') == 'profile'):
+        # Decide the requested method before inspecting the availability of a chart.
+        if light_dialogue.incident(task):
+            guidance = light_dialogue.INCIDENT
+        elif not ordinary and advisory_routing.asks_personal_reading(task):
+            if routes.get('chart_request') != 'other' and routes.get('route') == 'chat':
+                routes = dict(routes, route='personal', chart_request='self')
+        elif (routes.get('route') in ('chat', 'personal') and light_dialogue.life_choice(task)
+              and not (advisory_routing._READING_TOPICS.search(task) or _GX_DETAIL.search(task)
+                       or (previous_mode == 'tianji' and advisory_routing.continues_topic(task)))):
+            guidance = light_dialogue.CHOICE
     if on_mode and (guidance or ordinary or text_task or (previous_mode == 'renli' and advisory_routing.continues_topic(question))):
         # A correction must precede local calendar/reading fallbacks and missing-profile prompts.
         on_mode('renli')
@@ -800,7 +821,10 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                 routes.update(route='personal', chart_request='self', reading_focus=['favorable'])
         calendar_now = {**calendar_now, **calendar_context(question,nearby,clock)}
         pair = dao_context.comparison(question, nearby, profile, same_profile=same_pair_profile)
+        if pair is None and pair_topic == 'compare':
+            pair = dao_context._ASK_PAIR
         if isinstance(pair, str):
+            mark_reading()
             if on_delta:
                 on_delta(pair)
             return pair, []
@@ -868,14 +892,8 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                                 recent=nearby,clock=clock,calendar_now=calendar_now,on_progress=on_progress,period_question=intent.period_question)
         fields = routes.get('fields') if isinstance(routes.get('fields'),list) else []
         asks_chart = route=='profile' and ('pillars' in fields or 'day_master' in fields or re.search(r'日主|日元|日干',task))
-        if (on_mode and route in ('chat', 'personal') and not (test_chart or resumed or text_task
-                or routes.get('setup_requested') or _GX_DETAIL.search(task) or _PERSONAL_RESULT.search(task))
-                and light_dialogue.life_choice(task)):
-            on_mode('renli')
-            return _chat_answer(question, recalled_memory(), profile, calendar_now, routes, missing_birth,
-                                text_task, on_delta, on_progress, renli=True,
-                                companion=companion, guidance=light_dialogue.CHOICE)
         if route=='personal' or asks_chart:
+            mark_reading()
             notice = birth_notice(missing_birth)
             if routes.get('setup_requested') is True:
                 notice += '可以到「'+_SETUP_PATH+'」补充。'

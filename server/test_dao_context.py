@@ -680,8 +680,10 @@ class Dialogue(unittest.TestCase):
             self.assertNotIn('pair_reading', self.writer)
             fixture.send('反过来呢？', 'stopped')
             pair.assert_not_called()
-            fixture.send('双方合作合同该怎么写？', 'business')
-            self.assertIn('saved_profile', self.writer)
+            business = fixture.send('双方合作合同该怎么写？', 'business')
+            self.assertEqual(business['message']['answer_mode'], 'renli')
+            self.assertNotIn('saved_profile', self.writer)
+            self.assertNotIn('pair_reading', self.writer)
 
     def test_uninterrupted_followups_are_scoped_to_the_same_two_people(self):
         history = self.memory['current_thread']

@@ -10,6 +10,7 @@ import advisory_routing
 import chat_images
 import city_reading
 import feng_shui
+import image_chart
 import ripple_chat
 import shape_context
 import shape_knowledge
@@ -53,8 +54,7 @@ def select(con, thread, question, profile, revision, missing, body, shape, captu
     city = city_reading.location(body.get('current_city'))
     photo = 'image_jpeg' in body
     if 'image_reference' in body:
-        from image_chart import pinned
-        return Route('image', image_chart=pinned(con, thread, body['image_reference'], question))
+        return Route('image', image_chart=image_chart.pinned(con, thread, body['image_reference'], question))
     translation = advisory_routing.ongoing_translation(question, db.translation_requests(con, thread, recent))
     if translation:
         # Text still gets its usual semantic pass (including target language and explicit exits).
@@ -63,16 +63,15 @@ def select(con, thread, question, profile, revision, missing, body, shape, captu
                      ordinary=photo, translation=translation)
     question = advisory_routing.active_task(feng_shui.active_request(question))
     if not photo and not captured and not (shape and shape['mode'] == 'explicit'):
-        from image_chart import followup
-        chart = followup(con, thread, question, recent)
+        chart = image_chart.followup(con, thread, question, recent)
         if chart:
             return Route('image', image_chart=chart)
-    if advisory_routing.ordinary_request(question, photo=photo):
+    if advisory_routing.ordinary_request(question, photo=photo) or (photo and image_chart.photo_task(question)):
         return Route('image' if photo else 'chat', selected=shape, city=city, ordinary=True)
     if photo and re.search(r'(?:^|只|仅|帮我|请)抄(?:一下|出|录|图|这|四柱|八字)', question):
         return Route('image', ordinary=True)
     previous_layout = db.last_feng_shui(con, thread)
-    layout = feng_shui.select(question, previous_layout, photo=photo)
+    layout = feng_shui.select(question, previous_layout, photo=photo, app=True)
     if photo:
         if layout or (previous_layout and question in PHOTO_QUESTIONS):
             return Route('feng_shui')
@@ -347,6 +346,14 @@ def photo_answer(route, question, context, profile, body, options):
     delivery = ReadingDelivery(delta)
     progress = options.get('on_progress')
     mode = advisory_routing.chat_mode(question, options.get('previous_mode'), ordinary=route.ordinary, image=True)
+    announced = False
+
+    def announce():
+        nonlocal announced
+        if not announced:
+            options['on_mode'](mode)
+            announced = True
+
     try:
         if route.image_chart:
             text = route.image_chart
@@ -356,28 +363,23 @@ def photo_answer(route, question, context, profile, body, options):
                 route = (Route('feng_shui') if feng_shui.photo_layout(question, context)
                          else Route('image', selected=route.selected))
             if route.kind == 'feng_shui':
-                options['on_mode']('tianji')
+                mode = 'tianji'
+                announce()
                 answer, citations, detail = feng_shui.answer(
                     question, context, image=body['image_jpeg'], on_progress=progress)
                 return route, answer, citations, detail
 
-            announced = False
-
             def ordinary_delta(piece):
-                nonlocal announced
-                if not announced:
-                    options['on_mode']('renli')
-                    announced = True
+                announce()
                 delta(piece)
 
             receive = delivery.begin(local=True) if mode == 'tianji' else (ordinary_delta if delta else None)
             text = chat_images.answer(question, body['image_jpeg'], context, None if route.translation else profile,
                                       route.selected, receive, answer_mode=mode, detect=not route.ordinary)
         if isinstance(text, dict):
-            from image_chart import answer as read_chart
             route = Route('image', image_chart=text)
             mode = 'tianji'
-            options['on_mode'](mode)
+            announce()
             if progress:
                 progress('composing')
             buffered = delivery.begin(local=True)
@@ -390,18 +392,17 @@ def photo_answer(route, question, context, profile, body, options):
                     return delivery.begin(pair=True)
                 return buffered
 
-            text, citations = read_chart(text, question, begin, progress, profile=profile)
+            text, citations = image_chart.answer(text, question, begin, progress, profile=profile)
             text, detail = delivery.finish(question, text)
             return route, text, citations, detail
-        if not announced:
-            options['on_mode'](mode)
+        announce()
         # A prose-only response about a chart has no verified pillars for the next turn.
         if not route.ordinary and re.search(r'命盘|排盘|时柱|四柱|八字', question + text):
             route = Route('image', image_chart=dict(charts=[], selected=None))
     except streaming.ImageUnavailable:
         if route.kind == 'feng_shui':
             mode = 'tianji'
-        options['on_mode'](mode)
+        announce()
         if route.kind == 'image' and not route.ordinary:
             route = Route('image', image_chart=dict(charts=[], selected=None))
         # Older clients put the automatic picture prompt in content.

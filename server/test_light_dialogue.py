@@ -60,12 +60,16 @@ class LightDialogue(unittest.TestCase):
                     self.assertIn('不逗趣', self.written['instruction'])
 
     def test_missing_birth_choice_and_explicit_chart_requests(self):
-        for i, q in enumerate((CHOICE, '不知道出生时辰，按八字看我该不该转行？', '最近失业很迷茫，人生怎么走？')):
+        for i, q in enumerate((CHOICE, '不知道出生时辰，按八字看我该不该转行？')):
             if i == 1:
                 self.save(dict(PROFILE, hour_known=False))
-            self.assertEqual(self.send(q, 'choice'+str(i))['answer_mode'], 'renli')
-            self.assertIn('比较', self.written['instruction'])
-            self.assertNotIn('saved_profile', self.written)
+            answer = self.send(q, 'choice'+str(i))
+            self.assertEqual(answer['answer_mode'], 'tianji')
+            self.assertIn('生辰资料', answer['content'])
+            self.assertIsNone(self.written)
+        self.assertEqual(self.send('最近失业很迷茫，人生怎么走？', 'choice2')['answer_mode'], 'renli')
+        self.assertIn('比较', self.written['instruction'])
+        self.assertNotIn('saved_profile', self.written)
         for i, q in enumerate(('我今年的事业运怎么样？', '摔了一跤，按八字看看我的喜用神。')):
             self.assertIn('生辰资料', self.send(q, 'chart'+str(i))['content'])
             self.assertIsNone(self.written)
@@ -103,7 +107,7 @@ class LightDialogue(unittest.TestCase):
             result = self.app.send(FALL, stream=stream)
             self.assertEqual(self.app.send(FALL), result)
             writer.assert_called_once()
-        self.assertEqual([x.args[2] for x in self.model.call_args_list], ['routing'])
+        self.model.assert_not_called()  # An isolated mishap needs no remote classifier.
         self.assertEqual([d['text'] for (kind,d),_ in stream.event.call_args_list if kind=='delta'], ['摔疼了吗？'])
 
     def test_image_copy_is_not_an_interpretation(self):

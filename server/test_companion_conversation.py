@@ -174,6 +174,8 @@ class AppVoiceTests(unittest.TestCase):
         for question, rows, optimize in [
                 ('预算一百元，两款每份五元或八元，要十五份，贵的最多能买几份？', [], True),
                 ('总容量50格，三种包装各占6、8、13格，每种至少一件。怎么组合能尽量多装？', [], True),
+                ('剩20元，6支一包8元，两排各5人，均分给大家，能多分就多分，买几包？', [], True),
+                ('6支一包8元，买2包给五个人分，能多分吗？', [], False),
                 ('预算改成一百二十元，两种各买多少？', [order], True),
                 ('我就一百三十块，两样拿多少？合起来多少钱？', [split], True),
                 ('预算改为130，配送加4，还是按130算，哪种拿多少？', [split], True),
@@ -355,7 +357,7 @@ class AppVoiceTests(unittest.TestCase):
         self.assertNotIn(chat.PERSONA, system)
         self.assertEqual(data['question'], question)
         self.assertEqual(data['memory']['archive'], archive)
-        self.assertEqual(data['saved_profile'], {'birthplace':'北京'})
+        self.assertNotIn('saved_profile', data)  # The correction concerns noise, not birthplace.
         self.assertEqual(data['evidence'], {})
 
     def test_declining_a_reading_can_still_recall_a_preference_from_a_long_archive(self):

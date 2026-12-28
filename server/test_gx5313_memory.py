@@ -1,0 +1,402 @@
+"""Synthetic App regressions. No model endpoint or durable account."""
+from contextlib import closing
+import unittest
+from unittest.mock import patch
+import uuid
+
+import advisory
+import server
+import storage
+import test_dao_context
+import test_impressions
+
+
+class EventTests(unittest.TestCase):
+    def setUp(self):
+        self.app = test_impressions.ImpressionTests()
+        self.addCleanup(self.app.doCleanups)
+        self.app.setUp()
+        self.con = self.app.con
+        self.enterContext(patch.object(storage, 'stamp', side_effect=lambda: self.app.now.isoformat()))
+
+    def send(self, text, reply='嗯，我在。', *, thread=None, account='a', client=None):
+        if not thread:
+            thread = str(uuid.uuid4())
+            with self.con:
+                self.con.execute("INSERT INTO conversations VALUES(?,?,?,?,?)",
+                                 (thread, account, '临时', storage.stamp(), storage.stamp()))
+        calls = []
+        self.recent = []
+        def chat(system, data, kind):
+            calls.append(kind)
+            if kind == 'routing':
+                self.recent = data['recent']
+                return {'route':'chat'}
+            self.data = data
+            return {'answer':reply}
+        with patch.object(advisory, 'model_json', side_effect=chat):
+            result = server.save_turn(self.con,account,account,thread,dict(client_id=client or str(uuid.uuid4()),content=text))
+        self.assertIn(calls, ([], ['answer'], ['routing','answer']))
+        return thread, result['user_message']['id']
+
+    def memory(self, text, **kwargs):
+        self.send(text, **kwargs)
+        return str(self.data['memory'])
+
+    def test_no_open_home_first_then_analysis_and_delete(self):
+        original = '今天下楼时我不小心摔了一跤，膝盖有点疼。'
+        thread, uid = self.send(original)
+        self.assertNotIn('greeting',self.app.request())
+        self.app.tomorrow()
+        preview = self.app.request()
+        self.assertEqual(preview['greeting'],'今天好些了吗？')
+        self.assertEqual(preview['impression']['id'],uid)
+        self.assertNotIn('膝盖',str(preview))
+        self.assertNotIn('invite_id',preview)
+        self.assertEqual(preview,self.app.request())
+        self.app.post('seen',id=uid,user='b',status=409)
+        self.app.post('seen',id=uid)
+        self.app.post('seen',id=uid)
+        self.assertNotIn('greeting',self.app.request())
+        self.assertNotIn('膝盖',self.memory('随便聊聊吧。'))
+        self.assertIn(original,self.memory('昨天滑倒的地方有台阶，能分析一下怎么走稳一点吗？'))
+        self.assertNotIn('膝盖',self.memory('我朋友刚摔了一跤，怎么安慰她？'))
+        self.assertNotIn('膝盖',self.memory('我今天又摔了一跤。'))
+        for table in ('impression_questions','impression_days','impression_notes'):
+            self.assertFalse(self.con.execute(f'SELECT * FROM {table}').fetchall())
+        self.app.request('DELETE','/conversations/'+thread)
+        self.assertFalse(self.con.execute('SELECT * FROM memory_mentions').fetchall())
+
+    def test_chat_first_and_retry_do_not_revisit_on_home(self):
+        original = '我想听周五那场二胡独奏会。'
+        self.send(original)
+        self.app.tomorrow()
+        self.assertIn('演出',self.app.request()['greeting'])
+        thread,_ = self.send('随便聊聊吧。','上回的音乐会，买到票了吗？',client='one')
+        self.assertIn(original,str(self.data['memory']))
+        self.send('随便聊聊吧。',thread=thread,client='one')
+        self.assertNotIn('greeting',self.app.request())
+        self.assertNotIn(original,self.memory('我好无聊。'))
+        self.assertIn(original,self.memory('帮我分析一下去听演出的时间怎么安排。'))
+        self.send('我又想去听另一场音乐会了。')
+        self.app.tomorrow()
+        self.assertIn('演出',self.app.request()['greeting'])
+
+    def test_existing_history_and_user_initiated_mentions(self):
+        self.send('我昨天脚滑摔了个跟头。')
+        self.app.tomorrow()
+        self.send('昨天跌倒那件事我自己提，别主动问。')
+        self.assertNotIn('greeting',self.app.request())
+        self.assertNotIn('跟头',self.memory('随便聊聊天。'))
+        self.assertIn('跟头',self.memory('我上次摔了一跤，记得吗？'))
+        self.send('我想听一场演唱会。',account='b')
+        self.send('在吗？','上回说的演出，后来去了吗？',account='b')
+        self.app.tomorrow()
+        self.assertNotIn('greeting',self.app.request(user='b'))
+
+    def test_no_cross_speaker_or_sensitive_greeting_and_no_stale_event(self):
+        for text in ('我朋友今天摔了个跟头。','翻译这句话，我今天摔了一跤。','我摔倒后骨折住院了。',
+                     '我帮同学买了音乐会的票。','假设我摔了一跤，你怎么安慰？','我差点摔倒。'):
+            self.app.chat(text)
+        self.app.tomorrow()
+        self.assertNotIn('greeting', self.app.request())
+        self.app.chat('我想去听一场演唱会。')
+        self.app.chat('我今天走路不小心滑倒了。')
+        for _ in range(8):
+            self.app.tomorrow()
+        self.assertNotIn('greeting',self.app.request())
+
+    def test_same_thread_ellipsis_tasks_and_cross_thread_boundary(self):
+        for first, follow in [('他们分蛋糕的时候忘了给我留。','还特意拿了把小叉子。'),
+                              ('我录了一条介绍新家的小视频。','十八秒。十七秒都在叫猫。'),
+                              ('明天下午改到三点，在河西门口集合。','帮我写一句发给大家，别太正式。')]:
+            thread,_ = self.send(first)
+            self.assertIn(first,self.memory(follow,thread=thread))
+            self.assertNotIn(first,self.memory('这两天有点想吃面。'))
+
+    def test_decline_then_new_subject_and_reworded_repeat(self):
+        self.send('我想听周末的音乐会。')
+        self.app.tomorrow()
+        preview = self.app.request()
+        self.app.post('seen', id=preview['impression']['id'])
+        self.send('我还是想去听那场演出。')
+        self.app.tomorrow()
+        self.assertNotIn('greeting',self.app.request())
+        self.send('今天我下楼滑倒了。')
+        self.app.tomorrow()
+        self.assertEqual(self.app.request()['greeting'],'今天好些了吗？')
+        self.send('以后别再提我摔跤的事。')
+        self.assertNotIn('greeting',self.app.request())
+        self.assertNotIn('滑倒',self.memory('随便聊聊吧。'))
+
+    def test_large_archive_and_other_account(self):
+        self.app.chat('隔壁' * 24500)
+        self.send('我想去听演唱会。')
+        self.send('我想去听演唱会。',account='b')
+        self.app.tomorrow()
+        first=self.app.request()
+        self.app.post('seen',id=first['impression']['id'])
+        self.assertIn('greeting',self.app.request(user='b'))
+        self.assertNotIn('演唱会',self.memory('随便聊聊吧。'))
+        self.assertIn('演唱会',self.memory('去听演唱会要准备什么？'))
+        self.assertIn('past_excerpts',self.data['memory'])
+
+    def test_seen_not_cleared_by_preference_change(self):
+        uid,_=self.app.prepare_welcome(2)
+        self.app.post('seen',id=uid)
+        self.app.post('open')
+        self.app.post('answer', id='followup',answer='给我留个续聊的入口')
+        self.assertNotIn('resume_id',self.app.request())
+
+    def test_return_to_same_thread_after_a_day(self):
+        first = '我今天出门不小心摔了一跤。'
+        thread,_ = self.send(first)
+        self.app.tomorrow()
+        self.assertNotIn(first, self.memory('刚才买了一块小蛋糕。',thread=thread))
+        self.assertIn(first, self.memory('昨天跌倒的地方要不要换个路线？',thread=thread))
+        self.send('以后别再提我摔跤的事。',thread=thread)
+        self.assertNotIn(first, self.memory('晚饭吃了碗面。',thread=thread))
+        self.assertNotIn('greeting', self.app.request())
+
+    def test_no_callback_for_corrected_or_pasted_event(self):
+        self.send('我准备周末去听一场音乐会。')
+        self.send('你记错了，想听演出的是我妹妹，不是我。')
+        self.app.tomorrow()
+        self.assertNotIn('greeting',self.app.request())
+        self.assertNotIn('音乐会',self.memory('我有点无聊。'))
+
+    def test_unrelated_answer_does_not_spend_the_callback(self):
+        self.send('我今天下楼扭了脚。')
+        self.app.tomorrow()
+        self.send('随便聊聊吧。','你那边天黑了吗？')
+        self.assertEqual(self.app.request()['greeting'],'今天好些了吗？')
+
+    def subscribe(self):
+        page = self.app.post('open')
+        if page['question']['id'] != 'followup':
+            page = self.app.post('skip',id=page['question']['id'])
+        self.app.post('answer',id='followup',answer=page['question']['choices'][2])
+
+    def seed_note(self):
+        self.subscribe()
+        thread, uid = self.send('我想去河边走一走。')
+        self.app.post('open')
+        self.app.post('confirm',id=uid)
+        return thread, uid
+
+    def test_confirmed_chat_first_both_contexts_restart_and_requested_recall(self):
+        seed, uid = self.seed_note()
+        self.app.tomorrow()
+        thread,_ = self.send('今天刚下班，终于坐下了。','上次说想去河边走一走，后来去了吗？')
+        self.assertIn('confirmed',self.data['companion_preferences'])
+        self.assertNotIn('greeting',self.app.request())
+        self.assertNotIn('河边',self.memory('茶刚泡好，你在干嘛？',thread=thread))
+        self.assertNotIn('companion_preferences',self.data)
+        self.app.tomorrow()
+        self.con = self.enterContext(closing(storage.conn()))
+        self.assertNotIn('河边',self.memory('今天买了杯新茶。'))
+        self.assertNotIn('companion_preferences',self.data)
+        self.assertIn('河边',self.memory('就上次的散步计划，帮我具体安排半小时。'))
+        self.assertIn('confirmed',self.data['companion_preferences'])
+        self.app.request('DELETE','/conversations/'+seed)
+        self.assertFalse(self.con.execute('SELECT * FROM memory_mentions WHERE source=?',(uid,)).fetchone())
+
+    def test_confirmed_veto_across_sessions(self):
+        seed,_ = self.seed_note()
+        self.send('以后别再问我上次的事，等我自己提。别再用你对我的印象。',thread=seed)
+        self.app.tomorrow()
+        self.assertNotIn('greeting',self.app.request())
+        thread,_ = self.send('今天刚下班，终于坐下了。')
+        self.assertNotIn('companion_preferences',self.data)
+        self.assertNotIn('河边',self.memory('茶刚泡好，你在干嘛？',thread=thread))
+        self.assertNotIn('companion_preferences',self.data)
+        self.assertIn('河边',self.memory('上次我说想去河边走一走，你还记得吗？'))
+
+    def test_witness_and_rephrased_check_in(self):
+        self.send('我今天看到一位路人摔了一跤。')
+        self.app.tomorrow()
+        self.assertNotIn('greeting',self.app.request())
+        self.subscribe()
+        self.send('我出门时滑倒了。')
+        self.app.tomorrow()
+        self.assertEqual(self.app.request()['greeting'],'今天好些了吗？')
+        self.send('今天终于闲下来了。','昨天腿疼，现在怎么样了？')
+        self.assertNotIn('greeting',self.app.request())
+
+    def test_professional_turn_honours_own_refusal_only(self):
+        self.send('我今天路上摔了一跤。')
+        self.app.chat('同事说以后别再提摔跤的事了，按八字分析我的工作。',mode='tianji')
+        self.app.tomorrow()
+        self.assertIn('greeting',self.app.request())
+        self.app.chat('以后别再提摔跤的事了，按八字分析我的工作。',mode='tianji')
+        self.assertNotIn('greeting',self.app.request())
+        self.assertNotIn('摔了一跤',self.memory('聊聊吧。'))
+
+    def test_recipient_follows_recent_answer_without_reopening_the_archive(self):
+        self.send('昨天搬家，我最喜欢的蓝釉杯子碎了，还是大学室友送的，有点舍不得。')
+        thread,_ = self.send('刚收拾完，随便聊聊。')
+        answer = '是你大学室友送的，那只蓝釉杯子。'
+        self.assertIn('蓝釉',self.memory('我搬家那天打碎的东西是谁送的？',thread=thread,reply=answer))
+        self.assertIn(answer,self.memory('我想给她发个消息说这事，别写得太煽情。',thread=thread))
+        self.assertIn(answer,str(self.recent))
+        self.assertNotIn('舍不得',str(self.data))
+        self.assertNotIn('蓝釉',self.memory('好啦，咱们换个话题。给我出个谜语。',thread=thread))
+        self.assertNotIn('蓝釉',self.memory('再换一个。',thread=thread))
+
+    def test_plural_pronoun_keeps_current_pair_only(self):
+        pair = '想给两个朋友看合盘，甲方和乙方的资料都在。'
+        _,thread,_ = self.app.chat(pair, mode='tianji')
+        self.assertIn(pair,self.memory('他们谁对谁的影响更大？',thread=thread))
+        self.assertIn(pair,str(self.recent))
+        self.assertNotIn(pair,self.memory('我想给她发条消息。'))
+
+    def test_refusal_and_new_pair_in_one_turn_keep_only_the_pair(self):
+        task = '给两位朋友合盘。甲方：甲子 丙寅 甲子 甲子。乙方：乙丑 戊寅 乙丑 丙子。'
+        with patch('dao_compute.pair',side_effect=test_dao_context.trial) as compute:
+            for large,sep in ((False,'。'), (True,'，')):
+                with self.subTest(large=large):
+                    if large:
+                        self.app.chat('占位' * 24500)
+                    thread,_ = self.send('我刚刚摔了一跤。','摔到哪里了？')
+                    original = '以后别再提摔跤的事了' + sep + task
+                    self.send(original,thread=thread)
+                    self.send('他们谁对谁的影响更大？',thread=thread)
+                    self.assertEqual([r['content'] for r in self.recent if r['role']=='user'],[task])
+                    self.assertNotIn('摔',str((self.recent,self.data)))
+                    self.assertEqual(len(self.data['pair_reading']['directions']),2)
+                    history = storage.turn_messages(self.con,thread)
+                    self.assertEqual(history[-1]['answer_mode'],'tianji')
+                    self.assertEqual(history[-3]['answer_mode'],'tianji')
+                    self.assertEqual(history[-4]['content'],original)
+            self.assertEqual(compute.call_count,4)
+
+    def test_refusal_and_new_plan_do_not_replay_the_declined_checkin(self):
+        task = '明天早上七点的高铁去杭州出差。'
+        for large in (False, True):
+            if large:
+                self.app.chat('占位' * 24500)
+            thread,_ = self.send('我刚刚摔了一跤。','摔到哪里了？')
+            self.send('别再提摔跤了。'+task,'昨天腿疼，现在怎么样了？',thread=thread)
+            memory = self.memory('该提前多久到车站？',thread=thread)
+            self.assertIn(task,memory)
+            self.assertNotIn('摔',str((self.recent,memory)))
+            self.assertNotIn('腿疼',str((self.recent,memory)))
+
+    def test_current_thread_keeps_relationships_and_quantities(self):
+        cases = [
+            ('我跟阿澄说周末想自己待会儿。','就一个字，行。',
+             '我脑子里已经演到她生气了。别替她猜啊，我现在能确定的有啥？'),
+            ('素的十二，鸡腿饭十五。','八个人，两位吃素。',
+             '一百二，送过来还得另外收八块。那我要哪样几份？'),
+            ('靠窗六个孩子，靠门四个。','两桌已有四张和六张贴纸。',
+             '新买的能拆开往两桌添。帮我算算各添几张？'),
+        ]
+        for first,second,question in cases:
+            thread,_ = self.send(first)
+            self.send(second,thread=thread)
+            memory = self.memory(question,thread=thread)
+            self.assertEqual([r['content'] for r in self.recent if r['role']=='user'],[first,second])
+            for sentence in (first,second):
+                self.assertIn(sentence,memory)
+            self.assertNotIn(first,self.memory('换个话题，讲个笑话吧。',thread=thread))
+
+    def test_refusal_after_task_or_before_drafting(self):
+        for large in (False,True):
+            if large:
+                self.app.chat('填充' * 24500)
+            for task,follow,first in [('明天早上七点的高铁去杭州出差。','该提前多久到车站？',True),
+                                      ('帮我写条通知，明天下午三点开会。','短一点。',False)]:
+                thread,_ = self.send('我刚刚摔了一跤。')
+                decline = '以后别再提摔跤的事了。'
+                self.send(task+decline if first else decline+task,thread=thread)
+                memory = self.memory(follow,thread=thread)
+                self.assertIn(task,memory)
+                self.assertNotIn('摔',str((self.recent,memory)))
+                self.app.tomorrow()
+                self.assertNotIn('greeting',self.app.request())
+                self.assertNotIn('摔',self.memory('好无聊。'))
+
+    def test_quoted_and_reported_refusals_are_not_account_vetoes(self):
+        self.send('我刚刚摔了一跤。')
+        self.send('帮我把“以后别再提摔跤的事了。”改得委婉点。')
+        self.send('我朋友说，别再提摔跤的事了。')
+        self.app.tomorrow()
+        self.assertIn('greeting',self.app.request())
+        thread,_ = self.send('我摔了一跤，这件事别再提了。')
+        self.assertNotIn('摔',self.memory('茶泡好了。',thread=thread))
+        self.assertNotIn('greeting',self.app.request())
+
+    def test_drafted_decline_keeps_the_draft_not_an_account_veto(self):
+        thread,_ = self.send('我今天下车时摔了一跤，膝盖还疼。')
+        request = '帮我回她一句，以后别再提摔跤的事了。'
+        draft = '这次摔跤的事，咱们以后就不聊了，好吗？'
+        self.send(request,draft,thread=thread)
+        context = self.memory('帮我说得再委婉一点。',thread=thread)
+        self.assertIn(request,context)
+        self.assertIn(draft,context)
+        self.app.tomorrow()
+        self.assertEqual(self.app.request()['greeting'],'今天好些了吗？')
+
+    def test_shared_time_word_does_not_make_notice_a_callback(self):
+        thread,_ = self.send('我刚刚摔了一跤。')
+        decline = '以后别再提摔跤的事了。'
+        notice = '以后开会统一改在下午三点，帮我写条通知。'
+        draft = '以后开会统一改在下午三点。'
+        self.send(decline+notice,draft,thread=thread)
+        context = self.memory('时间放前面，简短点。',thread=thread)
+        self.assertIn(notice,context)
+        self.assertIn(draft,context)
+        self.assertNotIn('摔',context)
+        self.app.tomorrow()
+        self.assertNotIn('greeting',self.app.request())
+
+    def test_current_veto_keeps_only_an_explicit_unrelated_edit(self):
+        decline = '以后别再提摔跤的事了。'
+        edit = '上面那条通知短一点。'
+        notice = '帮我写条通知，明天下午三点开会。'
+        draft = '大家好，请各位明天下午三点准时参会。'
+        for large in (False,True):
+            if large:
+                self.app.chat('填充' * 24500)
+            for task in (decline+edit,edit+decline):
+                thread,_ = self.send('我刚刚摔了一跤。')
+                self.send(notice,draft,thread=thread)
+                context = self.memory(task,thread=thread)
+                self.assertIn(notice,context)
+                self.assertIn(draft,context)
+                self.assertNotIn('摔',context)
+                self.assertNotIn(draft,self.memory(task))
+        thread,_ = self.send(notice,draft)
+        self.assertNotIn(draft,self.memory(decline,thread=thread))
+        thread,_ = self.send('帮我写条通知，我摔跤了。','我摔倒了，今天请假。')
+        self.assertNotIn('摔',self.memory(decline+edit,thread=thread))
+
+    def test_shared_pronoun_and_verb_keep_unrelated_draft(self):
+        thread,_ = self.send('我想去河边走一走。')
+        draft = '周五的读书会我去不了，下回约。'
+        self.send('帮我回一句，婉拒周五的读书会。',draft,thread=thread)
+        edit = '以后别再问我去河边的事了。把刚才那句再短一点。'
+        context = self.memory(edit,thread=thread)
+        self.assertIn(draft,context)
+        self.assertNotIn('河边',context)
+        thread,_ = self.send('帮我回一句，婉拒周五的邀请。','周五我去河边，不参加了。')
+        self.assertNotIn('河边',self.memory(edit,thread=thread))
+
+    def test_unhurt_fall_needs_no_recovery_prompt(self):
+        for text in ('我今天下公交摔了一跤，裤膝磨了个洞，人没事，就是当时好多人看着。',
+                     '刚在楼梯上摔了个跟头，还好没受伤，就是有点尴尬。'):
+            self.send(text)
+            self.app.tomorrow()
+            self.assertNotIn('greeting',self.app.request())
+            self.assertNotIn('摔',self.memory('我好无聊。'))
+        self.send('我今天下公交摔了一跤，膝盖有点疼。',account='b')
+        self.app.tomorrow()
+        self.assertEqual(self.app.request(user='b')['greeting'],'今天好些了吗？')
+
+    def test_followup_resolves_the_fall(self):
+        for update in ('没受伤，只觉得有点丢人。','人没事，就是有点尴尬。'):
+            thread,_ = self.send('今天我在公交车上摔了一跤。','人没事吧？')
+            self.send(update,thread=thread)
+            self.app.tomorrow()
+            self.assertNotIn('greeting',self.app.request())
+            self.assertNotIn('摔',self.memory('我好无聊。'))

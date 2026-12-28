@@ -333,6 +333,16 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual(json.load(response)['message']['content'], '旧版可见正文。')
         writer = json.loads(self.upstream_requests[-1]['messages'][1]['content'])
+        self.assertNotIn('saved_profile', writer)
+        self.assertNotIn('chart_reading', writer)
+
+        response = self.request(stream=False, payload={
+            'client_id': 'unknown-hour-requested', 'content': '重新用我的档案。',
+            'profile_revision': saved['profile_revision'],
+        })
+        self.assertEqual(response.status, 200)
+        json.load(response)
+        writer = json.loads(self.upstream_requests[-1]['messages'][1]['content'])
         facts = writer['saved_profile']
         self.assertFalse(facts['hour_known'])
         self.assertFalse(facts.get('gender'))

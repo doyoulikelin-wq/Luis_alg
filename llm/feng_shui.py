@@ -37,12 +37,21 @@ _DISMISS = re.compile(
 _AMBIGUOUS = re.compile(
     r'[“”「」"『』]|而非|并非|不为|只|别|(?<!想)不想|(?<!要)不要|不看|没说|不是不|无关|还是|改成|改问|换个|刚才|之前|写|转述|'
     r'顺便|其实|我说|提到|上面|回复|拒绝|说法|意思是|难道|难不成|至于吗|吓|害怕|担心|焦虑[^，。！？,!?；;]*[。！？!?]*$|听说|有人说|'
-    r'(?:学习?|研究)风水|风水的?(?:书(?!房|桌)|课|视频|街)')
+    r'(?:学习?|研究)风水|风水的?(?:师|摆件|书(?!房|桌)|课|视频|街)|收费|多少钱|报价')
 _OBJECT = r'(?:床[头尾位]?|沙发|书桌|办公桌|工位|炉灶|灶台|镜子|鱼缸|玄关|入户门|大门|房门|卧室门|卫生间门)'
 _OBJECT_MATCH = re.compile(_OBJECT)
 _ROOM = r'(?:房子|房屋|住宅|户型|家居|客厅|厨房|卧室|房间|办公室)'
 _PLACEMENT = r'(?:朝向|坐向|方位|布局)'
 _METHOD = re.compile(r'请?(?:从|按)风水(?:上|角度)?(?:来|再)?(?:看|讲|说)')
+_REQUEST = re.compile(
+    r'^(?:请|麻烦|能不能|可不可以|帮我|给我|你|我想|想|再|先)*(?:看看?|分析|解读|判断|讲讲|说说|问问|了解)'
+    r'|(?:从|按|根据|结合)风水|^风水(?:上|角度|.*(?:看|方位|坐向|罗盘)吗$)|(?:算不算|是不是|不是)风水问题'
+    r'|(?:怎么|如何)(?:摆|放|改|调整|布局|化解|看)|在哪|什么是|算不算|会不会看|要不要看|吉凶|忌讳|化解|合风水'
+    r'|(?:风水|财位|门冲|煞)(?:好不好|好吗|如何|怎么样|吗|呢)$|^what is feng[ -]?shui$', re.I)
+_CONVERSATION = re.compile(
+    r'(?:烦(?:死|透|够)?|受不了|听腻|不想听)(?:了|啦|啊|呀|吧)*[。！!…]*$'
+    r'|(?:怎么|如何|帮我|替我)(?:给.{1,4})?(?:回(?!事)|说服|安慰|劝|跟.{1,5}沟通)|发朋友圈')
+_PRACTICAL = re.compile(r'普通(?:家装|装修)|节?省空间|好打扫|方便通行|挡路|留.{0,4}(?:过道|走道)|晒醒|反光|眩光|隔音|减噪|太亮|会晒')
 _CHANGE = re.compile(
     r'那?(?:一定|必须|需要|有必要|应该|要不要|要)?(?:得|要)?(?:摆|挂|放|装|加|拆|挪|移)'
     r'(?:个|一[个面道])?(?:屏风|帘子?|镜子?|床|书桌|鱼缸)(?:吗|么|呢)?')
@@ -54,7 +63,7 @@ _FOLLOW = re.compile(
     r'^(?:那么?|如果|要是|换成|假如|改成|挪到|放在|移到)?(?:门[口外内]是|我家|这个|那个|我的|靠近|在)?(?:门[口外内]|窗[户边外]|阳台|走廊|玄关|屏风|'
     r'朝[东南西北]|[东南西北]边|靠墙|摆放|床头|镜子|沙发|户型|左边|右边|对面|方位|坐向|化解|煞[气氣]?)'
     r'(?:了|呢|怎么办|可以吗|行吗|好吗|可以么|怎么样|怎么摆|怎么放|(?:能|可以)?(?:详细|再|细)?(?:说说|讲讲|讲)(?:吗|么)?)?[?？。！!]*$'
-    r'|^(?:那|为啥|为什么|然后|继续|展开|具体|怎么|这样|这个|这张|那这张|另一边|有图|换个方向|还有)(?:呢|说说|讲讲|说|做|调整|摆|放|办|吗|可以吗|行吗|好吗|原因)?[?？。！!]*$')
+    r'|^(?:那|为啥|为什么|然后|继续|展开|再?具体|再?详细|怎么|这样|这个|这张|那这张|另一边|有图|换个方向|还有)(?:呢|说说|讲讲|说|做|调整|摆|放|办|吗|可以吗|行吗|好吗|原因)?[?？。！!]*$')
 
 
 STOP_TRANSLATION = re.compile(
@@ -82,8 +91,13 @@ def _excluded(text):
         return True
     # A reported scare or a practical problem is not a request for layout advice.
     mention = re.search(r'(?:拿|用)风水.{0,3}(?:吓|威胁)|不(?:相)?信风水', text)
-    if (mention and not spatial_question(text[mention.end():])) or (
-            not _TOPIC.search(text) and re.search(r'晒醒|反光|眩光|隔音|减噪|太亮|会晒', text)):
+    if mention and not spatial_question(text[mention.end():]):
+        return True
+    if _TOPIC.search(text):
+        last = re.split(r'[，,。！？!?；;\n]', text.rstrip('，,。！？!?；;'))[-1]
+        if _CONVERSATION.search(last) or re.search(r'(?:帮我|替我)回[^，。]{0,5}一句', text):
+            return True
+    elif _PRACTICAL.search(text) and not re.search(r'讲究|吉凶|忌讳|化解', text):
         return True
     # "只按风水看配色" names a method, while "只看配色" switches tasks.
     switch = next((m for m in _OTHER.finditer(text) if not _TOPIC.search(m.group())
@@ -160,7 +174,7 @@ def excluded(question):
     return _excluded(_intent_text(question))
 
 
-def select(question, previous=None, *, photo=False):
+def select(question, previous=None, *, photo=False, app=False):
     """Only unambiguous requests bypass the normal semantic router."""
     q = _intent_text(question)
     if _excluded(q):
@@ -184,7 +198,9 @@ def select(question, previous=None, *, photo=False):
                 return bool(re.fullmatch(r'(?:(?:怎么|如何)化解)?(?:吗|呢)?', target[topic.end():]))
         return bool(re.search(r'(?:按|从)传统', q) and _OBJECT_MATCH.search(q)
                     and re.search(r'(?:吉利|吉凶)(?:吗|呢)?$', last))
-    if previous and (_FOLLOW.fullmatch(q) or (len(clauses) == 1 and _CHANGE.fullmatch(last))):
+    if previous and (_FOLLOW.fullmatch(q) or shape_knowledge.FOLLOWUP.fullmatch(q)
+                     or shape_knowledge.MORE_DETAIL.fullmatch(q)
+                     or (len(clauses) == 1 and _CHANGE.fullmatch(last))):
         return True
     if (photo and re.search(r'(?:进屋|进门|入户|穿堂).{0,16}漏财', q)) or re.search(
             r'开门见.{1,12}[漏破]财(?:吗|么|呢)?[？?。!！]*$', q):
@@ -198,7 +214,7 @@ def select(question, previous=None, *, photo=False):
     if re.fullmatch(rf'(?:我家|家里)?(?:{_ROOM}|{_OBJECT})的?{_PLACEMENT}'
                     r'(?:有(?:什么|哪些|何|啥)?)?(?:讲究|忌讳|禁忌)(?:吗|呢)?', last):
         return True
-    layout_context = _TOPIC.search(clauses[-2]) if len(clauses) > 1 else previous
+    layout_context = (_TOPIC.search(clauses[-2]) and _REQUEST.search(clauses[-2])) if len(clauses) > 1 else previous
     if layout_context and re.fullmatch(
             rf'(?:[这那](?:个|套)?{_ROOM}(?:怎么样|如何)|'
             rf'那?(?:我家|家里)?(?:{_ROOM}[的里]?)?(?:{_OBJECT})?(?:的?{_PLACEMENT})?(?:应该|该|要)?'
@@ -210,7 +226,16 @@ def select(question, previous=None, *, photo=False):
             _CHANGE.fullmatch(last)):
         return True
     layout = _LAYOUT.search(last)
-    if _TOPIC.search(last) or (layout and last.endswith(('好吗','好不好','合适吗'))):
+    # A reported topic or a room used as background needs the normal intent pass.
+    if _TOPIC.search(last):
+        if re.search(r'(?:[他她爸妈]|房东|同事|朋友)(?:跟我|对我)?[说问]', last):
+            return False
+        if _REQUEST.search(last) or re.fullmatch(rf'{_PLACEMENT}[和与](?:{_TOPIC.pattern})', last):
+            return True
+    # The App changes the visible conversation on this decision. Ask the shared
+    # router about a bare placement unless already discussing a layout.
+    if ((previous or not app) and layout and len(clauses) == 1 and layout.start() == 0
+            and last[layout.end():] in ('好吗', '好不好', '合适吗')):
         return True
     if (layout or _TOPIC.search(q)) and re.search(r'(?:忌讳|忌什么|讲究)(?:吗|呢|呀)?$', last):
         return True
@@ -235,8 +260,9 @@ def spatial_question(question):
 
 
 SPACE_GUIDE = (
-    '按本轮希望解决的问题判断。要按传统观念判断图中物件、方位或布局是否合宜，或问民俗寓意和做法，选风水。'
-    '只想解决实际使用问题，如隐私、采光、动线、安装限制，空间关系只是背景。只读字、看配色、描述图片、代写沟通也不选风水。'
+    '按本轮希望解决的问题判断。明确想按传统观念判断布局、方位、宜忌或承接上一轮风水分析才选风水。'
+    '提及风水、引用别人的看法、倾诉或代写回复都不表示想分析。普通装修、摆放、隐私、采光和动线按实际需求答。'
+    '没有要求传统判断时，读字、看配色、描述图片也不选风水。'
 )
 
 
