@@ -178,30 +178,44 @@ def _reading_scope(current):
 
 
 def _prior_reading(con, recent, visible, revision, zone, started_at):
-    """Only bridge ordinary replies. A newer unbound reading ends the previous context."""
-    for gap, row in enumerate(recent[:4]):
-        if row['answer_mode'] != 'renli':
-            break
+    """Find the newest bound reading within the six completed exchanges."""
+    for gap, row in enumerate(recent):
+        if row['answer_mode'] == 'tianji':
+            # A different revision is a hard stop, not an unbound explanation.
+            saved = con.execute("""SELECT r.scope_json,r.timezone,r.revision,t.started_at,
+                    t.user_message,t.status,length(m.content) AS short_length
+                FROM personal_readings r JOIN messages m ON m.id=r.answer
+                JOIN chat_attempts t ON t.id=r.attempt WHERE r.answer=?""", (row['answer_id'],)).fetchone()
+            if saved:
+                if (saved['revision'] != revision or saved['user_message'] != row['user_id']
+                        or saved['status'] != 'completed'):
+                    return None
+                break
+        elif row['answer_mode'] != 'renli':
+            return None
         question = row['question']
         if (not question or row['photo'] or row['shape'] or memory_events._CUT.search(question)
                 or memory_events.refuses(question) or dao_context._refused_source(question)):
             return None
     else:
         return None
-    if row['answer_mode'] != 'tianji':
-        return None
-    # Match both visible rows by ID after memory filtering, including edits and dismissals.
-    pair = {r['id']: r for r in visible if r['id'] in (row['answer_id'], row['user_id'])}
-    if len(pair) != 2:
-        return None
-    saved = con.execute("""SELECT r.scope_json,r.timezone,t.started_at,length(m.content) AS short_length
-        FROM personal_readings r JOIN messages m ON m.id=r.answer
-        JOIN chat_attempts t ON t.id=r.attempt
-        WHERE r.answer=? AND r.revision=? AND t.user_message=? AND t.status='completed'""",
-        (row['answer_id'], revision, row['user_id'])).fetchone()
-    if not saved:
+    # Neither hidden turns nor their original wording may bridge a gap.
+    ids = {turn[key] for turn in recent[:gap + 1] for key in ('answer_id', 'user_id')}
+    shown = {r['id']: r for r in visible if r['id'] in ids}
+    if len(shown) != 2 * (gap + 1):
         return None
     scope = json.loads(saved['scope_json'])
+    # Ordinary chat alone retains its three-turn limit. Every unbound
+    # Tianji reply needs an explicit link to the saved reading.
+    linked = False
+    for turn in recent[:gap]:
+        text = shown[turn['user_id']]['content']
+        if advisory_routing.reading_bridge(text, scope['focus']):
+            linked = True
+        elif turn['answer_mode'] == 'tianji':
+            return None
+    if gap > 3 and not linked:
+        return None
     at = advisory.instant(saved['started_at']).astimezone(zone)
     now = advisory.instant(started_at).astimezone(zone)
     # A civil midnight, the 23:00 pillar change, or travel makes the old result
@@ -214,7 +228,7 @@ def _prior_reading(con, recent, visible, revision, zone, started_at):
         scope.pop('period_target', None)
     # Recall projects user text and appends detail to the reply. Take only the
     # visible short text, never reload private prose or substitute a retry time.
-    ask, reply = pair[row['user_id']], pair[row['answer_id']]
+    ask, reply = shown[row['user_id']], shown[row['answer_id']]
     short = reply['content'][:saved['short_length']]
     return dict(scope, gap=gap, at=ask['created_at'], question=streaming.without_media(ask['content']),
                 summary=streaming.plain_text(streaming.without_media(short)) if fresh else '')

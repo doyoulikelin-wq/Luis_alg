@@ -569,6 +569,9 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
         else:
             on_progress('composing')
     system, language_rule, professional, checks = answer_instructions(data)
+    if data.get('profile_saved') and not data.get('text_task') and 'saved_profile' not in data:
+        system += ('\n账号已有生辰档案，本轮只传保存状态。不要推断用户没有填写、索要重填或要求上传排盘截图。'
+                   '闲聊不主动提档案，解释术语时不从前文推算个人日期。')
     review = _review_claims(data, checks, on_delta)
     if review and on_delta:
         on_delta = review.feed

@@ -604,6 +604,8 @@ _OTHER = rf'(?:{advisory_days._OTHER_SUBJECT.pattern}|对方|伴侣|家人|那�
 _DIRECTION = (r'(?:(?:应该|该|要|先|优先|重点|全力){0,3}(?:选(?:择)?|做|主攻|专攻|梭哈|押注|把精力先?放在))'
               r'(?:什么|哪一?个)(?:方向|方案|项目)?上?')
 _OTHER_READING = re.compile(
+    rf'{_OTHER}的?(?:[{reading_context._STEMS}][{reading_context._BRANCHES}])?(?:大运|起运|交运|流[年月日时]|四柱)|'
+    r'换(?:一?个|一?张|成|到|另一个)?(?:新|别的)?(?:人(?:看|来|算|的|[，。！？\s]|$)|命?盘|八字)|'
     rf'{_OTHER}(?:今天|明天|现在|最近|今年)?的?(?:八字|命盘|生辰|出生时间|运[势气]|财运|工作运|事业运|喜用|命理|呢[？?。]*$)|'
     rf'(?:换成?|换看|算|看看|看一下|不是我[，,]是)(?:一算|一下|我的?)?{_OTHER}|'
     rf'(?:给|帮|替){_OTHER}(?:算|看)|{_OTHER}(?:会)?(?:为什么|为何|怎么|如何)|{_OTHER}{_DIRECTION}')
@@ -676,8 +678,12 @@ def reading_barrier(question):
     # Use the same family/third-person vocabulary as recall. A story about
     # someone is not by itself a request to switch whose chart is being read.
     subject = memory_events._THIRD.sub('他', question)
-    if _OTHER_READING.search(subject) or dao_context._GROUP.search(question):
+    if (_OTHER_READING.search(subject) or dao_context._GROUP.search(question)
+            or re.search(r'(?:他|对方|另一个|另一张|别人|别的).{0,14}(?:大运|起运|交运|八字|命盘)', subject)
+            or re.search(r'(?:别|不要|不准|不用|不许)(?:再)?(?:查|读|取|用|看)(?:取|看)?我(?:的)?(?:信息|资料|生辰|档案)', question)):
         return 'other'
+    if '大运表' in question and re.search(r'什么是|是什么|什么意思|怎么说|翻译|英文|英语|怎么读|怎么写', question):
+        return 'theory'
     if not _READING_TOPICS.search(question) and (_QUANTITY.search(question) or _third_report(question) == 'independent'):
         return 'ordinary'
     if _TERM_QUESTION.fullmatch(question):
@@ -691,6 +697,30 @@ def reading_barrier(question):
     return None
 
 
+_GANZHI = re.compile(rf'[{reading_context._STEMS}][{reading_context._BRANCHES}]')
+_BIRTH_YEAR_REPLY = re.compile(r'我(?:是)?([12]\d{3}|\d{2})年(?:出生|生)的?[呀啊呢嘛吧。！!，,]*')
+
+
+def reading_bridge(text, focus):
+    """Can a definition or a clarification belong to the same personal reading?"""
+    import dao_context
+    import memory_events
+
+    if (memory_events._CUT.search(text) or dao_context._STOP.search(text)
+            or dao_context._refused_source(text) or reading_barrier(text) not in (None, 'theory')
+            or ordinary_request(text) or dao_context.pasted_natal_request(text)):
+        return False
+    if 'luck' in focus and (re.search(r'大运|起运|交运|这步运', text) or _BIRTH_YEAR_REPLY.fullmatch(text.strip())
+                            or (_GANZHI.search(text) and re.search(r'之前|之后|前面|后面|什么|流盘|哪一步', text))):
+        return True
+    if 'favorable' in focus and re.search(r'喜用|用神|喜神|忌神', text):
+        return True
+    if 'chart' in focus and re.search(r'本命|日主|日干|日元|十神|四柱|年柱|月柱|日柱|时柱', text):
+        return True
+    return any(key in focus and f'流{unit}' in text
+               for key, unit in (('year', '年'), ('month', '月'), ('day', '日'), ('hour', '时')))
+
+
 def visible_reading(prior, recent):
     """Locate the saved exchange after recall without relying on raw row offsets."""
     if not prior or not prior.get('at'):
@@ -700,7 +730,7 @@ def visible_reading(prior, recent):
     # pairs, but still respect a withdrawal in any subsequent user row.
     pairs = [i for i, row in enumerate(recent[:-1]) if row['role'] == 'user'
              and recent[i + 1]['role'] == 'assistant']
-    if not 0 <= gap <= 3 or len(pairs) <= gap:
+    if not 0 <= gap <= 5 or len(pairs) <= gap:
         return None
     start = pairs[-1 - gap]
     ask, reply = recent[start:start + 2]
@@ -724,12 +754,20 @@ def reading_anchor(question, prior, recent):
     start = visible_reading(prior, recent)
     if start is None or memory_events._CUT.search(question) or dao_context._STOP.search(question):
         return None
+    bridged = False
     for row in recent[start + 2:]:
         text = row['content']
-        if row['role'] == 'user' and (memory_events._CUT.search(text) or dao_context._STOP.search(text) or dao_context._refused_source(text)
-                                      or reading_barrier(text) or ordinary_request(text)
-                                      or _READING_TOPICS.search(text) or '风水' in text):
+        if row['role'] != 'user':
+            continue
+        if reading_bridge(text, prior['focus']):
+            bridged = True
+            continue
+        if (memory_events._CUT.search(text) or dao_context._STOP.search(text) or dao_context._refused_source(text)
+                or reading_barrier(text) or ordinary_request(text) or dao_context.pasted_natal_request(text)
+                or _READING_TOPICS.search(text) or '风水' in text):
             return None
+    if prior['gap'] > 3 and not bridged:
+        return None
     # Keep the earlier scope distinct from what was actually checked. A day/zone
     # change deliberately leaves the summary empty; never reconstruct it here.
     anchor = {'question':prior['question'], 'summary':prior['summary'], 'focus':prior['focus'],
@@ -816,6 +854,8 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
                 payload['prior_reading'] = prior
             routing += ('\n仅当 request_reading 工具可用且用户要求本人查盘时优先调用它（new）。有 prior_reading 且仍问本人，'
                         '延续或细化用 continue，明确要求把建议落实成做法才用 apply，要求复核用 verify。'
+                        '询问本人各步大运年表或分年龄排列大运时，调用 schedule，焦点为 luck。'
+                        '中途问过术语不改变讨论对象。再次查本人排运时核实档案，不要求重复提供。'
                         '单纯汇报进度、倾诉仍返回 chat JSON。工具不可用或其他任务仍返回 JSON。'
                         '换题、拒用、仅求安慰或现实措施、第三人、翻译代写、普通计算均不继承本人命盘。')
         routes = model_json(routing, payload, 'routing')

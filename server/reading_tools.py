@@ -1,16 +1,20 @@
-"""A routing choice only. The existing App reader checks consent and resolves facts."""
+"""The model selects an operation. Only the App reader resolves personal facts."""
 import json
+import re
+from datetime import datetime
 
+import luck_periods
 import streaming
-from advisory_routing import _READING_FOCUSES
+from advisory_profile import birth_notice, missing_birth_fields
+from advisory_routing import _BIRTH_YEAR_REPLY, _READING_FOCUSES
 
 
 _NAME = 'request_reading'
-_ACTIONS = ('new', 'continue', 'apply', 'verify')
+_ACTIONS = ('new', 'continue', 'apply', 'verify', 'schedule')
 _FIELDS = {
     'reading_action': {
         'type': 'string', 'enum': list(_ACTIONS),
-        'description': 'new 新解读，continue 追问同一解读，apply 仅限用户明确要求把先前建议落实为具体做法，verify 核实依据或疑似错误。核实前不认定前答有误。',
+        'description': 'new 新解读，continue 追问同一解读，apply 把建议落实为具体做法，verify 核实依据或疑似错误，schedule 按年龄或年份列出本人各步大运。核实前不认定前答有误。',
     },
     'reading_focus': {
         'type': 'array', 'maxItems': len(_READING_FOCUSES),
@@ -53,3 +57,72 @@ def route(message):
         raise ValueError('invalid reading focus')
     return dict(route='personal', chart_request='self', reading_action=args['reading_action'],
                 reading_focus=list(dict.fromkeys(focus)))
+
+
+_AGES = re.compile(r'(?<!\d)(\d{1,3})(?:周?岁)?(?:到|至|[-~～—–])(\d{1,3})周?岁')
+_STATUS = re.compile(
+    r'(?:你|系统|这里|这边).{0,10}(?:有|存|保存|看得到|看到|看不到|查到|查不到|知道|记得|读取)了?我'
+    r'的?(?:出生|生辰|八字|个人)?(?:信息|资料|档案|生辰|八字)(?:吗|嘛|么|呀|啊|吧|呢|了|[，,。！？?!]|$)'
+    r'|我(?:不是|已经|明明|早就){0,2}(?:填|存|保存|录入)[过好了]*(?:我的?)?(?:生辰|出生资料)')
+
+
+def _claimed_year(text, nearby):
+    # Only the user's latest first-person correction matters. Never infer
+    # a date from a previous answer or silently update the account.
+    import dao_context
+    for question in [text, *(r['content'] for r in reversed(nearby) if r['role'] == 'user')]:
+        if (dao_context._STOP.search(question) or dao_context._refused_source(question)
+                or re.search(r'沿用|按原来|按档案|以档案为准|按已保存', question)):
+            break
+        if re.search(r'翻译|转述|假设|[“「"]', question):
+            continue
+        if match := _BIRTH_YEAR_REPLY.search(question):
+            return match[1]
+    return None
+
+
+def lookup(question, routes, prior, profile, clock, nearby):
+    """Run a checked local operation after the App's owner and task gates."""
+    text = re.sub(r'\s+', '', question)
+    luck = bool(prior and 'luck' in prior['focus'])
+    status = _STATUS.search(text) and (prior or re.search(r'生辰|出生|八字|档案', text)
+                                       or any(re.search(r'大运|起运|出生|生辰', row['content'])
+                                              for row in nearby[-6:] if row['role'] == 'user'))
+    year = _BIRTH_YEAR_REPLY.fullmatch(text) if luck else None
+    ages = _AGES.search(text.replace('一百岁', '100岁').replace('零岁', '0岁'))
+    schedule = routes.get('reading_action') == 'schedule'
+    # A passing reference to a table, an age or a calendar year is not a
+    # request for the account's lifetime timeline.
+    owner = luck or re.search(r'我的?|本人|自己', text)
+    listing = re.search(r'排|列|整理|梳理|汇总|总结|按年|各步|每一?步|完整|一生|全部|大运(?:年?表|列表|时间表)', text)
+    table = (owner and ('大运' in text or (luck and (schedule or (ages and listing))))
+             and (schedule or (listing and (ages or '表' in text or re.search(r'各步|每一?步|完整|一生|全部', text))))
+             and not re.search(r'[12]\d{3}年?(?:到|至|[-~～—–])[12]\d{3}年', text))
+    if not (table or status or year):
+        return None
+    if re.search(r'只讲|只解释|假如|假设|举例|翻译|转述|只要概念|不(?:要|用|想|必)(?:再)?(?:给我)?(?:看|列|排|算)|[“「"]', text):
+        return None
+    missing = missing_birth_fields(profile)
+    if missing:
+        return birth_notice(missing), False
+    claimed = _claimed_year(text, nearby)
+    if claimed and not str(luck_periods.birth_date(profile).year).endswith(claimed):
+        return '你说的年份和档案里的公历出生年份不同。你想沿用原资料，还是先在设置里更正？', False
+    if year:
+        return '对，和你档案里的出生年份一致。', False
+    confirmed = '你的生辰资料已经存好了，不用再填。'
+    if not (table or luck):
+        return confirmed, False
+    if table:
+        lo, hi = map(int, ages.groups()) if ages else (0, 100)
+        if hi < lo:
+            return '起始年龄比结束年龄大了。你想从几岁排到几岁？', False
+        result = luck_periods.luck_schedule(profile, clock, lo, hi)
+        if result:
+            return luck_periods.render_luck_schedule(result), True
+    else:
+        result = luck_periods.timeline(profile, clock)
+        if result:
+            at = datetime.fromisoformat(result['first_starts_at'])
+            return confirmed + f'我核对了，你从公历{at.year}年{at.month}月{at.day}日 {at:%H:%M} 起运，按出生地时间算。', True
+    return '生辰资料已经保存，这次没能核准交运时间，先不按旧回答往前倒推。', False

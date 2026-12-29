@@ -104,3 +104,70 @@ def timeline(profile, now, *, expected_luck=_NOT_SUPPLIED, resolved_birth=None):
     return dict(direction='顺行' if forward else '逆行', timezone=local_zone.key,
                 first_starts_at=start.astimezone(local_zone).isoformat(), current=current,
                 previous=step(number - 1) if number > 1 else None, next=step(number + 1))
+
+
+def luck_schedule(profile, now, start_age=0, end_age=100, *, expected_luck=_NOT_SUPPLIED):
+    """Clip [birth, first luck) and each ten-year period to inclusive completed ages.
+
+    Anniversaries use the local birth clock, with Feb 29 clamped to Feb 28 in common years.
+    A transition can split a single age between two rows. All ends are exclusive.
+    """
+    from shape_context import birth_chart
+    from storage import Fault
+
+    if (type(start_age) is not int or type(end_age) is not int or not 0 <= start_age <= end_age
+            or not isinstance(now, datetime) or not isinstance(profile, dict)
+            or any(type(profile.get(k)) is not int for k in ('year', 'month', 'day', 'hour', 'minute'))):
+        return None
+    try:
+        birth, pillars = birth_chart(profile)
+        lower = shift_months(birth, start_age * 12).astimezone(BEIJING)
+        upper = shift_months(birth, (end_age + 1) * 12).astimezone(BEIJING)
+    except (Fault, ValueError, OverflowError):
+        return None
+    saved = profile.get('pillars', {})
+    if not isinstance(saved, dict) or any(saved.get(k, v) != v for k, v in pillars.items()):
+        return None
+    chart = dict(profile, pillars=pillars)
+    info = timeline(chart, now, expected_luck=expected_luck)
+    if info is None:
+        return None
+
+    def age(at):
+        years = at.astimezone(birth.tzinfo).year - birth.year
+        return years - int(at < shift_months(birth, years * 12).astimezone(BEIJING))
+
+    # Ask timeline at each exact boundary, keeping its original ten-year anniversary anchor.
+    rows = []
+    cursor = lower
+    while cursor < upper:
+        active = timeline(chart, cursor, resolved_birth=birth)
+        if active is None:
+            return None
+        stop = min(upper, datetime.fromisoformat(active['next']['starts_at']).astimezone(BEIJING))
+        rows.append(dict(pillar=active['current']['pillar'] if active['current'] else None,
+                         starts_at=cursor.astimezone(birth.tzinfo).isoformat(),
+                         ends_before=stop.astimezone(birth.tzinfo).isoformat(),
+                         start_age=age(cursor), end_age=age(stop - timedelta(microseconds=1))))
+        cursor = stop
+    return dict(direction=info['direction'], timezone=info['timezone'],
+                first_starts_at=info['first_starts_at'], first_age=age(datetime.fromisoformat(info['first_starts_at'])),
+                start_age=start_age, end_age=end_age, periods=rows)
+
+
+def render_luck_schedule(schedule):
+    """Plain text for the narrow Tianji reader. One start per line, then the exclusive end."""
+    first = datetime.fromisoformat(schedule['first_starts_at'])
+    zone = schedule['timezone']
+    zone_label = '北京时间' if zone == 'Asia/Shanghai' else f'出生地时间（{zone}）'
+    lo, hi = schedule['start_age'], schedule['end_age']
+    span = str(lo) if lo == hi else f'{lo}至{hi}'
+    lines = [f"大运{schedule['direction']}，公历{first.year}年{first.month}月{first.day}日 "
+             f"{first:%H:%M} 起运，当时{schedule['first_age']}周岁。", '',
+             f'{span}周岁 · {zone_label}', '每行从所列时刻开始，生日同一时分满周岁。']
+    for row in schedule['periods']:
+        at = datetime.fromisoformat(row['starts_at'])
+        lines.append(f"{at:%Y-%m-%d %H:%M}  {row['start_age']}岁  {row['pillar'] or '未起运'}")
+    stop = datetime.fromisoformat(schedule['periods'][-1]['ends_before'])
+    lines.append(f'列到满{hi + 1}周岁前（{stop:%Y-%m-%d %H:%M}）。')
+    return '\n'.join(lines)

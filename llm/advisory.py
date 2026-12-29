@@ -798,7 +798,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     )
 
     withheld_chat_profile = False
-    if not text_task and excluded:
+    if not text_task and (excluded or (barrier == 'other' and routes.get('route') == 'profile')):
         # A data restriction alone does not ask for a third-party reading.
         withheld_chat_profile = routes.get('route') == 'chat' and not routes.get('chart_request')
         routes = dict(routes, chart_request='other')
@@ -822,6 +822,19 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         ordinary = True
     if ordinary and not text_task and (natal_request := dao_context.pasted_natal_request(question)):
         ordinary = advisory_routing.ordinary_request(natal_request)
+    if (allow_tool and not (text_task or ordinary or resumed or routes.get('delivery_language'))
+            and routes.get('chart_request') != 'other' and routes.get('route') in ('personal', 'chat', 'profile', 'theory')
+            and not dao_context.pasted_natal_request(task)):
+        checked = reading_tools.lookup(task, routes, prior, profile, clock, nearby)
+        if checked:
+            text, calculated = checked
+            on_mode('tianji' if calculated else 'renli')
+            if calculated and reading_state is not None:
+                reading_state['current'] = {'focus':['luck'], 'verified':['luck']}
+            emit = on_reading(local=True) if calculated else on_delta
+            if emit:
+                emit(text)
+            return text, []
     continuation = None
     if app and not (text_task or ordinary or resumed or test_chart) and routes.get('route') in ('chat','personal'):
         if barrier == 'ordinary':
