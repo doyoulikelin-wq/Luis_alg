@@ -12,7 +12,7 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from functools import wraps
 
-from advisory_prompts import GREETING
+from advisory_prompts import GREETING, spirit_voice
 from storage import Fault
 import usage_meter
 
@@ -758,6 +758,9 @@ def chat_request(system, payload, purpose):
         scope['task'] = bool(payload.get('text_task') or payload.get('delivery_language'))
         scope['personal'] = (payload.get('route') == 'personal' and bool(payload.get('saved_profile'))
                              and not payload.get('pair_reading') and not payload.get('chart_limit'))
+    if purpose in ('answer', 'summary') and scope and 'spirit' in scope:
+        question = '' if scope.get('task') else payload.get('question') or ''
+        system = spirit_voice(system, scope['spirit'], question, purpose)
     # Only the trusted photo adapter sets this top-level field. Keep pixels out of text.
     text_only = provider() == 'deepseek'
     if text_only and any(k in payload for k in ('image_jpeg', 'image_jpegs', 'image_url', 'image_id', 'image_ids')):

@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
 import advisory
 import advisory_days
 import advisory_routing
+from advisory_prompts import SPIRITS
 import identity
 import luck_periods
 import lab_api
@@ -153,7 +154,7 @@ def current_daily_fortune(value, observation, received):
 
 
 def conversation_busy():
-    return Fault(409,'conversation_busy','癸癸正在回复这段对话，请稍后重试。')
+    return Fault(409,'conversation_busy','上一条消息还在回复中，请稍后重试。')
 
 
 def _reading_scope(current):
@@ -222,6 +223,12 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
     started = time.monotonic()
     started_at = db.stamp()
     body = body.copy()
+    spirit = None
+    if 'spirit_index' in body:
+        index = body.pop('spirit_index')
+        if type(index) is not int or not 0 <= index < len(SPIRITS):
+            raise Fault(400, 'invalid_spirit_index', '精灵编号无效，请重新打开对话。')
+        spirit = SPIRITS[index]
     images = chat_images.read(body)
     image_digests = [hashlib.sha256(image).hexdigest() for image in images]
     if images and isinstance(body.get('content', ''), str) and not body.get('content', '').strip():
@@ -390,6 +397,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
 
             if not route.local:
                 with streaming.request_scope(stream) as writer:
+                    if spirit is not None:
+                        writer['spirit'] = spirit
                     route, text, citations, detail = turn_router.generate(route, question, profile, body, options)
                 view = build_view()
             if stream is not None:

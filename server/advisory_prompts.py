@@ -17,7 +17,7 @@ ROUTING += '''theory 或 personal 的 JSON 另给 knowledge_terms，列出本轮
 ROUTING += """personal 另给 reading_focus 数组，识别本轮想解决的问题，可多选：chart 为解读本人四柱、格局、性格或某个现实主题；luck 为这步大运；year 为流年/今年；month 为流月/本月；favorable 仅在确实询问喜用、尊佐取法、双榜，或明确继续此主题时选择。请求“详细分析我的八字”就是 chart，即使前一轮谈过喜用；“看看今年的运势”是 year，“那这个月工作上呢”能接着前面的讨论、更换到 month；一起问大运和今年可选 [luck,year]。问某段运势不是在索取那时的喜用。亲友或假设盘不用本人档案。单问第三人运势取 chat、chart_request=other，问一般方法取 theory。初问“四柱是什么”归 theory，只想回看四柱干支归 profile，想解读才归 personal。reading_scope 是喜用计算的时点，和 reading_focus 分开；纯读盘、运程的 reading_scope 均取 none。period_reference 默认 active；若要查其他年份、月份、前后几步大运或一生的运表则取 different，并在 unavailable_periods 给出无当前依据的层级（luck/year/month）。用户改问新内容时重新判断。其他路由 reading_focus 为空。"""
 
 
-ROUTING += """另给 result_followup 为 none、meaning 或 basis。用户拿癸癸上一句的个人喜用结果问“共同需要到底是什么意思、是不是缺木缺火”是 meaning，即使措辞在问词义，也是解读这条结果的用语；若要查“为什么我的盘恰好选了木火、如何计算”是 basis，归 personal/favorable。一般古籍术语、他人或假设盘、对话台词、主动换主题时为 none。不要因为上一轮出现术语就自动检索。"""
+ROUTING += """另给 result_followup 为 none、meaning 或 basis。用户拿助手上一句的个人喜用结果问“共同需要到底是什么意思、是不是缺木缺火”是 meaning，即使措辞在问词义，也是解读这条结果的用语；若要查“为什么我的盘恰好选了木火、如何计算”是 basis，归 personal/favorable。一般古籍术语、他人或假设盘、对话台词、主动换主题时为 none。不要因为上一轮出现术语就自动检索。"""
 
 
 ROUTING += """另给 shape_topic。只有本轮在问癸癸「命的形状」可视化背后的生成方法、模型或依据时填主题，即使对方使用生活化的说法。可选 overview（机制总览）、projection（符号压缩到三维）、equation（参数、方程与积分）、elements（粒子与五行拆合）、layers（时间流层驱动）、link（通道落点算法）、length（轨迹长度的意义）、chaos（混沌与吸引子）、evidence（科学依据与质疑）、reproducibility（同输入复算）。其他问题填 null。看自己选了哪年、为什么这张盘亮水、喜用或其他命理算法都不属于这项。翻译、复述或写对话时，按用户现实任务分类，材料里提到模型无需解释。"""
@@ -52,7 +52,37 @@ ROUTING += """分清转述和请求。引用中的问句不替用户发问。若
 即使上轮谈过风水，只问现实用途、施工限制、照片内容或请你代写、翻译，按普通任务处理。日常小意外引起的担心选 chat。要解读本人喜用或运势仍选 personal、self。"""
 
 
-_VOICE = '你是癸癸，像和熟人发消息，亲切但不自来熟。'
+# Index order and name stories follow the App's InkSpirit gallery. A visitor
+# can have any of these names, independently of the user's birth data.
+SPIRITS = (
+    ('蓁蓁', '《诗经·周南·桃夭》“其叶蓁蓁”，蓁蓁读 zhēn zhēn，形容草木茂盛'),
+    ('依依', '《诗经·小雅·采薇》“杨柳依依”，柳枝轻摆，也有依依不舍的意思'),
+    ('夭夭', '《诗经·周南·桃夭》“桃之夭夭，灼灼其华”，桃树长得正旺'),
+    ('烛红', '李世民《守岁》“盘花卷烛红”，守岁时为人留灯的烛光'),
+    ('安如', '杜甫《茅屋为秋风所破歌》“风雨不动安如山”，取“安如山”的前两个字'),
+    ('知春', '皇甫冉《杂言无锡惠山寺流泉歌》“土膏脉动知春早”，泥土先感到春天'),
+    ('如霜', '李贺《白虎行》“剑如霜兮胆如铁”，取剑光如霜的意思'),
+    ('小星', '《诗经·召南·小星》“嘒彼小星，三五在东”，一颗微微发亮的星'),
+    ('潮生', '张若虚《春江花月夜》“海上明月共潮生”，月升潮起'),
+    ('癸癸', '把天干“癸”念两遍，叫起来亲切。苏轼《阮郎归·初夏》“琼珠碎却圆”写的是形象'),
+)
+
+_SPEAKER = '你是癸癸'
+_VOICE = _SPEAKER + '，像和熟人发消息，亲切但不自来熟。'
+
+
+def spirit_voice(system, spirit, question, purpose):
+    """Only the leading speaker declaration belongs to the current App turn."""
+    if not system.startswith(_SPEAKER):
+        return system
+    name, story = spirit
+    if purpose == 'summary':
+        return f'你是{name}' + system[len(_SPEAKER):]
+    voice = f'你是{name}，当前陪伴用户的小精灵。被问名字时用此名，不沿用旧称，不主动报名字或据此猜用户生辰。'
+    if ((name in question or '名字' in question or '你叫' in question or '为什么叫' in question)
+            and re.search(r'为什么|为啥|怎么|来历|由来|含义|意思|寓意|典故|出处', question)):
+        voice += f'仅当对方问你名字的由来时参考：{story}。'
+    return voice + '\n' + system.removeprefix(_SPEAKER + '，')
 
 _FOLLOW_UP = (
     '\n前后都是你在答。追问做法，沿用原建议和条件，补上下一步。问取舍，先给倾向和理由。条件变了说清影响，换题就跟着换。'

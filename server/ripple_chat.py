@@ -36,7 +36,7 @@ def _score(profile, at):
 
 def validate(card, profile, revision):
     if card.get('profile_revision') != revision:
-        raise Fault(409, 'profile_changed', '生辰资料已更新，请回首页重新点「问癸癸」。')
+        raise Fault(409, 'profile_changed', '生辰资料已更新，请回到首页的动静卡片重新提问。')
     if (not is_card(card) or set(card) != FIELDS or type(card['version']) is not int or card['version'] != 2
             or card['screen'] != 'ripple' or card['mode'] not in ('implicit','explicit')
             or not isinstance(card['timezone'],str) or len(card['timezone']) > 80
@@ -55,7 +55,7 @@ def validate(card, profile, revision):
     result = _score(profile, at)
     expected = (result['day'], result['hour'], result['clarity'], result['settle'])
     if (card['day'], card['pillar'], card['clarity'], card['settle']) != expected:
-        raise Fault(422,'ripple_mismatch','画面与当前命盘不一致，请回首页重新点「问癸癸」。')
+        raise Fault(422,'ripple_mismatch','画面与当前命盘不一致，请回到首页的动静卡片重新提问。')
     return result
 
 
