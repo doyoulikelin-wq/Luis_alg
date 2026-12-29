@@ -240,13 +240,13 @@ class ReadingDelivery:
 
     def _reset_draft(self):
         self.parts = []
-        self.provider = streaming.provider()
+        self.writer_id = streaming.writer_id()
         self.peek = self.single_pass and not (self.local or self.theory or self.pair)
 
     def _receive(self, piece):
         if self.shown:
             return
-        if self.provider != streaming.provider():
+        if self.writer_id != streaming.writer_id():
             # The upstream writer restarts from scratch on a pre-display takeover.
             self._reset_draft()
         self.parts.append(piece)

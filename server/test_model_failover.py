@@ -479,3 +479,118 @@ class AppTakeoverTests(unittest.TestCase):
         self.replies = [400]
         self.finish(self.request(), error='model_unavailable')
         self.expect('/gpt')
+
+    def use_pool(self):
+        # The service snapshot contains all eligible keys in priority order.
+        routes = [('gpt-1', 'openai', 'first-fixture'), ('gpt-2', 'openai', 'second-fixture'),
+                  ('deepseek', 'deepseek', 'last-fixture')]
+        self.pool = self.enterContext(patch.object(streaming, 'model_pool'))
+        self.pool.enabled.return_value = True
+        self.pool.candidates.return_value = routes
+
+    def test_pool_retry_auth_preserves_writer_and_uses_next_gpt(self):
+        self.use_pool()
+        self.replies = [401, text('下一把成功。')]
+        self.assertEqual(self.finish(self.request())[0], '下一把成功。')
+        self.assertEqual([r[:2] for r in self.calls], [
+            ('/gpt', 'Bearer first-fixture'), ('/gpt', 'Bearer second-fixture')])
+        self.assertEqual(self.calls[0][2], self.calls[1][2])
+        self.pool.failure.assert_called_once_with('gpt-1', 'auth')
+        self.pool.success.assert_called_once_with('gpt-2')
+
+    def test_pool_json_switches_stick_for_remaining_turn_and_record_last_failure(self):
+        self.use_pool()
+        self.replies = [402, body({'route':'chat'}), 429, 503]
+        result = self.request('你记得我上次喜欢喝什么吗？', stream=False)
+        self.assertEqual(result['error']['code'], 'model_unavailable')
+        self.assertEqual([r[:2] for r in self.calls], [
+            ('/gpt', 'Bearer first-fixture'), ('/gpt', 'Bearer second-fixture'),
+            ('/gpt', 'Bearer second-fixture'), ('/ds', 'Bearer last-fixture')])
+        self.assertEqual([c.args for c in self.pool.failure.call_args_list],
+                         [('gpt-1', 'quota'), ('gpt-2', 'rate_limit'), ('deepseek', 'upstream')])
+        self.pool.success.assert_called_once_with('gpt-2')
+
+    def test_pool_silent_keys_share_first_text_budget(self):
+        self.use_pool()
+        self.replies = [self.stall(), self.stall(), text('接上了。')]
+        with patch.object(streaming, 'FIRST_TEXT_TIMEOUT', 0.5):
+            self.assertEqual(self.finish(self.request())[0], '接上了。')
+        self.assertEqual([r[0] for r in self.calls], ['/gpt', '/gpt', '/ds'])
+        self.assertLess(self.calls[-1][3] - self.calls[0][3], 0.8)
+        self.assertEqual([c.args for c in self.pool.failure.call_args_list],
+                         [('gpt-1', 'timeout'), ('gpt-2', 'timeout')])
+        self.pool.success.assert_called_once_with('deepseek')
+
+    def test_pool_discard_partial_vision_draft_before_second_gpt(self):
+        self.use_pool()
+        self.replies = [packet('未发送'), text('新的答案。')]
+        self.assertEqual(self.finish(self.request('看看', image_jpeg=BLACK))[0], '新的答案。')
+        self.assertEqual([r[0] for r in self.calls], ['/gpt', '/gpt'])
+        self.assertEqual(self.calls[0][2], self.calls[1][2])
+
+    def test_pool_only_sends_caption_to_last_provider(self):
+        self.use_pool()
+        self.replies = [401, 503, text('请说说想看哪一处。')]
+        result = self.finish(self.request('图中是什么？', image_jpeg=BLACK))[0]
+        self.assertTrue(result.startswith(turn_router.NO_VISION))
+        self.assertEqual([r[0] for r in self.calls], ['/gpt', '/gpt', '/ds'])
+        self.assertNotIn(BLACK, str(self.calls[-1][2]))
+        self.assertEqual(json.loads(self.calls[-1][2]['messages'][-1]['content']), {'question': '图中是什么？'})
+        self.pool.success.assert_called_once_with('deepseek')
+
+    def test_pool_no_takeover_after_text_or_safety_refusal(self):
+        self.use_pool()
+        self.replies = [packet('已发送。'), packet(refusal='拒答'), 400]
+        self.assertEqual(self.finish(self.request(), error='model_stream_incomplete')[0], '已发送。')
+        self.finish(self.request(client='refused'), error='model_stream_incomplete')
+        self.finish(self.request(client='bad'), error='model_unavailable')
+        self.assertEqual([r[1] for r in self.calls], ['Bearer first-fixture'] * 3)
+        self.pool.failure.assert_called_once_with('gpt-1', 'unavailable')
+
+    def test_pool_outside_app_supports_json_and_never_splices_stream(self):
+        self.use_pool()
+        self.replies = ['{"error":{"code":"invalid_api_key"}}', body({'route':'chat'}), packet('已发送。')]
+        self.assertEqual(advisory.model_json('分类', {}, 'routing'), {'route':'chat'})
+        pieces = []
+        with self.assertRaises(storage.Fault):
+            streaming.model_text('消息', {}, 'answer', pieces.append)
+        self.assertEqual(pieces, ['已发送。'])
+        self.assertEqual([r[1] for r in self.calls], [
+            'Bearer first-fixture', 'Bearer second-fixture', 'Bearer first-fixture'])
+
+    def test_pool_real_file_cooldown_and_dashboard_with_synthetic_keys(self):
+        import os
+        import model_pool
+        from collections import deque
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        paths = [folder / label for label in ('first', 'second', 'last')]
+        for slot in paths:
+            slot.write_text(slot.name + '-fixture')
+        self.enterContext(patch.dict(os.environ, GUIGUI_MODEL_POOL='1', GUIGUI_OPENAI_KEY=str(paths[0]),
+                                     GUIGUI_OPENAI_BACKUPS=str(paths[1]), GUIGUI_MODEL_KEY=str(paths[2])))
+        self.enterContext(patch.multiple(model_pool, _HEALTH={}, _EVENTS=deque()))
+        self.replies = [401, text('已接管。'), text('正常。')]
+        self.assertEqual(self.finish(self.request())[0], '已接管。')
+        self.assertEqual(self.finish(self.request(client='next'))[0], '正常。')
+        self.assertEqual([r[1] for r in self.calls], [
+            'Bearer first-fixture', 'Bearer second-fixture', 'Bearer second-fixture'])
+        status = model_pool.snapshot()
+        self.assertEqual([status[k] for k in ('active','standby','failed')], [1, 1, 1])
+        self.assertEqual([k['status'] for k in status['keys']], ['failed', 'active', 'standby'])
+        self.assertEqual(status['events'][0]['key_id'], 'gpt-1')
+        self.assertNotIn('first-fixture', str(status))
+
+    def test_pool_only_last_provider_stays_text_only_and_omits_reading_tool(self):
+        self.use_pool()
+        self.pool.candidates.return_value = self.pool.candidates.return_value[-1:]
+        self.replies = [body({'route':'chat'}), body({'answer':'按文字继续。'}), text('只按配文回答。')]
+        self.request('还记得我喜欢喝什么吗？', stream=False)
+        result = self.finish(self.request('看图', client='photo', image_jpeg=BLACK))[0]
+        self.assertTrue(result.startswith(turn_router.NO_VISION))
+        self.assertEqual([r[0] for r in self.calls], ['/ds', '/ds', '/ds'])
+        self.assertNotIn('tools', self.calls[0][2])
+        self.assertNotIn(BLACK, str(self.calls[-1][2]))
+        self.pool.candidates.return_value = []
+        notice = self.finish(self.request('看图', client='none', image_jpeg=WHITE))[0]
+        self.assertIn(turn_router.NO_VISION, notice)
+        self.assertEqual(len(self.calls), 3)

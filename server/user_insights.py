@@ -254,10 +254,7 @@ def list_history(con, uid, kind, thread, query):
         raise db.Fault(404, 'user_missing', '账号不存在。')
     if kind == 'messages':
         db.own_thread(con, uid, thread)
-        sql = """SELECT m.rowid AS seq,m.id,m.role,m.content,m.created_at,m.citations,s.shape_json FROM messages m
-                 LEFT JOIN shape_turns s ON s.user_message=m.id WHERE m.conversation=? AND m.rowid>?
-                 ORDER BY m.rowid LIMIT ?"""
-        rows = con.execute(sql, (thread, cursor or 0, limit + 1)).fetchall()
+        rows = db.turn_messages(con, thread, after=cursor or 0, limit=limit + 1)
         render = db.as_message
     elif kind == 'conversations':
         sql = """SELECT c.rowid AS seq,c.id,c.title,c.created_at,c.updated_at,

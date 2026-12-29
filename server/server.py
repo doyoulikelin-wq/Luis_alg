@@ -31,6 +31,7 @@ import impressions
 import impression_insight
 import memory_events
 import admin_chat
+import model_pool
 import chat_images
 import image_chart
 import dialogue_view
@@ -677,6 +678,30 @@ class Handler(BaseHTTPRequestHandler):
                           cookie=report_cookie(session['token'], db.REPORT_TTL))
 
     def admin_read(self, con, path, query):
+        if path in ('/admin/models', '/admin/models/reveal'):
+            token = session_token(self.headers)
+            actor = identity.require_admin(con, token)
+            if query:
+                raise Fault(400, 'invalid_query', '请通过管理页面查看。')
+            if path == '/admin/models' and self.command == 'GET':
+                return model_pool.snapshot()
+            if path != '/admin/models/reveal' or self.command != 'POST':
+                raise Fault(405, 'invalid_method', '请求方式错误。')
+            body = self.body(2048)
+            # Authenticate the owner again before reading a single credential.
+            rate(('model_key', actor), limit=6)
+            with auth_capacity():
+                person = db.authenticate(con, token)
+                verified = db.matches(identity.supplied(body, 'password'), person['password_digest'])
+            with con:
+                con.execute('BEGIN IMMEDIATE')
+                identity.require_admin(con, token)
+                if verified:
+                    result = model_pool.reveal(body.get('id'))
+                identity.audit(con, actor, None, 'reveal_model_key' if verified else 'denied_model_key')
+            if not verified:
+                raise Fault(403, 'wrong_password', '管理员密码不正确。')
+            return result
         if path in ('/admin/login', '/admin/logout'):
             return self.report_access(con, path, query)
         photo = re.fullmatch(r'/admin/chat/images/(' + ID + r')', path)

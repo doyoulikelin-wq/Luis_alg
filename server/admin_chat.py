@@ -79,8 +79,10 @@ def parse_filters(raw, kind):
     allowed = {'account', 'from', 'to', 'limit', 'cursor'}
     if kind in ('turns', 'report'):
         allowed.add('conversation_id')
-    if kind == 'report':
-        allowed.update(('q', 'images'))
+        allowed.add('images')
+    allowed.add('q')
+    if kind != 'report':
+        allowed.add('full')
     try:
         if len(raw) > 2000:
             raise ValueError()
@@ -91,7 +93,9 @@ def parse_filters(raw, kind):
         query = {k: v for k, v in query.items() if v}
         if any(len(query.get(key, '')) > 80 for key in ('account', 'conversation_id', 'q')):
             raise ValueError()
-        if query.get('images', '1') != '1':
+        if query.get('full', '1') != '1' or query.get('images', '1') != '1':
+            raise ValueError()
+        if kind != 'report' and 'full' not in query and ('q' in query or 'images' in query):
             raise ValueError()
         for key, bound in [('limit', 50), ('cursor', 2**63-1)]:
             if key in query and (not re.fullmatch(r'[0-9]{1,19}', query[key]) or not 1 <= int(query[key]) <= bound):
@@ -163,6 +167,7 @@ def read_page(con, kind, raw_query):
 def _read_page(con, kind, query, bounds):
     limit = int(query.get('limit', 20))
     report = kind == 'report'
+    full = 'full' in query
     turns = kind in ('report', 'turns')
     number, timestamp = ('m.rowid', 'm.created_at') if turns else ('l.id', 'l.at')
     filters = ["m.role='user'"] if turns else ['1=1']
@@ -175,36 +180,62 @@ def _read_page(con, kind, query, bounds):
             filters.append('(m.created_at,m.rowid) < (SELECT created_at,rowid FROM messages WHERE rowid=?)')
             params.append(cursor)
             cursor = None
-        if 'images' in query:
-            filters.append('i.user_message IS NOT NULL')
+    if 'images' in query:
+        filters.append('i.user_message IS NOT NULL')
+    if full and 'q' in query:
+        fields = ['a.username', 'acct.phone']
+        fields.extend(['c.title', 'm.content', 'answer.content', 'd.detail'] if turns else ['l.ip'])
+        filters.append('(' + ' OR '.join(f'instr(lower({field}), lower(?)) > 0' for field in fields) + ')')
+        params.extend([query['q']] * len(fields))
     for column, operator, value in [('a.username', '=', query.get('account')),
-            ('c.id', '=', query.get('conversation_id')), (number, '<', cursor),
+            ('c.id', '=', query.get('conversation_id')),
             (timestamp, '>=', bounds.get('from')), (timestamp, '<', bounds.get('to'))]:
         if value is not None:
             filters.append(f'{column} {operator} ?')
             params.append(value)
     if turns:
-        image_column = db.IMAGE_COLUMNS + ',' if report else ''
-        select = f"""SELECT {image_column} m.rowid AS n,a.username AS account,c.id AS conversation_id,
+        columns = """m.rowid AS n,a.username AS account,c.id AS conversation_id,
             c.title AS conversation_title,m.id AS uid,m.client_id,m.created_at AS asked,m.content AS question,
-            answer.id AS aid,answer.created_at AS answered,answer.content AS reply,d.detail
-            FROM messages m JOIN conversations c ON c.id=m.conversation JOIN accounts a ON a.id=c.account
+            answer.id AS aid,answer.created_at AS answered,answer.content AS reply,d.detail"""
+        source = """ FROM messages m JOIN conversations c ON c.id=m.conversation JOIN accounts a ON a.id=c.account
             LEFT JOIN messages answer ON answer.conversation=m.conversation
                  AND answer.client_id=m.client_id AND answer.role='assistant'
             LEFT JOIN feng_shui_details d ON d.answer=answer.id"""
-        if report:
-            select += ' LEFT JOIN chat_images i ON i.user_message=m.id'
+        if report or full:
+            columns += ', ' + db.IMAGE_COLUMNS
+            source += ' LEFT JOIN chat_images i ON i.user_message=m.id'
+        if full:
+            columns += ', am.answer_mode'
+            source += ' LEFT JOIN answer_modes am ON am.answer=answer.id'
     else:
-        select = 'SELECT l.id AS n,a.username AS account,l.at,l.ip FROM chat_logins l JOIN accounts a ON a.id=l.account'
-    # Both the page and its attempts come from one WAL snapshot, including during a retry or deletion.
+        columns = 'l.id AS n,a.username AS account,l.at,l.ip'
+        source = ' FROM chat_logins l JOIN accounts a ON a.id=l.account'
+    if full:
+        columns += ', a.id AS account_id,acct.phone'
+        source += ' LEFT JOIN identity_accounts acct ON acct.account=a.id'
+    # Count the whole filtered selection before applying the page cursor, in the same snapshot.
     if not con.in_transaction:
         con.execute('BEGIN')
-    rows = con.execute(select + ' WHERE ' + ' AND '.join(filters) + f' ORDER BY {order} LIMIT ?',
-                       (*params, limit + 1)).fetchall()
-    result = {'next_cursor': str(rows[limit-1]['n']) if len(rows) > limit else None}
+    result = {}
+    if full:
+        if query.keys() <= {'limit', 'cursor', 'full'}:
+            count = "SELECT COUNT(*) FROM messages WHERE role='user'" if turns else 'SELECT COUNT(*) FROM chat_logins'
+            result['total'] = con.execute(count).fetchone()[0]
+        else:
+            count = 'SELECT COUNT(*)' + source + ' WHERE ' + ' AND '.join(filters)
+            result['total'] = con.execute(count, params).fetchone()[0]
+    if cursor:
+        filters.append(f'{number} < ?')
+        params.append(cursor)
+    select = 'SELECT ' + columns + source + ' WHERE ' + ' AND '.join(filters)
+    rows = con.execute(select + f' ORDER BY {order} LIMIT ?', (*params, limit + 1)).fetchall()
+    result['next_cursor'] = str(rows[limit-1]['n']) if len(rows) > limit else None
     rows = rows[:limit]
     if not turns:
         result['logins'] = [{k: r[k] for k in ('account', 'at', 'ip')} for r in rows]
+        if full:
+            for login, row in zip(result['logins'], rows):
+                login.update(id=str(row['n']), account_id=row['account_id'], phone=row['phone'])
         return result, query
     attempts = {r['uid']: [] for r in rows}
     if rows:
@@ -223,7 +254,11 @@ def _read_page(con, kind, query, bounds):
         turn.update(user={'at': r['asked'], 'content': r['question']},
                     assistant={'at': r['answered'], 'content': r['reply']} if r['aid'] else None,
                     attempts=attempts[r['uid']])
-        if report:
+        if full:
+            turn.update(id=r['uid'], account_id=r['account_id'], phone=r['phone'])
+            if r['answer_mode']:
+                turn['assistant']['answer_mode'] = r['answer_mode']
+        if report or full:
             turn['user'].update(db.image_fields(r))
         if r['detail']:
             turn['assistant']['detail'] = r['detail']

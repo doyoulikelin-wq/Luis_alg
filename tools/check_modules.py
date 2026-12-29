@@ -84,6 +84,8 @@ def dialogue(name, text):
                           r"private_file('\1')", text)
     if count != (2 if name == 'streaming.py' else 0):
         raise SystemExit(f'{name} 的模型凭据读取方式有变，请核对离线适配器。')
+    if name == 'streaming.py':
+        text = text.replace('\nimport model_pool\n', '\nmodel_pool = None\n')
     if name == 'advisory.py':
         text = text.replace('import urllib.request\n', 'import urllib.request\nfrom urllib.parse import urlsplit\n')
         text = text[:text.index('def private_file(')] + OFFLINE_KEY + text[text.index('class NoRedirect('):]

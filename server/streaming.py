@@ -15,8 +15,8 @@ from functools import wraps
 from advisory_prompts import GREETING, spirit_voice
 from storage import Fault
 import usage_meter
+import model_pool
 
-# Process default. Only an App turn can move to a second server-selected provider.
 PROVIDER = os.environ.get('GUIGUI_MODEL_PROVIDER', 'deepseek')
 if PROVIDER not in ('deepseek', 'openai'):
     raise ValueError('Invalid GUIGUI_MODEL_PROVIDER')
@@ -27,7 +27,12 @@ MODEL_NAME = SOL if PROVIDER == 'openai' else 'deepseek-flash'
 
 def provider():
     turn = _turn.get()
-    return 'deepseek' if turn and turn.switched else PROVIDER
+    return turn.routes[0][1] if turn and turn.routes else PROVIDER
+
+
+def writer_id():
+    turn = _turn.get()
+    return turn.routes[0][0] if turn and turn.routes else provider()
 
 
 def model_endpoint():
@@ -44,24 +49,27 @@ def _deepseek_key():
 def model_key(purpose):
     from advisory import private_file
     turn = _turn.get()
-    if turn and turn.switched:
-        return turn.backup
-    if PROVIDER == 'deepseek':
+    if not turn and PROVIDER == 'deepseek':
         return _deepseek_key()
-    key = private_file('GUIGUI_OPENAI_KEY', '/etc/example-app/openai.key')
-    if turn:
-        if turn.backup is None:
-            backup = _deepseek_key()
-            turn.backup = backup if backup != key else ''
-        if purpose == 'summary':
-            # Both reading paths already have checked detail and a local extract.
-            turn.allow_takeover = False
-        if not key:
-            raise TemporaryModelError(503, 'model_unconfigured', '服务尚未配置，请稍后再试。')
-        if not turn.visible:
-            if turn.deadline is None:
-                turn.deadline = time.monotonic() + (FIRST_IMAGE_TIMEOUT if turn.photo else FIRST_TEXT_TIMEOUT)
-            turn.remaining()
+    if not turn or turn.routes is None:
+        primary = private_file('GUIGUI_OPENAI_KEY', '/etc/example-app/openai.key')
+        if not turn:
+            return primary
+        backup = _deepseek_key()
+        turn.routes = [('primary', 'openai', primary)]
+        if backup and backup != primary:
+            turn.routes.append(('backup', 'deepseek', backup))
+    if not turn.routes:
+        return ''
+    key_id, service, key = turn.routes[0]
+    if purpose == 'summary':
+        # A verified detail is available locally. Never replay photo summaries on DeepSeek.
+        turn.summary = True
+    if not key:
+        raise TemporaryModelError(503, 'model_unconfigured', '服务尚未配置，请稍后再试。')
+    if service == 'openai' and not turn.visible:
+        turn.start_budget()
+    turn.attempt = key_id
     return key
 
 
@@ -84,16 +92,16 @@ class ImageUnavailable(Exception):
 
 def begin_photo():
     # The optional layout classifier receives text only, but spends the same photo budget.
-    if provider() == 'deepseek':
-        raise ImageUnavailable()
     turn = _turn.get()
+    if provider() == 'deepseek' or (turn and turn.routes == []):
+        raise ImageUnavailable()
     if turn:
         turn.photo = True
 
 
 def json_timeout(purpose):
     turn = _turn.get()
-    if turn and turn.photo and not turn.switched and purpose == 'routing':
+    if turn and turn.photo and provider() == 'openai' and purpose == 'routing':
         return FIRST_IMAGE_TIMEOUT
     return 35 if purpose == 'routing' else 20 if purpose == 'summary' else ANSWER_DEADLINE
 
@@ -101,14 +109,22 @@ def json_timeout(purpose):
 def check_model_error(packet):
     """Check only the provider envelope, never error-like text in a user's answer."""
     turn = _turn.get()
-    if not turn or not (turn.backup or turn.photo) or turn.switched or not isinstance(packet, dict):
+    if not turn or not isinstance(packet, dict):
         return
     error = packet.get('error')
     if isinstance(error, dict):
-        code = error.get('code')
-        if code in ('server_error', 'rate_limit_exceeded', 'insufficient_quota') or (
-                code in (None, '') and error.get('type') == 'server_error'):
-            raise TemporaryModelError(502, 'model_unavailable', '上游服务暂时无法完成请求，请稍后重试。')
+        code = error.get('code') or error.get('type')
+        if code == 'insufficient_quota':
+            raise model_quota()
+        if code == 'rate_limit_exceeded':
+            raise model_busy()
+        if code in ('invalid_api_key', 'authentication_error', 'account_deactivated',
+                    'invalid_authentication'):
+            raise model_error('auth')
+        if code == 'model_not_found':
+            raise model_error('unavailable')
+        if code in ('server_error', 'overloaded_error', 'service_unavailable'):
+            raise model_error('upstream')
     # A refusal can precede a disconnected stream or a final usage-only packet.
     choices = packet.get('choices')
     if isinstance(choices, list) and choices and isinstance(choices[0], dict):
@@ -121,12 +137,31 @@ def check_model_error(packet):
 class _AppTurn:
     """One first-text deadline shared by routing, writing and short answers."""
     def __init__(self):
-        self.backup = None
+        self.pooled = model_pool is not None and model_pool.enabled()
+        self.routes = list(model_pool.candidates()) if self.pooled else None
+        self.attempt = None
+        self.writer_choice = None
+        self.summary = False
+        self.total_deadline = None
         self.deadline = None
         self.photo = False
         self.allow_takeover = True
-        self.visible = self.switched = self.in_writer = False
+        self.visible = self.in_writer = False
         self.timer = None
+
+    @property
+    def switched(self):
+        return bool(self.routes and self.routes[0][1] == 'deepseek')
+
+    def start_budget(self):
+        if self.deadline is None:
+            now = time.monotonic()
+            if self.total_deadline is None:
+                self.total_deadline = now + (FIRST_IMAGE_TIMEOUT if self.photo else FIRST_TEXT_TIMEOUT)
+            # One turn-wide GPT budget. An immediate rejection leaves unused time for later keys.
+            count = sum(service == 'openai' for _, service, _ in self.routes)
+            self.deadline = now + (self.total_deadline - now) / count
+        self.remaining()
 
     def remaining(self):
         seconds = self.deadline - time.monotonic()
@@ -161,7 +196,7 @@ def visible_text():
     # Called only at the App delta boundary, after citation checks and buffering.
     turn = _turn.get()
     if turn and not turn.visible:
-        if turn.in_writer and turn.deadline is not None and not turn.switched:
+        if turn.in_writer and turn.deadline is not None:
             turn.remaining()
         turn.visible = True
         turn.disarm()
@@ -172,36 +207,69 @@ def retry_before_output(request):
     @wraps(request)
     def run(*args, **kwargs):
         turn = _turn.get()
-        if not turn or turn.switched or turn.visible or turn.in_writer:
+        if turn is None:
+            if model_pool is None or not model_pool.enabled():
+                return request(*args, **kwargs)
+            # Lab and other standalone model calls share the production key order.
+            with request_scope(None) as scope:
+                scope['standalone'] = True
+                return run(*args, **kwargs)
+        if turn.in_writer:
             return request(*args, **kwargs)
-        turn.in_writer = True
-        try:
-            result = request(*args, **kwargs)
-            if turn.deadline is not None and not turn.visible:
-                turn.remaining()
-            return result
-        except Fault as error:
-            if not (turn.backup or turn.photo) or turn.visible or not turn.allow_takeover or not (
-                    isinstance(error, TemporaryModelError) or error.code in ('model_busy', 'model_quota')):
-                raise
-        finally:
-            turn.disarm()
-            turn.in_writer = False
-        peer = _peer.get()
-        if peer is not None:
-            peer.release_upstream()
-            peer.check_connection()
-        turn.switched = True
-        if turn.photo:
-            raise ImageUnavailable()
-        return request(*args, **kwargs)
+        turn.writer_choice = None
+        turn.summary = False
+        while True:
+            turn.attempt = None
+            turn.in_writer = True
+            try:
+                result = request(*args, **kwargs)
+                if turn.deadline is not None and not turn.visible:
+                    turn.remaining()
+                if turn.pooled and turn.attempt:
+                    model_pool.success(turn.attempt)
+                return result
+            except Fault as error:
+                if not turn.allow_takeover:
+                    raise
+                reason = {'model_quota': 'quota', 'model_busy': 'rate_limit'}.get(error.code)
+                if isinstance(error, TemporaryModelError):
+                    reason = getattr(error, 'reason', 'unavailable')
+                    if turn.deadline is not None and time.monotonic() >= turn.deadline:
+                        reason = 'timeout'
+                if not reason:
+                    raise
+                peer = _peer.get()
+                if peer is not None:
+                    peer.release_upstream()
+                    peer.check_connection()
+                if turn.pooled and turn.attempt:
+                    model_pool.failure(turn.attempt, reason)
+                if turn.visible or (turn.summary and not turn.pooled):
+                    raise
+                if turn.routes and len(turn.routes) > 1:
+                    if turn.summary and turn.photo and turn.routes[1][1] == 'deepseek':
+                        raise
+                    turn.routes.pop(0)
+                    turn.deadline = None
+                    if not turn.photo or provider() == 'openai':
+                        continue
+                elif not turn.photo or turn.summary:
+                    raise
+                else:
+                    turn.routes = []
+                turn.photo = False
+                raise ImageUnavailable() from None
+            finally:
+                turn.disarm()
+                turn.in_writer = False
     return run
 
 
 @contextmanager
 def request_scope(peer):
     marker = _peer.set(peer)
-    turn = _turn.set(_AppTurn() if PROVIDER == 'openai' else None)
+    active = _AppTurn()
+    turn = _turn.set(active if active.pooled or PROVIDER == 'openai' else None)
     scope = {}
     writer = _writer_scope.set(scope)
     try:
@@ -260,24 +328,45 @@ def open_upstream(request, timeout):
     return urllib.request.build_opener(*handlers).open(request, timeout=timeout)
 
 
-def quota_exhausted(error):
-    if error.code == 402:
-        error.close()
-        return True
-    if error.code != 429:
-        return False
-    # OpenAI reports both exhausted credit and transient rate limits as 429.
-    try:
-        with error:
-            data = json.loads(error.read(8192))
-    except (ValueError, OSError, http.client.HTTPException):
-        return False
-    info = data.get('error') if isinstance(data, dict) else None
-    return isinstance(info, dict) and info.get('code') == 'insufficient_quota'
-
-
 def model_quota():
     return Fault(503, 'model_quota', '对话额度暂时用完，请联系管理员。')
+
+
+def model_busy(retry='重试'):
+    return Fault(429, 'model_busy', f'服务正在处理其他请求，请稍后{retry}。')
+
+
+def model_error(reason):
+    error = TemporaryModelError(502, 'model_unavailable', '上游服务暂时无法完成请求，请稍后重试。')
+    error.reason = reason
+    return error
+
+
+def model_http_error(error, retry='重试'):
+    # Distinguish spent credit from rate limits, and permission failures from blocked content.
+    code = None
+    with error:
+        if error.code in (400, 403, 404, 429):
+            with suppress(ValueError, OSError, http.client.HTTPException):
+                data = json.loads(error.read(8192))
+                info = data.get('error') if isinstance(data, dict) else None
+                if isinstance(info, dict):
+                    code = info.get('code') or info.get('type')
+    if code in ('content_filter', 'content_policy_violation', 'safety_violation'):
+        return Fault(502, 'model_unavailable', '上游服务暂时无法完成请求，请稍后重试。')
+    if error.code == 402 or code == 'insufficient_quota':
+        return model_quota()
+    if code == 'model_not_found':
+        return model_error('unavailable')
+    if error.code == 429:
+        return model_busy(retry)
+    if error.code in (401, 403):
+        return model_error('auth')
+    if error.code == 408:
+        return model_error('timeout')
+    if error.code >= 500:
+        return model_error('upstream')
+    return Fault(502, 'model_unavailable', '上游服务暂时无法完成请求，请稍后重试。')
 
 
 def incomplete(*, interrupted=False):
@@ -794,7 +883,16 @@ def chat_request(system, payload, purpose):
             return dict(data, thinking={'type':'disabled'}, temperature=0.25, max_tokens=512)
         return dict(data, thinking={'type':'enabled'}, reasoning_effort='high', max_tokens=limit)
     if purpose == 'answer':
-        model, effort = (SOL, 'low') if images else writer(payload)
+        turn = _turn.get()
+        if images:
+            model, effort = SOL, 'low'
+        elif turn and turn.in_writer:
+            # A key retry must not spend another reasoning upgrade or change the model.
+            if turn.writer_choice is None:
+                turn.writer_choice = writer(payload)
+            model, effort = turn.writer_choice
+        else:
+            model, effort = writer(payload)
     else:
         model, effort = FAST_MODEL, 'none'
         limit = 384 if purpose == 'summary' else 1024
@@ -817,15 +915,9 @@ def model_text(system, payload, purpose, on_delta=None):
     try:
         response = open_upstream(request, timeout=100)
     except urllib.error.HTTPError as error:
-        if quota_exhausted(error):
-            raise model_quota() from None
-        error.close()
-        if error.code == 429:
-            raise Fault(429, 'model_busy', '服务正在处理其他请求，请稍后再试。') from None
-        fault = TemporaryModelError if error.code == 408 or error.code >= 500 else Fault
-        raise fault(502, 'model_unavailable', '上游服务暂时无法完成请求，请稍后重试。') from None
-    except (OSError, http.client.HTTPException):
-        raise TemporaryModelError(502, 'model_unavailable', '暂时无法连接对话服务，请稍后重试。') from None
+        raise model_http_error(error, '再试') from None
+    except (OSError, http.client.HTTPException) as error:
+        raise model_error('timeout' if isinstance(error, TimeoutError) else 'network') from None
 
     with response:
         if response.headers.get_content_type() != 'text/event-stream':
@@ -850,6 +942,8 @@ def model_text(system, payload, purpose, on_delta=None):
             if visible:
                 chunks.append(visible)
                 if on_delta is not None:
+                    if (_writer_scope.get() or {}).get('standalone'):
+                        visible_text()
                     on_delta(visible)
 
         cleaner = PlainStream(publish)

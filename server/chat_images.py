@@ -117,6 +117,7 @@ def _recognition(body):
     return result
 
 
+@streaming.retry_before_output
 def _vision_text(system, payload, on_delta):
     # A plain clause can be shown before EOF. Hold titles and structured
     # output until parsing, including when the marker arrives in a later delta.

@@ -19,8 +19,8 @@ from storage import Fault
 import usage_meter
 from advisory_prompts import (ROUTING, PERSONA, PROFESSIONAL, JSON_REPLY, TEXT_REPLY,
                               _LANGUAGE_DELIVERY, _NARRATIVE_READING)
-from streaming import (TemporaryModelError, chat_request, check_model_error, json_timeout,
-                       model_endpoint, model_key, model_quota, open_upstream, quota_exhausted,
+from streaming import (chat_request, check_model_error, json_timeout,
+                       model_endpoint, model_error, model_http_error, model_key, open_upstream,
                        retry_before_output)
 
 # The standalone llm example shares the production adapters in the same repository.
@@ -71,16 +71,16 @@ def remote(url, token, payload, timeout, upstream):
         with open_upstream(req,timeout) as res:
             return json.loads(res.read(16*1024*1024+1))
     except urllib.error.HTTPError as ex:
-        if upstream == 'model' and quota_exhausted(ex):
-            raise model_quota() from None
+        if upstream == 'model':
+            raise model_http_error(ex) from None
         ex.close()
         if upstream=='analysis' and ex.code in (400,422):raise Fault(422,'invalid_chart','现有算核无法接收这组四柱与流盘，请核对资料。') from None
         if ex.code==429: raise Fault(429,upstream+'_busy','服务正在处理其他请求，请稍后重试。') from None
-        fault = TemporaryModelError if upstream == 'model' and (ex.code == 408 or ex.code >= 500) else Fault
-        raise fault(502,upstream+'_unavailable','上游服务暂时无法完成请求，请稍后重试。') from None
-    except (ValueError, OSError, http.client.HTTPException):
-        fault = TemporaryModelError if upstream == 'model' else Fault
-        raise fault(502,upstream+'_unavailable','服务暂时未返回有效结果，请稍后重试。') from None
+        raise Fault(502,upstream+'_unavailable','上游服务暂时无法完成请求，请稍后重试。') from None
+    except (ValueError, OSError, http.client.HTTPException) as error:
+        if upstream == 'model':
+            raise model_error('timeout' if isinstance(error, TimeoutError) else 'network') from None
+        raise Fault(502,upstream+'_unavailable','服务暂时未返回有效结果，请稍后重试。') from None
 
 
 @retry_before_output

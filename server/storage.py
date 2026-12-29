@@ -247,8 +247,8 @@ def as_message(row):
     return result
 
 
-def turn_messages(con, thread, client=None):
-    query = (f'SELECT m.*, s.shape_json, r.reference_json, {IMAGE_COLUMNS}, d.detail, a.answer_mode, v.view_json FROM messages m '
+def turn_messages(con, thread, client=None, *, after=0, limit=None):
+    query = (f'SELECT m.rowid AS seq, m.*, s.shape_json, r.reference_json, {IMAGE_COLUMNS}, d.detail, a.answer_mode, v.view_json FROM messages m '
              'LEFT JOIN answer_modes a ON a.answer=m.id '
              'LEFT JOIN answer_views v ON v.answer=m.id '
              'LEFT JOIN shape_turns s ON s.user_message=m.id '
@@ -260,6 +260,8 @@ def turn_messages(con, thread, client=None):
     if client is not None:
         query += ' AND m.client_id=?'
         args += (client,)
+    if limit is not None:
+        return con.execute(query + ' AND m.rowid>? ORDER BY m.rowid LIMIT ?', (*args, after, limit)).fetchall()
     return con.execute(query+' ORDER BY m.rowid', args).fetchall()
 
 

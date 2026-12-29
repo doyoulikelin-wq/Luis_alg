@@ -256,6 +256,56 @@ class AdminChatTest(unittest.TestCase):
         for bad in ('limit=999','cursor=-1','limit=1&limit=2','from=not-a-date','account=x&password=x'):
             self.assertEqual(self.http('GET','/admin/turns?'+bad,self.admin)[0],400)
 
+    def test_admin_app_archive_search_images_and_private_history(self):
+        cid = self.new_conversation('叠山')
+        user, answer, pending = (str(uuid.uuid4()) for _ in range(3))
+        with contextlib.closing(storage.conn()) as con, con:
+            for mid, key, role, text in ((user, '1', 'user', '两人合盘'), (answer, '1', 'assistant', '相处建议'),
+                                         (pending, '2', 'user', '还在吗')):
+                con.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?)',
+                            (mid, cid, key, role, text, '[]', storage.stamp()))
+            storage.save_images(con, user, ['private-hash']*4, [b'jpg1', b'jpg2', b'jpg3', b'jpg4'])
+            con.execute("INSERT INTO answer_modes VALUES(?,'tianji')", (answer,))
+            con.execute('INSERT INTO feng_shui_details VALUES(?,?,?)', (answer, '详细推演'*200, 'professional'))
+        first = self.page(full=1, limit=1)
+        self.assertEqual(first['total'], 2)
+        self.assertIsNone(first['turns'][0]['assistant'])
+        second = self.page(full=1, cursor=first['next_cursor'])
+        self.assertEqual(second['total'], 2)
+        turn, = second['turns']
+        self.assertEqual((turn['id'], turn['phone']), (user, self.phone))
+        self.assertNotIn('private-hash', str(second))
+        self.assertEqual(turn['assistant']['answer_mode'], 'tianji')
+        self.assertEqual(turn['assistant']['detail'], '详细推演'*200)
+        for term in (self.phone, '试账', '叠山', '合盘', '相处建议', '推演'):
+            filtered = self.page(full=1, q=term, images=1, conversation_id=cid)
+            self.assertEqual((filtered['total'], filtered['turns']), (1, [turn]))
+        self.assertEqual(self.page(full=1, q='%')['total'], 0)
+        login = self.page('/admin/logins', full=1, q=self.login_ip)
+        self.assertEqual(login['total'], 1)
+        self.assertEqual(login['logins'][0]['account_id'], turn['account_id'])
+        self.assertEqual(login['logins'][0]['phone'], self.phone)
+        self.assertNotIn(self.app_token, str(login))
+        logins = self.page('/admin/logins', full=1, q=self.phone, limit=1)
+        older = self.page('/admin/logins', full=1, q=self.phone, cursor=logins['next_cursor'])
+        self.assertEqual(older['total'], 2)
+        self.assertNotEqual(logins['logins'][0]['id'], older['logins'][0]['id'])
+        route = '/manage/users/' + turn['account_id'] + '/conversations/' + cid + '/messages'
+        history = self.page(route, limit=1)
+        images = turn['user']['image_ids']
+        self.assertEqual(len(images), 4)
+        self.assertEqual(history['items'][0]['image_ids'], images)
+        details = self.page(route, cursor=history['next_cursor'])['items'][0]
+        self.assertEqual(details['detail'], turn['assistant']['detail'])
+        self.assertEqual(details['answer_mode'], 'tianji')
+        for i, image_id in enumerate(images, 1):
+            image_path = '/admin/chat/images/' + image_id
+            status, headers, data = self.http('GET', image_path, self.admin)
+            self.assertEqual((status, headers['Cache-Control'], data), (200, 'no-store', f'jpg{i}'))
+            self.assertEqual(self.http('GET', image_path, self.app)[0], 403)
+        for path in ('/admin/turns?full=1', '/admin/logins?full=1', route):
+            self.assertEqual(self.http('GET', path, self.app)[0], 403)
+
     def test_report_accounts_and_image_turns(self):
         first, second = self.new_conversation(), self.new_conversation()
         with contextlib.closing(storage.conn()) as con, con:
