@@ -40,6 +40,16 @@ App 使用 GPT 时，从首次模型调用起累计等待首段正文，文字 3
 
 选择 GPT 时，普通聊天中同时有数值约束、分配或费用问题及明确优化目标的请求，可走已有的 Sol `low` 分支。追问可沿用上一条相关条件，换题后不沿用旧目标。普通算术和仅提到预算的问句不因此升级。对照[分支与成文测试](server/test_companion_conversation.py)和[模型选择](server/streaming.py)核查。
 
+### 本人解读的追问与复核
+
+在 App 里问完工作运，用户说自己已经到岗、接洽人还没来，人理先回应眼前的难处。接着问「为什么会这样，算一算」，天机会接回刚才的工作运，重新核对当天的干支。如果说的是同事丢了工作，就不沿用本人的命盘。
+
+[问答路由](server/advisory_routing.py)在适用的 GPT 文字请求中提供 [request_reading](server/reading_tools.py)。模型提出要查的范围，并选择新解读、继续、落实建议或复核。[服务端](server/advisory.py)根据用户的请求核对人物和授权，调用历法及算核，把查到的依据交给回答模型。用户在倾诉、请人代写或计算费用时，服务按当轮任务处理。追问结合新情况直接作答。用户要求复核，或查到影响结论的矛盾时，才说明核对结果。
+
+[消息入口](server/server.py)从当前会话最近四轮已完成的问答中找回本人解读，最多跨过三轮日常问答。原问和回答须仍然可见，档案版本也须一致。拒用本人资料、换人或改做其他任务会中断承接。明确查过的单个年份或月份可供换个说法的追问沿用。跨日、跨时区、经过 23 点换日或所问时辰已变时，服务重新核算。
+
+升级时将 `reading_tools.py` 与服务代码一起安装。[数据库初始化](server/storage.py)新增 `personal_readings` 表，记录关联的回答、请求、核实范围、档案版本和时区。旧消息保留原样，不补写解读记录。删除关联的消息或请求会级联删除对应记录。客户端继续使用 `answer_mode`、`content`、`detail` 和 `citations`。
+
 ## 癸癸眼中的我
 
 App 通过[独立接口](server/README.md#癸癸眼中的我)预览或打开印象。服务进程启动时 [storage.py](server/storage.py) 初始化每日状态、问题、印象及主动提及记录。服务更新需带上 [memory_events.py](server/memory_events.py)、[impressions.py](server/impressions.py)、[impression_questions.py](server/impression_questions.py)、[impression_insight.py](server/impression_insight.py)。先更新服务并核验空账号、确认、撤回与跨日，再启用新版 App。无需新模型凭证或定时任务。

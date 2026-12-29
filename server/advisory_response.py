@@ -7,6 +7,8 @@ import advisory_days
 import classics_search
 import dao_context
 import feng_shui
+import position_verifier
+import reading_context
 import shape_knowledge
 from advisory_citations import CitedProse, quotation_to_verify, quote_options
 from advisory_prompts import (GREETING, PERSONA, RENLI, RENLI_CHAT, PROFESSIONAL, READING_LEAD, READING_STYLE,
@@ -344,13 +346,13 @@ def answer_instructions(data):
             times = positions.get('外来流层',{})
             checks['flow'] = {k:times[name]['柱'] for k,name in zip(
                 ('year','month','day','hour'),('流年','流月','流日','流时')) if name in times}
-            system += ('\n以下只供核对，正文只写与所问有关的判断和理由。以本轮字位和历表为准，只纠正影响本题的旧答。'
+            system += ('\n以下只供核对，正文只写与所问有关的判断和理由。以本轮字位和历表核对相应时段。'
                        '十干表供换算，实际出现哪些字以已知柱为准。转述的干支和十神按柱位、日主查表。'
                        '明面五行看天干和地支本属，藏干另计。透干须在天干见到该字。时柱未知就保留未知。'
                        '交节换月，立春换年。交运按实际起运时点核对，运序不能代替起止日期。'
                        '讲流年对准所问时段，只报已核实的起止。分清公历年和两次立春之间的年柱，秒数照历表抄。'
-                       '经历、事前想法、事后感受、反应快慢以当事人所说为准。别从明藏或合冲推测经历、次数、月份或成因，'
-                       '别用未来流年解释当前事件。类比要标明。只给一人时只看这一人。'
+                       '经历、事前想法、事后感受、反应快慢以当事人所说为准。问刚发生的事，接着具体处境讲所问时段的取象。'
+                       '别从盘面推断现实成因、他人动机、发生次数或月份。别用未来流年解释当前事件。类比要标明。只给一人时只看这一人。'
                        '问分工或选择，用一处盘面关系解释值得试的做法和比较标准。技能、体力、性格看实际表现，'
                        '未知的作为观察项，不凭十神定性或给能力排名。')
 
@@ -423,6 +425,133 @@ def _profile_requested(question):
                                 r'的?[这那]?个?(?:问题|资料|档案)[吧。！!]*', text))
 
 
+# Match whole, direct assertions only. A quoted, conditional or explained change
+# of mind is not an unsupported withdrawal.
+_EARLIER = ('刚才', '之前', '前面', '上一轮', '上次')
+_LAYER = r'(?:大运|流[年月日时])'
+_READING_CONTEXT = re.compile(
+    rf'命盘|八字|日主|四柱|{_LAYER}|[{reading_context._STEMS}][{reading_context._BRANCHES}][年月日时]')
+_RETRACT = re.compile(
+    r'我?(?:算错|说错|判断错)了?[，,]我?收回(?:前面|刚才|之前|原来)的?(?:说法|判断|结论|建议)'
+    rf'|我?把(?:命盘|八字|盘面|{_LAYER})[^，,。！？\n]{{0,10}}(?:说|讲)得?(?:有点)?(?:太满|太绝对|过头)了?')
+_LAYERS = rf'{_LAYER}(?:[、和及]{_LAYER}){{0,4}}'
+_REPORTED = re.compile(
+    rf'我?把({_LAYER})(?:说|写|报|算|看)(?:成|作|为)(..)了?(?:[，,]我?(?:算|说|报|写)错了?)?')
+_CURRENT = {'流年': '今年', '流月': '本月', '流日': '今[天日]', '流时': '此刻', '大运': '当前'}
+_ABSENT = r'(?:还|尚)?(?:没有?|未)(?:拿到|核实|排(?:出来?)?|查到)'
+_MISSING_LAYER = re.compile(
+    rf'(?:这次|本轮|这轮|目前|现在)?我?{_ABSENT}(?:你的?)?({_LAYERS})(?:干支)?'
+    rf'|(?:你的?)?({_LAYERS})(?:干支)?(?:这次|本轮|这轮|目前|现在)?{_ABSENT}')
+
+
+def _review_claims(data, checks, emit):
+    question = data['question']
+    if (data['route'] not in ('personal', 'theory') and data.get('answer_mode') != 'renli'):
+        return
+    if (data.get('text_task') or data.get('delivery_language') or data.get('chart_limit')
+            or data.get('pair_reading') or shape_knowledge.text_task(question)
+            or _COPY_LINE.fullmatch(question.strip()) or _ASK_WORDING.search(question)
+            or _SHORT_REPLY.search(question) or feng_shui.text_agreement(data.get('memory', {}))):
+        return
+    chart = data.get('chart_reading', {})
+    known = {}
+    for name, period in chart.get('periods', {}).items():
+        pillar = period.get('pillar', {}).get('ganzhi')
+        if (name in reading_context._PERIOD_LABELS and period.get('status') == 'ready'
+                and name not in chart.get('unavailable_periods', ()) and not period.get('requested_period')
+                and not (name == 'luck' and chart.get('requested_other_luck')) and reading_context.valid_pillar(pillar)):
+            known[reading_context._PERIOD_LABELS[name]] = pillar
+
+    rows = feng_shui.current_thread(data.get('memory', {}))
+    prior = rows[-1]['content'] if rows and rows[-1]['role'] == 'assistant' and rows[-1].get('is_current', True) else ''
+    if known or _READING_CONTEXT.search(prior):
+        verify = re.search(r'核实|重算|核对|复查|说错|算错|不对|有误|纠正|你确定|是不是错|你记错', question)
+        return _ClaimReview(known, prior, checks, emit, verify)
+
+
+class _ClaimReview:
+    """Hold candidate sentences only. Ordinary text can stream from the first chunk."""
+    def __init__(self, known, prior, checks, emit, verify):
+        self.known, self.prior, self.checks = known, prior, checks
+        self.emit, self.verify = emit, verify
+        self.fallback = None
+        self.pending = self.spacing = ''
+        self.inside = False
+        self.shown = self.changed = False
+
+    def check(self, text):
+        line = text.rstrip().rstrip('。！!')
+        if self.known and (missing := _MISSING_LAYER.fullmatch(line)):
+            labels = re.split('[、和及]', missing[1] or missing[2])
+            if all(label in self.known for label in labels):
+                return '本次所查' + '，'.join(f'{label}为{self.known[label]}' for label in labels) + '。'
+        prefix = line.removeprefix('我')
+        if self.prior and prefix.startswith(_EARLIER):
+            tail = next(prefix[len(p):] for p in _EARLIER if prefix.startswith(p))
+            if report := _REPORTED.fullmatch(tail):
+                label, claimed = report.groups()
+                actual = self.known.get(label)
+                if actual and reading_context.valid_pillar(claimed) and claimed not in self.prior:
+                    # The earlier answer must itself positively state the checked value.
+                    now = _CURRENT[label]
+                    if re.search(rf'(?:^|[。！？\n])\s*(?:(?:{now})的?{label}|{label}|{now})'
+                                 rf'(?:是|为|[：:])?{actual}{label[-1]}?(?=[。！,，\n]|$)', self.prior):
+                        self.fallback = f'核对过了，{label}是{actual}，和上一答一致。'
+                        return ''
+            elif not self.verify and _RETRACT.fullmatch(tail):
+                if self.checks and any(position_verifier.check_sentence(s, self.checks)
+                                       for s in re.split(r'(?<=[。！？\n])', self.prior)):
+                    return text
+                return ''
+        return text
+
+    def render(self, chunk, *, final):
+        chunk, self.pending = self.pending + chunk, ''
+        output = []
+        for piece in re.split(r'(?<=[。！？!?\n])', chunk):
+            if not piece:
+                continue
+            end = final or piece[-1] in '。！？!?\n'
+            if not self.inside:
+                start = piece.lstrip()
+                prefix = start.removeprefix('我')
+                if not end and len(start) < 48 and (self.known or self.prior and (
+                        prefix.startswith(_EARLIER) or any(p.startswith(prefix) for p in _EARLIER))):
+                    self.pending = piece
+                    break
+                reviewed = self.check(start) if len(start) <= 48 else start
+                if reviewed != start:
+                    self.changed = True
+                    piece = piece[:len(piece) - len(start)] + reviewed if reviewed else ''
+            self.inside = not end
+            output.append(piece)
+        return ''.join(output)
+
+    def feed(self, chunk, *, final=False):
+        text = self.spacing + self.render(chunk, final=final)
+        if not self.shown:
+            text = text.lstrip()
+        visible = text.rstrip()
+        self.spacing = text[len(visible):]
+        if visible:
+            self.shown = True
+            self.emit(visible)
+
+    def finish(self, message):
+        if self.pending:
+            self.feed('', final=True)
+        if self.emit and not self.changed:
+            return message
+        self.inside = False
+        result = self.render(message, final=True).strip()
+        if not result and self.changed:
+            # Only a verified fact can replace a complete answer.
+            result = self.fallback or message.strip()
+            if self.emit:
+                self.emit(result)
+        return result
+
+
 def compose(data, sources, on_delta, on_progress, *, model_json):
     if not sources and (line := _verbatim_line(data)):
         if on_delta:
@@ -440,6 +569,9 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
         else:
             on_progress('composing')
     system, language_rule, professional, checks = answer_instructions(data)
+    review = _review_claims(data, checks, on_delta)
+    if review and on_delta:
+        on_delta = review.feed
     # Use short turn-local handles for archive record identifiers. GX result
     # handles (such as natal_0) also occur inside native and retain their names.
     if any(k.startswith(('gx-', 'tx-')) for k in sources):
@@ -544,6 +676,8 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
                 cleaner.finish()
             message = prose.finish()
             ids = prose.citations(ids)
+    if review:
+        message = review.finish(message)
     if not message.strip():
         raise Fault(502,'model_response','模型未返回完整答复，请重试。')
     return message.strip(),dedupe([sources[i] for i in ids if isinstance(i,str) and i in sources])

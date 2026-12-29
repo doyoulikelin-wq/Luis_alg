@@ -96,19 +96,25 @@ _CONCEPT = rf'(?:{_CHART.pattern}|喜用神|{_TEN_GOD_NAMES})'
 _TERM_SUBJECT = rf'{_CONCEPT}(?:(?:[里中]的?|的|和|与|跟|、){_CONCEPT})?'
 _TERM_QUESTION = re.compile(
     rf'(?:请问|请|我想知道)?(?:(?:什么是|什么叫|怎么理解|解释一下){_TERM_SUBJECT}|'
-    rf'{_TERM_SUBJECT}(?:{_TERM.pattern}|怎么看|有(?:什么|何)?区别|是什么意思))[呢吗？?！!。\s]*')
+    rf'{_TERM_SUBJECT}(?:{_TERM.pattern}|怎么看|有(?:什么|何)?区别|是什么意思|是?怎么区分的?))'
+    r'[呢吗？?！!。，,\s]*(?:只(?:讲|说|解释)(?:这|这两个|这几个)?(?:词|术语|概念)[。！!]?)?')
 _MONTH_FOLLOW = re.compile(r'(?:那|再|看|请|说说|的|运势|呢|流月|每个?月|各月|逐月|(?:1[0-2]|0?[1-9]|十[一二]?|[一二三四五六七八九])月份?|[？?！!。\s])+')
 _ANNUAL_QUERY = re.compile(
     r'(?:请|帮我|给我|想|我|的|再|看|一下|分析|讲讲|算|测算|说说|那|\s)*'
     r'(?:[12]\d{3}\s*年|今年|明年|去年|后年)(?:\d{1,2}月)?(?:的|我|个人|整体|全年|每个?月|各月|每个?流月|\s)*'
-    r'(?:运势|运程|流年|流月|财运|事业运|感情运|年运)(?:如何|怎么样|呢|吧|吗)?[？?！!。\s]*')
+    r'(?:运势|运程|流年|流月|财运|事业运|工作运势?|感情运|年运)(?:如何|怎么样|呢|吧|吗)?[？?！!。\s]*')
 _READING_FOCUSES = {'chart','favorable', *_NARRATIVE_PERIODS}
 _ASK_READING = advisory_days.ASK_READING
 _OUTLOOK = advisory_days.OUTLOOK
 _DAILY_READING = re.compile(
     _ASK_READING +
-    r'(?:今天|今日|明天|明日|昨天|昨日)(?:我|我的|的)?(?:整体|个人)?(?:运势|运气|财运|事业运|感情运)'
+    r'(?:今天|今日|明天|明日|昨天|昨日)(?:我|我的|的)?(?:整体|个人)?(?:运势|运气|财运|事业运|工作运|感情运)'
     + _OUTLOOK)
+_CURRENT_OUTLOOK = re.compile(
+    r'(?:(?:癸癸|你好|您好|嗨)[，,！!。\s]{0,8}){0,2}'
+    r'(?=.*(?:看|算|查|问|想知道|如何|怎么样|怎样|好不好|好吗|运势|运程))'
+    + _ASK_READING + r'(?:(?:一算|一看|问问?)(?:我的?)?)?'
+    r'(?:(?:近来|最近|近期|这段时间|眼下|现在)的?(?:我的?)?)?(?:整体|个人)?运[势气程]?' + _OUTLOOK)
 _FORTUNE_REQUEST = re.compile(
     _ASK_READING +
     rf'(?:(?:最近|近期|(?:未来|接下来)(?:一|几|\d+)个月|{_MONTH_WORD.pattern})的?)?'
@@ -116,7 +122,7 @@ _FORTUNE_REQUEST = re.compile(
 # A question about ability ("你能看八字吗") is not consent to read a personal chart.
 _CHART_REQUEST = re.compile(
     r'(?:我?想|请你?|麻烦你?|(?:你?(?:能不能|能|可以))?(?:帮我|给我|替我)|再|只)*'
-    r'(?:看看?|算算?|解读|分析)(?:一下|下)?(?:我(?:自己)?的?|本人)?(?:四柱八字|八字|四柱|命盘|命理)' + _OUTLOOK)
+    r'(?:看(?:一?看)?|算(?:一?算)?|解读|分析)(?:一下|下)?(?:我(?:自己)?的?|本人|个人)?(?:(?:四柱|生辰)?八字|四柱|命盘|命理)' + _OUTLOOK)
 _FLOW_QUESTIONED = re.compile(
     r'(?:只有|只[有能]?看[到见]?|只拿到|没(?:有|拿到|看到|读到)|缺[了少]?).{0,8}(?:本命|原局|流盘|流日|流时)'
     r'|(?:信息|资料).{0,6}(?:不够|不全|不完[善整]|缺少)')
@@ -197,8 +203,8 @@ def active_task(question, route=None):
 # turn a question about a reading into a request for comfort.
 _SUPPORT_REQUEST = re.compile(
     r'(?:今天|现在)?(?:我|你|请|先|只|就|想|要|需要|希望|让|被|可以|能不能|能|麻烦)*'
-    r'(?:安慰(?:一下|安慰)?我?|陪[陪伴]?我(?:聊聊?天?|说说话)?|陪伴|(?:有人)?听我(?:说说?|讲讲?|吐槽)?|吐槽)'
-    r'(?:一下|一?会儿?)?(?:就好|就行|好不好|好吗)?[吧吗呀啊呗~～]*')
+    r'(?:安慰(?:一下|安慰)?我?|听(?:一?句|点)?安慰|抱抱我|陪[陪伴]?我(?:聊聊?天?|说说话)?|陪伴|(?:有人)?听我(?:说说?|讲讲?|吐槽)?|吐槽)'
+    r'(?:一下|一?会儿?)?(?:就好|就行|好不好|好吗|行吗)?[吧吗呀啊呗~～]*')
 _JUST_LISTEN = re.compile(
     r'(?:只|就)想(?:跟[你人]|找个人)?(?:说说|吐槽|倾诉|聊聊)(?:两句|一?会儿?|一下)?'
     r'(?:[，,。](?:先)?(?:别|不用|不要|不必)(?:再|给我|帮我)*(?:分析|解读|劝|给建议|列计划|想办法)[^，,。！？!?]*)?[。！!]*$')
@@ -594,8 +600,176 @@ def local_intent(question, nearby):
     return None
 
 
+_OTHER = rf'(?:{advisory_days._OTHER_SUBJECT.pattern}|对方|伴侣|家人|那个人)'
+_DIRECTION = (r'(?:(?:应该|该|要|先|优先|重点|全力){0,3}(?:选(?:择)?|做|主攻|专攻|梭哈|押注|把精力先?放在))'
+              r'(?:什么|哪一?个)(?:方向|方案|项目)?上?')
+_OTHER_READING = re.compile(
+    rf'{_OTHER}(?:今天|明天|现在|最近|今年)?的?(?:八字|命盘|生辰|出生时间|运[势气]|财运|工作运|事业运|喜用|命理|呢[？?。]*$)|'
+    rf'(?:换成?|换看|算|看看|看一下|不是我[，,]是)(?:一算|一下|我的?)?{_OTHER}|'
+    rf'(?:给|帮|替){_OTHER}(?:算|看)|{_OTHER}(?:会)?(?:为什么|为何|怎么|如何)|{_OTHER}{_DIRECTION}')
+_PRACTICAL = re.compile(
+    r'(?:只|就)(?:想|要|用|从|按|讲|谈|说|聊|看|听|分析|给我)*(?:现实|实际|具体做法|行动步骤|怎么做)|'
+    r'(?:从|按)(?:现实|实际).{0,10}(?:就行|就好)|'
+    r'(?:算|核对).{0,20}(?:车费|费用|工时|加班多久|小时|分钟|多少钱|工资|成本|账单|里程|路费|\d+\s*[元块钱+\-×*/])|'
+    r'(?:车费|工时|费用).{0,12}(?:算|平摊|均摊)|(?:平摊|均摊|每人|一[个個]人).{0,8}多少')
+_QUANTITY = re.compile(r'\d\s*(?:元|块钱|折|公里|千米|公斤)|(?:打|享)[一二三四五六七八九]折')
+_RECALCULATE = re.compile(
+    r'(?:为什么|为何|怎么|会|这样|回事|原因|呢|那|再|请|帮我|给我|你|能不能|[，,？?。！!\s])*'
+    r'算(?:一算|算|一下|下)[吧呢吗？?。！!\s]*')
+_SPECIFY = re.compile(
+    r'(?:那|请|再|说得|说|能不能|能|更|讲得|讲)*(?:具体|详细|细致)(?:一点|点|些|说说|讲讲)'
+    r'(?:[，,。 ]*(?:直接|说|告诉我|请问){0,3}(?:我?' + _DIRECTION + r'|怎么(?:做|落实|选)))?'
+    r'[吧呢吗？?。！!\s]*')
+_RESUME_CALCULATION = re.compile(
+    r'^(?:那|再|请|继续|接着|我?想|给我|帮我|替我|你|[，, ]){0,8}(?:算一?算|算一下|推算|测算)'
+    r'[，, ]*(?:我|的|今天|今日|现在|这次|最近){0,4}' + _LIFE_TOPIC)
+
+
+def _expand_reading(text):
+    # The user may add their own situation after asking for more detail.
+    request, *rest = re.split(r'[？?。！!，,]\s*', text.strip(), maxsplit=1)
+    return bool(_SPECIFY.fullmatch(text) or
+                (_SPECIFY.fullmatch(request) and rest and re.match(r'我(?:[今明]天|[上中下]午|现在|这次|要|得|准备)', rest[0])))
+
+
+def _third_report(text):
+    """Separate another person's own update from the speaker's ongoing experience."""
+    import dao_context
+    import memory_events
+
+    clause = re.split(r'[，,。；;！？!?]', text, maxsplit=1)[0]
+    clause = re.sub(r'^我的?', '', advisory_days._DATE.sub('', clause).strip())
+    person = memory_events._THIRD.match(clause)
+    if not person:
+        return None
+    predicate = clause[person.end():].strip()
+    if not predicate or dao_context._FOLLOW.search(predicate):
+        return None
+    if re.search(r'我|咱|一起|彼此|互相', predicate):
+        return 'shared'
+    if re.search(r'被|遭|失业', predicate):
+        return 'independent'
+    # Judge the same predicate for a role and a pronoun. A no-show or a
+    # simple complaint can still be about the speaker's own appointment.
+    if (re.fullmatch(r'(?:又|也|还|一直|仍|都)*(?:不在(?:场|现场)?|没(?:有)?[来到](?:场|岗)?|迟到)[了呢]?', predicate)
+            or re.match(r'(?:也|实在|真是)?(?:太|真|挺|很)', predicate)):
+        return 'shared'
+    return 'independent'
+
+
+def _report_only(text):
+    # A new fact is useful context for a later decision, not a decision request.
+    return (not re.search(r'[？?]|怎么|如何|为什么|该不该|要不要|帮我|建议|请你?|核对|核实|复核|算一?算|看看|解读|具体|详细', text)
+            and not _READING_TOPICS.search(text)
+            and (light_dialogue.incident(text) or _AFFECT.fullmatch(text.rstrip('!！。'))
+                 or _third_report(text) == 'shared'
+                 or re.search(r'了|刚刚?|已经|还没|没[来到]|不在|越想越|[真好生]气', text)))
+
+
+def reading_barrier(question):
+    """A tool proposal cannot grant access to a chart or change its owner."""
+    import dao_context
+    import memory_events
+
+    if dao_context._PAIR.search(question) and not dao_context._DECLINE_PAIR.search(question):
+        return 'pair'
+    # Use the same family/third-person vocabulary as recall. A story about
+    # someone is not by itself a request to switch whose chart is being read.
+    subject = memory_events._THIRD.sub('他', question)
+    if _OTHER_READING.search(subject) or dao_context._GROUP.search(question):
+        return 'other'
+    if not _READING_TOPICS.search(question) and (_QUANTITY.search(question) or _third_report(question) == 'independent'):
+        return 'ordinary'
+    if _TERM_QUESTION.fullmatch(question):
+        return 'theory'
+    if (_PRACTICAL.search(question) or dao_context.DECLINE_CHART.search(question)
+            or re.search(r'(?:先|只|就)安慰我.{0,6}(?:别|不要|不用)(?:再)?分析[吧了。！!]*$', question)
+            or (advisory_days._LUCK_REMARK.search(question) and not advisory_days.day_request(question))
+            or re.search(r'(?:别|不要|不用|不想|先不)(?:再|给我|帮我)*算(?:命|了|[，。！？]|$)|'
+                         r'(?:给|帮|替)[他她]回|(?:只是|是在)(?:引用|转述)|(?:算命的|看八字的)说', question)):
+        return 'ordinary'
+    return None
+
+
+def visible_reading(prior, recent):
+    """Locate the saved exchange after recall without relying on raw row offsets."""
+    if not prior or not prior.get('at'):
+        return None
+    gap = prior['gap']
+    # Failed requests can leave a user row without a reply. Count actual
+    # pairs, but still respect a withdrawal in any subsequent user row.
+    pairs = [i for i, row in enumerate(recent[:-1]) if row['role'] == 'user'
+             and recent[i + 1]['role'] == 'assistant']
+    if not 0 <= gap <= 3 or len(pairs) <= gap:
+        return None
+    start = pairs[-1 - gap]
+    ask, reply = recent[start:start + 2]
+    if (ask['content'] != prior['question']
+            or not reply['content'] or not reply['content'].startswith(prior['summary'])
+            or not any(row.get('at') and instant(row['at']) == instant(prior['at']) for row in (ask, reply))):
+        return None
+    return start
+
+
+def mentions_period(question):
+    text = period_text(question)
+    return (_YEAR_WORD.search(text) or _MONTH_WORD.search(text) or _WHICH_YEAR.search(text)
+            or _BY_MONTH.search(text) or any(expr.search(text) for expr in _NARRATIVE_PERIODS.values()))
+
+
+def reading_anchor(question, prior, recent):
+    import dao_context
+    import memory_events
+
+    start = visible_reading(prior, recent)
+    if start is None or memory_events._CUT.search(question) or dao_context._STOP.search(question):
+        return None
+    for row in recent[start + 2:]:
+        text = row['content']
+        if row['role'] == 'user' and (memory_events._CUT.search(text) or dao_context._STOP.search(text) or dao_context._refused_source(text)
+                                      or reading_barrier(text) or ordinary_request(text)
+                                      or _READING_TOPICS.search(text) or '风水' in text):
+            return None
+    # Keep the earlier scope distinct from what was actually checked. A day/zone
+    # change deliberately leaves the summary empty; never reconstruct it here.
+    anchor = {'question':prior['question'], 'summary':prior['summary'], 'focus':prior['focus'],
+              'verified':prior.get('verified', []) if prior['summary'] else []}
+    if prior.get('period_target') and any(key in anchor['verified'] for key in ('month', 'year')):
+        anchor['period_target'] = prior['period_target']
+    return anchor
+
+
+def reading_plan(question, routes, prior, previous_mode):
+    """Accept only a scope/action. Get all pillars and period evidence locally."""
+    action = routes.get('reading_action')
+    explicit = (_CHART_REQUEST.fullmatch(question) or _DAILY_READING.fullmatch(question)
+                or _CURRENT_OUTLOOK.fullmatch(question) or asks_personal_reading(question))
+    if explicit:
+        routes = dict(routes, route='personal', chart_request='self')
+        if _CURRENT_OUTLOOK.fullmatch(question):
+            routes.update(reading_focus=['luck', 'year'], period_reference='active')
+        elif _CHART_REQUEST.fullmatch(question):
+            routes.update(reading_focus=['chart'])
+        return routes, None
+    if (action or prior) and _report_only(question):
+        return {'route':'chat', 'chart_request':'none'}, None
+    if prior and (action in ('continue', 'apply', 'verify') or _RECALCULATE.fullmatch(question)
+                  or _RESUME_CALCULATION.match(question)
+                  or (previous_mode == 'tianji' and _expand_reading(question))):
+        # Explicit new dates are resolved by personal_focus and the existing
+        # calendar code. An elliptical continuation inherits the actual scope.
+        if not mentions_period(question) and not _PERSONAL_RESULT.search(question):
+            routes = dict(routes, reading_focus=prior['focus'])
+        return dict(routes, route='personal', chart_request='self',
+                    reading_action=action if action in ('apply', 'verify') else 'continue'), prior
+    if action and action != 'new':
+        return {'route':'chat', 'chart_request':'none'}, None
+    return routes, None
+
+
 def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, *,
-             resumed, test_chart, missing_birth, model_json, catalog, previous_mode=None, app=False):
+             resumed, test_chart, missing_birth, model_json, catalog, previous_mode=None, app=False,
+             reading_tools=False, prior=None):
     # Direct personal result requests need no model paraphrase. Other questions retain semantic routing.
     factual = direct_reading_question(question)
     routes = local_intent(question, nearby) if app and not (resumed or test_chart) else None
@@ -633,9 +807,18 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
                     moment = instant(message['at']).astimezone(zone)
                     row['same_card_day'] = ((moment + timedelta(hours=1)).date() ==
                                             (card_time + timedelta(hours=1)).date())
-        routes = model_json(routing,{'question':question,'recent':recent_turns,'calendar_now':calendar_now,
+        payload = {'question':question,'recent':recent_turns,'calendar_now':calendar_now,
                     'profile_saved':bool(profile),'available_pillar_positions':available,
-                    'catalog':[{'id':r['id'],'chapter':r['chapter'],'scope':r['scope']} for r in catalog]},'routing')
+                    'catalog':[{'id':r['id'],'chapter':r['chapter'],'scope':r['scope']} for r in catalog]}
+        if app and reading_tools:
+            payload['reading_tools'] = True
+            if prior:
+                payload['prior_reading'] = prior
+            routing += ('\n仅当 request_reading 工具可用且用户要求本人查盘时优先调用它（new）。有 prior_reading 且仍问本人，'
+                        '延续或细化用 continue，明确要求把建议落实成做法才用 apply，要求复核用 verify。'
+                        '单纯汇报进度、倾诉仍返回 chat JSON。工具不可用或其他任务仍返回 JSON。'
+                        '换题、拒用、仅求安慰或现实措施、第三人、翻译代写、普通计算均不继承本人命盘。')
+        routes = model_json(routing, payload, 'routing')
     if app and not routes.get('route'):
         # An empty result should use the same narrow fallbacks as a neutral one.
         routes = dict(routes, route='chat')

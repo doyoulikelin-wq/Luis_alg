@@ -18,6 +18,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit,parse_qs
 from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
 import advisory
+import advisory_days
+import advisory_routing
 import identity
 import luck_periods
 import lab_api
@@ -154,6 +156,68 @@ def conversation_busy():
     return Fault(409,'conversation_busy','癸癸正在回复这段对话，请稍后重试。')
 
 
+def _reading_scope(current):
+    """Keep only checked dimensions from the personal execution path, never model arguments."""
+    if not isinstance(current, dict) or not isinstance(current.get('focus'), list):
+        return None
+    focus = list(dict.fromkeys(k for k in current['focus']
+                               if isinstance(k, str) and k in advisory_routing._READING_FOCUSES))
+    if not focus:
+        return None
+    scope = {'focus': focus}
+    if isinstance(current.get('verified'), list):
+        scope['verified'] = [k for k in focus if k in current['verified']]
+        # Only a single checked civil period can survive a rephrased follow-up.
+        target = current.get('period_target')
+        if isinstance(target, str) and re.fullmatch(r'[12][0-9]{3}年(?:(?:[1-9]|1[0-2])月)?', target):
+            if ('month' if target.endswith('月') else 'year') in scope['verified']:
+                scope['period_target'] = target
+    return scope
+
+
+def _prior_reading(con, recent, visible, revision, zone, started_at):
+    """Only bridge ordinary replies. A newer unbound reading ends the previous context."""
+    for gap, row in enumerate(recent[:4]):
+        if row['answer_mode'] != 'renli':
+            break
+        question = row['question']
+        if (not question or row['photo'] or row['shape'] or memory_events._CUT.search(question)
+                or memory_events.refuses(question) or dao_context._refused_source(question)):
+            return None
+    else:
+        return None
+    if row['answer_mode'] != 'tianji':
+        return None
+    # Match both visible rows by ID after memory filtering, including edits and dismissals.
+    pair = {r['id']: r for r in visible if r['id'] in (row['answer_id'], row['user_id'])}
+    if len(pair) != 2:
+        return None
+    saved = con.execute("""SELECT r.scope_json,r.timezone,t.started_at,length(m.content) AS short_length
+        FROM personal_readings r JOIN messages m ON m.id=r.answer
+        JOIN chat_attempts t ON t.id=r.attempt
+        WHERE r.answer=? AND r.revision=? AND t.user_message=? AND t.status='completed'""",
+        (row['answer_id'], revision, row['user_id'])).fetchone()
+    if not saved:
+        return None
+    scope = json.loads(saved['scope_json'])
+    at = advisory.instant(saved['started_at']).astimezone(zone)
+    now = advisory.instant(started_at).astimezone(zone)
+    # A civil midnight, the 23:00 pillar change, or travel makes the old result
+    # unsuitable as current evidence. Keep its topic so the caller can recompute.
+    fresh = (saved['timezone'] == zone.key and at.date() == now.date()
+             and (at.hour == 23) == (now.hour == 23)
+             and ('hour' not in scope['focus'] or (at.hour + 1)//2 == (now.hour + 1)//2))
+    if not fresh:
+        scope.pop('verified', None)
+        scope.pop('period_target', None)
+    # Recall projects user text and appends detail to the reply. Take only the
+    # visible short text, never reload private prose or substitute a retry time.
+    ask, reply = pair[row['user_id']], pair[row['answer_id']]
+    short = reply['content'][:saved['short_length']]
+    return dict(scope, gap=gap, at=ask['created_at'], question=streaming.without_media(ask['content']),
+                summary=streaming.plain_text(streaming.without_media(short)) if fresh else '')
+
+
 def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
     started = time.monotonic()
     started_at = db.stamp()
@@ -252,15 +316,38 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
             def companion(today):
                 state = impressions.context(con, acct, question)
                 return impression_insight.for_reply(recall.preferences(con, acct, state), today)
-            options={'username':account['username'], 'lookup': lambda terms: db.memory(con,acct,thread,terms,uid,recall=recall),
+            reading_state = {}
+            eligible = (route.kind == 'chat' and not missing and not route.translation and not route.ordinary
+                        and not (images or route.image_chart or recall.veto)
+                        and not (dao_context._PAIR.search(question) or dao_context._GROUP.search(question))
+                        and not advisory_days.OTHER_PERSON.search(question)
+                        and not advisory_days.accessory_for_other(question)
+                        and not dao_context.pair_excludes_account(question, [
+                            dict(role='user', content=r['question']) for r in reversed(recent) if r['question']]))
+
+            def bind_prior(rows):
+                previous = _prior_reading(con, recent, rows, revision, zone, started_at)
+                if previous:
+                    reading_state['prior'] = previous
+
+            def lookup(terms):
+                # Expanded retrieval terms cannot restore a reading withheld on the original question.
+                bind = eligible and not recall.reset and terms == question
+                return db.memory(con, acct, thread, terms, uid, recall=recall,
+                                 on_visible=bind_prior if bind else None)
+
+            options={'username':account['username'], 'lookup': lookup,
                      'companion': companion,
                      'on_mode': on_mode, 'previous_mode': previous_mode,
                      'observation_context': body.get('observation_context'), 'missing_birth': missing}
             if route.kind == 'chat':
                 options['same_pair_profile'] = same_pair_profile
+                options['reading_state'] = reading_state
             if not missing and 'daily_fortune' in body and body.get('profile_revision') == revision:
                 options['daily_fortune'] = current_daily_fortune(
                     body['daily_fortune'], body.get('observation_context'), advisory.instant(started_at))
+            zone = (advisory.observation_zone(options['observation_context'])
+                    or advisory.observation_zone(options.get('daily_fortune')) or ZoneInfo('Asia/Shanghai'))
             if stream is not None:
                 stream.start(client)
                 sent_mode = False
@@ -333,6 +420,11 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 db.save_view(con, aid, view)
                 con.execute('UPDATE conversations SET updated_at=? WHERE id=? AND account=?',(now,thread,acct))
                 admin_chat.finish_attempt(con, attempt, 'completed', time.monotonic()-started, meter.summary())
+                if (eligible and route.kind == 'chat' and answer_mode == 'tianji' and not route.image_chart
+                        and not writer.get('task') and writer.get('personal') is not False
+                        and (scope := _reading_scope(reading_state.get('current')))):
+                    con.execute('INSERT INTO personal_readings(answer,attempt,revision,timezone,scope_json) VALUES(?,?,?,?,?)',
+                                (aid, attempt, revision, zone.key, json.dumps(scope)))
                 both=db.turn_messages(con,thread,client)
                 if background:
                     # Stop and commit claim the same entry. If stop won, roll back the

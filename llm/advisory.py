@@ -38,6 +38,7 @@ from advisory_profile import birth_notice, missing_birth_fields, model_profile, 
 import advisory_context
 import advisory_response
 import advisory_routing
+import reading_tools
 from advisory_context import (
     BIRTH_DATE, _FOLLOW, calendar_context, calendar_targets, civil_period, instant, local_memory,
     month_progress, observation_label, observation_zone, other_observation_day, period_text, term_window,
@@ -89,8 +90,13 @@ def remote(url, token, payload, timeout, upstream):
 @retry_before_output
 def model_json(system, payload, purpose):
     key = model_key(purpose)
+    offer_reading = purpose == 'routing' and payload.get('reading_tools') is True
+    if 'reading_tools' in payload:
+        payload = {k: v for k, v in payload.items() if k != 'reading_tools'}
     request = chat_request(system, payload, purpose)
     request['response_format'] = {'type': 'json_object'}
+    if offer_reading:
+        reading_tools.offer(request)
     call = usage_meter.start_call(purpose, request['model'], request.get('reasoning_effort')) if key else None
     raw = remote(model_endpoint(), key, request, json_timeout(purpose), 'model')
     if isinstance(raw, dict):
@@ -98,7 +104,9 @@ def model_json(system, payload, purpose):
         check_model_error(raw)
     try:
         choice = raw['choices'][0]
-        if choice['finish_reason'] != 'stop':
+        if 'tools' in request and choice['finish_reason'] == 'tool_calls' and len(raw['choices']) == 1:
+            return reading_tools.route(choice['message'])
+        if choice['finish_reason'] != 'stop' or choice['message'].get('tool_calls'):
             raise ValueError('incomplete model output')
         content = choice['message']['content']
         if purpose == 'answer' and isinstance(content,str) and not content.strip():
@@ -107,7 +115,7 @@ def model_json(system, payload, purpose):
         if not isinstance(result, dict):
             raise ValueError('expected JSON object')
         return result
-    except (KeyError, IndexError, TypeError, ValueError):
+    except (KeyError, IndexError, AttributeError, TypeError, ValueError):
         raise Fault(502, 'model_response', '模型未返回完整答复，请重试。') from None
 
 
@@ -373,9 +381,46 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
     )
 
 
+def _reading_evidence(data, state, prior, action, *, favorable=False):
+    if state is None:
+        return
+    facts = data.get('chart_reading', {})
+    if facts.get('status') != 'ready' and not favorable:
+        return
+    focus = data['reading_focus']
+    periods = facts.get('periods', {})
+    verified = [key for key in focus if (
+        (key == 'chart' and facts.get('natal')) or (key == 'favorable' and favorable)
+        or periods.get(key, {}).get('status') in ('ready', 'before_first_luck'))]
+    state['current'] = {'focus':focus, 'verified':verified}
+    # Only the computed calendar can name a target. A verified year and a
+    # month in that same year identify one window, not two alternatives.
+    targets = {periods[key]['requested_period'] for key in verified
+               if key in ('year', 'month') and periods[key].get('requested_period')}
+    if targets and not any(period.get('status') == 'comparison' for period in periods.values()):
+        target = max(targets, key=len)
+        if (all(target.startswith(label) for label in targets)
+                and re.fullmatch(r'[12]\d{3}年(?:(?:1[0-2]|[1-9])月)?', target)):
+            state['current']['period_target'] = target
+    if prior:
+        data.update(prior_reading=prior, reading_action=action)
+        data['instruction'] += (' 按 prior_reading 的原问题和本轮补充接着答。旧答仅作语境，不是核实依据。'
+                                '要求细化就说明优先选择及可小步验证的条件，不劝孤注一掷。'
+                                '只有实际核对发现具体矛盾时才更正，不能凭空撤回上次建议。')
+        if not prior['summary']:
+            data['instruction'] += ' 上次的时间范围已失效，只承接话题，按本次时点重新核对。'
+    if prior or set(focus) & {'luck', 'year'}:
+        data['instruction'] += (' 本轮核实的范围为 ' + ('、'.join(verified) or '仅已知本命') +
+                                '。上轮范围与本次分开，未取得的时段不能说成未排或用户没填。')
+
+
 def chart_answer(question, memory, profile, native, observation, focus, routes, terms,
-                 on_delta, *, recent, clock, calendar_now, on_progress=None, report=None, favorable_limit=None, period_question=None, daily_fortune=None, on_reading=None):
-    facts = narrative_facts(profile,native,observation,focus,routes,period_question or question,recent,clock,report)
+                 on_delta, *, recent, clock, calendar_now, on_progress=None, report=None, favorable_limit=None,
+                 period_question=None, daily_fortune=None, on_reading=None, reading_state=None, prior=None):
+    target = period_question or question
+    if prior and prior['summary'] and not (period_question or advisory_routing.mentions_period(question)):
+        target = prior.get('period_target', prior['question'])
+    facts = narrative_facts(profile,native,observation,focus,routes,target,recent,clock,report)
     sources = {}
     instructions = _NARRATIVE_READING
     if routes.get('selected_chart'):
@@ -421,6 +466,8 @@ def chart_answer(question, memory, profile, native, observation, focus, routes, 
                                     '与本人原局或已校验的五层观测分开。没有设备时区时明说按北京时间。')
     if on_reading and facts['status'] == 'ready' and period_question is None:
         on_delta = on_reading()
+    if period_question is None:
+        _reading_evidence(data, reading_state, prior, routes.get('reading_action'))
     return compose(data,sources,on_delta,on_progress)
 
 
@@ -502,6 +549,8 @@ class _PersonalReading:
     on_delta: Callable | None
     on_progress: Callable | None
     on_reading: Callable | None = None
+    reading_state: dict | None = None
+    prior: dict | None = None
 
     def answer(self, intent):
         if self.on_progress and self.profile and self.profile.get('pillars'):
@@ -533,7 +582,7 @@ class _PersonalReading:
         return chart_answer(
             self.question, self.memory, self.profile, self.native, self.observation, focus,
             self.routes, self.knowledge_terms, self.on_delta, recent=self.nearby, clock=self.clock,
-            on_reading=self.on_reading,
+            on_reading=self.on_reading, reading_state=self.reading_state, prior=self.prior,
             calendar_now=self.calendar_now, on_progress=self.on_progress, daily_fortune=self.card,
             report=report, favorable_limit=favorable_limit, period_question=period_question,
         )
@@ -668,6 +717,8 @@ class _PersonalReading:
             data['chart_reading'] = narrative_facts(self.profile,self.native,self.observation,focus,self.routes,self.question,self.nearby,self.clock,report)
             data['instruction'] += _NARRATIVE_READING
             dao_context.attach(data)
+        _reading_evidence(data, self.reading_state, self.prior, self.routes.get('reading_action'),
+                          favorable=bool(public))
         delta = self.on_reading() if self.on_reading else self.on_delta
         if not confirmed:
             return compose(data,sources,delta,self.on_progress)
@@ -691,7 +742,7 @@ class _PersonalReading:
 
 def answer(question, memory, profile, native, lookup=None, observation_context=None, on_delta=None, on_progress=None,
            *, username=None, daily_fortune=None, missing_birth=(), test_chart=None, on_reading=None, calendar_zone=None,
-           on_mode=None, previous_mode=None, ordinary=False, companion=None, same_pair_profile=None):
+           on_mode=None, previous_mode=None, ordinary=False, companion=None, same_pair_profile=None, reading_state=None):
     def mark_reading():
         if on_mode and (on_progress or on_reading):
             on_mode('tianji')
@@ -723,15 +774,31 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
             if emit:
                 emit(readback)
             return readback, []
+    app = bool(on_mode and on_reading)
+    excluded = dao_context.pair_excludes_account(question, nearby)
+    active = feng_shui.active_request(question)
+    barrier = advisory_routing.reading_barrier(active) if app and not test_chart else None
+    if barrier == 'other' and reading_state and not ordinary:
+        start = advisory_routing.visible_reading(reading_state.get('prior'), recent)
+        if start is not None:
+            # Do not give the other person's writer the previous account reading.
+            nearby = recent[start + 2:]
+            memory = {'current_thread': nearby}
+    allow_tool = app and not (test_chart or ordinary or barrier or excluded or
+                              advisory_routing.ordinary_request(active) or advisory_routing.ongoing_translation(
+                                  question, (r['content'] for r in reversed(nearby) if r['role'] == 'user')))
+    prior = None
+    if allow_tool and reading_state and not (resumed or missing_birth):
+        prior = advisory_routing.reading_anchor(question, reading_state.get('prior'), recent)
     routes, factual, text_task = advisory_routing.classify(
         question, nearby, profile, calendar_now, daily_fortune, card_time, resumed=resumed,
         test_chart=test_chart, missing_birth=missing_birth, model_json=model_json, catalog=CLASSICS,
         previous_mode=previous_mode,
-        app=bool(on_mode and on_reading),
+        app=app, reading_tools=allow_tool, prior=prior,
     )
 
     withheld_chat_profile = False
-    if not text_task and dao_context.pair_excludes_account(question, nearby):
+    if not text_task and excluded:
         # A data restriction alone does not ask for a third-party reading.
         withheld_chat_profile = routes.get('route') == 'chat' and not routes.get('chart_request')
         routes = dict(routes, chart_request='other')
@@ -741,7 +808,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
 
     def recalled_memory():
         terms = routes.get('memory_terms')
-        if lookup and 'archive' not in memory and isinstance(terms, list):
+        if lookup and barrier != 'other' and 'archive' not in memory and isinstance(terms, list):
             expanded = [term for term in terms[:6] if isinstance(term, str) and 1 < len(term) <= 16]
             if expanded:
                 return local_memory(lookup(question + ' ' + ' '.join(expanded)), clock.tzinfo)
@@ -755,6 +822,20 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         ordinary = True
     if ordinary and not text_task and (natal_request := dao_context.pasted_natal_request(question)):
         ordinary = advisory_routing.ordinary_request(natal_request)
+    continuation = None
+    if app and not (text_task or ordinary or resumed or test_chart) and routes.get('route') in ('chat','personal'):
+        if barrier == 'ordinary':
+            ordinary = True
+        elif barrier == 'other':
+            routes = dict(routes, chart_request='other')
+            if re.search(r'看|算|分析|解读', task) and (advisory_routing._READING_TOPICS.search(task) or '工作运' in task):
+                routes['route'] = 'personal'
+        elif barrier == 'theory':
+            routes = {'route':'theory'}
+        elif allow_tool and routes.get('chart_request') != 'other':
+            routes, continuation = advisory_routing.reading_plan(task, routes, prior, previous_mode)
+    personal_tool = allow_tool and routes.get('route') == 'personal' and routes.get('chart_request') == 'self' and (
+        continuation or routes.get('reading_action') == 'new')
     pair_topic = None
     if on_mode and on_reading and not (test_chart or text_task or ordinary or resumed
                                       or dao_context._GROUP.search(question)):
@@ -767,7 +848,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                                             '估填时辰一律当未知，不代填、不倒推。不从命盘推断对方动机或关系结局。'
                                             '不要求先交两人资料，不代入账户档案。'), {}, on_reading(local=True), on_progress)
     guidance = ''
-    if on_mode and not (resumed or test_chart or text_task or routes.get('setup_requested') or routes.get('route') == 'profile'):
+    if on_mode and not (personal_tool or resumed or test_chart or text_task or routes.get('setup_requested') or routes.get('route') == 'profile'):
         # Decide the requested method before inspecting the availability of a chart.
         if light_dialogue.incident(task):
             guidance = light_dialogue.INCIDENT
@@ -778,7 +859,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
               and not (advisory_routing._READING_TOPICS.search(task) or _GX_DETAIL.search(task)
                        or (previous_mode == 'tianji' and advisory_routing.continues_topic(task)))):
             guidance = light_dialogue.CHOICE
-    if on_mode and (guidance or ordinary or text_task or (previous_mode == 'renli' and advisory_routing.continues_topic(question))):
+    if on_mode and (guidance or ordinary or text_task or (not personal_tool and previous_mode == 'renli' and advisory_routing.continues_topic(question))):
         # A correction must precede local calendar/reading fallbacks and missing-profile prompts.
         on_mode('renli')
         if not text_task:
@@ -919,6 +1000,8 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
             memory=memory, nearby=nearby, profile=profile, native=native, observation=observation_context,
             routes=routes, clock=clock, calendar_now=calendar_now, knowledge_terms=knowledge_terms,
             card=card, on_delta=on_delta, on_progress=on_progress, on_reading=on_reading,
+            reading_state=reading_state if app and not (excluded or test_chart or barrier) else None,
+            prior=continuation,
         ).answer(intent)
     renli = False
     if on_mode:

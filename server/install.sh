@@ -24,6 +24,7 @@ code=(
     lab_birth.py dao_compute.py dao_context.py dao_dialogue.py dao_feedback.py dao_gx.py dao_store.py
     dao_voice.py dao_yang.py lundao_pair.py dao.css dao.js dao_voice.js lab_api.py lab_store.py
     lab.html lab.css lab.js materials.py material_preview.py material_works.py materials.css materials.js
+    reading_tools.py
 )
 data=(classics.json solar_terms.json lunar_months.json shape_knowledge.json birth-regions.json
       birth-world.json Birthplace-LICENSE.txt material_works.json)

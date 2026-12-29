@@ -86,6 +86,10 @@ CREATE TABLE IF NOT EXISTS chat_attempts (
  started_at TEXT NOT NULL, finished_at TEXT, response_ms INTEGER, status TEXT NOT NULL, error_code TEXT,
  chart_json TEXT NOT NULL, usage_json TEXT);
 CREATE INDEX IF NOT EXISTS chat_attempts_message ON chat_attempts(user_message,id);
+CREATE TABLE IF NOT EXISTS personal_readings (
+ answer TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ attempt INTEGER NOT NULL UNIQUE REFERENCES chat_attempts(id) ON DELETE CASCADE,
+ revision TEXT NOT NULL, timezone TEXT NOT NULL, scope_json TEXT NOT NULL);
 '''
 
 class Fault(Exception):
@@ -264,7 +268,7 @@ _RECENT_TURNS = 6
 
 def recent_answers(con, thread):
     """The same six completed exchanges used for resolving ellipses, newest first."""
-    return con.execute("""SELECT a.answer_mode, u.content AS question,
+    return con.execute("""SELECT a.answer_mode, u.content AS question, u.id AS user_id, m.id AS answer_id,
         i.user_message IS NOT NULL AS photo, s.shape_json <> 'null' AS shape
         FROM messages m LEFT JOIN answer_modes a ON a.answer=m.id
         LEFT JOIN messages u ON u.conversation=m.conversation AND u.client_id=m.client_id AND u.role='user'
@@ -342,7 +346,7 @@ def grams(s):
     return {g for ch in chunks for g in ([ch] if ch.isascii() or len(ch)==1 else [ch[i:i+n] for n in (2,3) for i in range(len(ch)-n+1)])}
 
 
-def memory(con, account, thread, question, current_id, *, recall=None):
+def memory(con, account, thread, question, current_id, *, recall=None, on_visible=None):
     # All prior messages are candidates across the owner's entire archive. Recent
     # turns remain in conversation order and lexical retrieval uses Chinese n-grams.
     turn_column = 'm.client_id,' if recall is not None else ''
@@ -363,12 +367,18 @@ def memory(con, account, thread, question, current_id, *, recall=None):
         text = without_media(text)
         return plain_text(text) if row['role'] == 'assistant' and isinstance(text, str) else text
 
+    def visible(rows):
+        selected = recall.select(rows, question, clean)
+        if on_visible:
+            on_visible(selected)
+        return selected
+
     total = con.execute(f'SELECT COALESCE(SUM(length(content)+96),0) FROM ({owned})',
                         (account, current_id)).fetchone()[0]
     if total <= 48000:
         rows = con.execute(owned + ' ORDER BY m.rowid', (account, current_id))
         if recall is not None:
-            rows = recall.select(list(rows), question, clean)
+            rows = visible(list(rows))
         return {'archive': [{'role': r['role'], 'content': clean(r), 'at': r['created_at'],
                              'thread': r['conversation'], 'is_current': r['conversation']==thread}
                             for r in rows]}
@@ -415,7 +425,7 @@ def memory(con, account, thread, question, current_id, *, recall=None):
     if recall is not None:
         # Decide on whole turns before clipping; an adjacent assistant reply may
         # repeat a private fact even when its user turn did not match the query.
-        keep = {r['id']: r for r in recall.select(sorted(past + recent, key=lambda r:r['seq']), question, clean)}
+        keep = {r['id']: r for r in visible(sorted(past + recent, key=lambda r:r['seq']))}
         # Clip the projected text, never the original refusal under the same ID.
         past = [keep[r['id']] for r in past if r['id'] in keep]
         recent = [keep[r['id']] for r in recent if r['id'] in keep]

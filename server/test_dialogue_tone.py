@@ -14,6 +14,7 @@ class DialogueToneTests(unittest.TestCase):
         fixture = detail.ProfessionalDetailTests()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
+        fixture.enterContext(patch('storage.stamp', return_value='2026-12-28T10:40:00Z'))
         source = 'C# 组，工单 #7，3 * 4 = 12，A_B'
         question = '请把这一行原样抄给我，只要这一行。'
         with fixture.db as db:
