@@ -78,6 +78,15 @@ class ScheduleTurns(unittest.TestCase):
                 self.assertNotIn('2000-01-01', reply.get('detail') or '')
                 self.assertNotIn('saved_profile', self.writers[-1])
 
+    def test_retrying_the_schedule_tool_does_not_override_a_profile_check(self):
+        self.route = dict(route='personal', chart_request='self', reading_action='schedule', reading_focus=['luck'])
+        self.assertIn('2011-08-16', self.ask('按我的生辰排大运表')['detail'])
+        for text in ('谁来核实，你不是有我信息吗？', '我的生辰资料你不是都已经有了吗？'):
+            reply = self.ask(text)
+            self.assertIn('不用再填', reply['content'])
+            self.assertFalse(reply.get('detail'))
+        self.assertNotIn('起运，', self.ask('我想知道0到100岁的平均身高')['content'])
+
     def test_profile_status_and_only_real_gaps(self):
         self.assertEqual(self.ask('你不是有我的生辰资料吗？')['content'], '你的生辰资料已经存好了，不用再填。')
         self.profile(dict(PROFILE, hour_known=False))

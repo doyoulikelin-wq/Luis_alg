@@ -63,7 +63,8 @@ _AGES = re.compile(r'(?<!\d)(\d{1,3})(?:周?岁)?(?:到|至|[-~～—–])(\d{1,
 _STATUS = re.compile(
     r'(?:你|系统|这里|这边).{0,10}(?:有|存|保存|看得到|看到|看不到|查到|查不到|知道|记得|读取)了?我'
     r'的?(?:出生|生辰|八字|个人)?(?:信息|资料|档案|生辰|八字)(?:吗|嘛|么|呀|啊|吧|呢|了|[，,。！？?!]|$)'
-    r'|我(?:不是|已经|明明|早就){0,2}(?:填|存|保存|录入)[过好了]*(?:我的?)?(?:生辰|出生资料)')
+    r'|我(?:不是|已经|明明|早就){0,2}(?:填|存|保存|录入)[过好了]*(?:我的?)?(?:生辰|出生资料)'
+    r'|我的?(?:生辰资料|八字|出生信息|档案).{0,5}你.{0,8}(?:有|存了|保存了|看得到)[了吗嘛么啊呀？?。]*$')
 
 
 def _claimed_year(text, nearby):
@@ -95,8 +96,9 @@ def lookup(question, routes, prior, profile, clock, nearby):
     # request for the account's lifetime timeline.
     owner = luck or re.search(r'我的?|本人|自己', text)
     listing = re.search(r'排|列|整理|梳理|汇总|总结|按年|各步|每一?步|完整|一生|全部|大运(?:年?表|列表|时间表)', text)
-    table = (owner and ('大运' in text or (luck and (schedule or (ages and listing))))
-             and (schedule or (listing and (ages or '表' in text or re.search(r'各步|每一?步|完整|一生|全部', text))))
+    # Repeating the previous tool call alone must not reproduce the previous table.
+    table = (owner and listing and ('大运' in text or (luck and (schedule or ages)))
+             and (schedule or ages or '表' in text or re.search(r'各步|每一?步|完整|一生|全部', text))
              and not re.search(r'[12]\d{3}年?(?:到|至|[-~～—–])[12]\d{3}年', text))
     if not (table or status or year):
         return None
