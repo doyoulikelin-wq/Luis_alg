@@ -304,7 +304,7 @@ def _term_target(question, previous):
         terms = terms or _terms(plain)
         if _DISTINCTION.search(plain) and len(calendars := re.findall('[阴阳农公]历', plain)) == 2:
             terms = calendars
-        elif definition := re.search(r'(?:风水|命理|八字)(?:里|中)的?([一-龥]{2,6}?)(?=是?什么意思|指什么)', plain):
+        elif not quoted and (definition := re.search(r'(?:风水|命理|八字)(?:里|中)的?([一-龥]{2,6}?)(?=是?什么意思|指什么)', plain)):
             terms = [definition[1]]
         elif definition := re.search(r'(?:解释|讲讲|解读)(?:一下)?([一-龥]{2,6}?)这个(?:术语|词|概念)', plain):
             terms = [definition[1]]
@@ -320,6 +320,11 @@ def _term_target(question, previous):
             terms = list(contrast.groups())
         elif unit := re.search(r'一(?:个)?(时辰|节气|大运)(?:是|指)多长', plain):
             terms = [unit[1]]
+        # 有明确的定义问句时，优先取谓词前的词组。只有省略或指代才沿用前句。
+        if target and not terms and not quoted:
+            slot = re.fullmatch(r'(?:请问|想问一下)?([一-龥]{2,8}?)(?:到底|究竟)?(?:是?(?:啥|什么)意思|指什么|怎么理解)[呢吗呀啊]?', plain)
+            if slot and not re.search(r'这|那|它|[我你他她]|的|上面|前面|刚才', slot[1]):
+                terms = [slot[1]]
         if terms and not (target and re.search(r'这[个些].{0,3}(?:词|术语|概念|说法)', plain)
                           and not any(t + '这个' in plain and not re.search(r'讲|说|解释|解读|分析|请问', t) for t in terms)):
             target = terms

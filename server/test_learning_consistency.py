@@ -904,3 +904,29 @@ class ConsistencyTests(unittest.TestCase):
         self.assertIn('公历', known['output'])
         self.assertNotIn('没有注明', known['output'])
         self.assertEqual(replay('原样再说一次出生月份。', draft, draft, {'出生月份': '三月'})['output'], draft)
+
+    def test_quantity_matches_action_and_unit_without_retracting_a_correct_prior(self):
+        case = dict(question='我们订了几桌？', history=['我订了几桌？', '你订了两桌。'])
+        facts = {'订桌数量': '两桌', '退订桌数量': '一桌'}
+        for draft in ('你订了三桌。', '3桌。', '你退订了一桌。'):
+            result = run(dict(case, context=dict(facts=facts, draft=draft)), 1)
+            self.assertEqual(result['actual']['decision'], 'correct')
+            self.assertEqual(result['evidence']['prior'], {'订桌数量': ['两桌']})
+            self.assertIn('两桌', result['output'])
+            self.assertNotRegex(result['output'], '前面|说错|一桌')
+        for draft in ('你订了2桌。', '你订了三张票。', '朋友订了三桌。', '你订了三桌吗？'):
+            result = run(dict(case, context=dict(facts=facts, draft=draft)), 1)
+            self.assertEqual(result['output'], draft)
+        cancelled = replay('我退订了几桌？', '', '你退订了一桌。', facts)
+        self.assertEqual(cancelled['output'], '你退订了一桌。')
+        changed = run(dict(case, context=dict(facts=facts, draft='我刚才说错了。你订了三桌。')), 1)
+        self.assertEqual(changed['actual']['decision'], 'verify')
+        self.assertNotRegex(changed['output'], '错了|三桌')
+
+    def test_quantity_correction_uses_only_the_requested_person(self):
+        facts = {'订份数量': '两份', '哥哥订份数量': '四份'}
+        result = replay('只核对哥哥的订份数量。', '', '哥哥订了三份。', facts)
+        self.assertEqual(result['actual']['decision'], 'correct')
+        self.assertEqual(result['evidence']['facts'], {'订份数量': ['四份']})
+        self.assertIn('四份', result['output'])
+        self.assertNotIn('两份', result['output'])

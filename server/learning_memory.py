@@ -164,7 +164,8 @@ _SEPARATOR = re.compile(r'[，,。！!；;？?\n]|但是|不过|只是')
 _EDIT_FILLER = re.compile(r'(?:要|会|去)?参加|报名|帮我|麻烦|我想|的事|说的|提的|想去|借了|报了|那条|这条|'
                           r'我的?|计划|安排|时间|那天|那次|之前|原定|准备|打算|每周|每月|请|把|将')
 _SHIFT = re.compile(r'[早中晚日夜白]班|通宵班')
-_FLAVOUR = re.compile(r'(?:改|换|调)(?:成|为)了?((?:不|微|少|偏|中|重|特|超|多)?[酸甜苦辣咸麻]|清淡|重口味)')
+_TASTE = r'(?:完全|一点也)?(?:不|微|少|偏|中|重|特|超|多)?[酸甜苦辣咸麻]|清淡|重口味'
+_FLAVOUR = re.compile(rf'(?:改|换|调|更新)(?:成|为)了?({_TASTE})')
 _NUMBER = r'[零〇一二两三四五六七八九十百千万亿\d]+'
 _UNIT = r'分钟|小时|公里|千米|米|块钱|元|块|次|回|趟|圈'
 _FACT = re.compile(rf'周几|星期几|哪天|什么时候|在哪|住哪|叫(?:什么|啥)|多少|几(?:点|{_UNIT})|是什么|上什么班|什么运动')
@@ -323,8 +324,19 @@ def _names_object(fact, text, new=''):
     return False
 
 
+def _scoped_taste(source):
+    # Preserve the activity and its object when changing a single taste value.
+    fact = events.diet._SCOPED.fullmatch(source.rstrip('。！!'))
+    if fact and fact['choice'] == '要' and re.fullmatch(_TASTE, fact['option']):
+        return fact
+
+
 def _replace_field(source, clauses, terms, continuing):
     """Keep all untouched parts of a fact, without copying the edit request."""
+    if fact := _scoped_taste(source):
+        key = fact['base'] + ':' + fact['option'][-1]
+        edit = events.diet.level_edit('，'.join(clauses), {key: fact[0]})
+        return edit[1] + source[fact.end():] if edit else ''
     for part in clauses:
         if moved := _RESCHEDULED.fullmatch(part):
             # For a restated routine, match the activity, not the day alone.
@@ -416,6 +428,12 @@ def _replace_field(source, clauses, terms, continuing):
 def _removal_matches(source, terms, target):
     if _other(target):
         return False
+    if fact := _scoped_taste(source):
+        base = fact['action'] + '?' + re.escape(fact['base'])
+        value = re.escape(fact['option'])
+        field = rf"(?:{value[-1]}度|口味)?(?:喜好|偏好|记录)?"
+        target = _EDIT_FILLER.sub('', _REMOVE_FILLER.sub('', target)).removesuffix('整条')
+        return re.fullmatch(rf'{base}的?(?:{field}|{value})|{value}', target)
     if (fact := _ROUTINE.search(source)) and fact[1] == '去' and '去' in target:
         return _names_object(fact, target)
     if '网名' in _topics(target):
@@ -497,7 +515,11 @@ def _edit(con, source, text, when, previous):
         pointer = subject(clause)
         reference = re.fullmatch(r'(?:把|将)?[这那]条(?:偏好|喜好|记录|记忆)', pointer)
         whole = re.fullmatch(r'(?:整|全)(?:条|个)|连(?:\w?名(?:字)?|内容)带(?:记录|记忆)都?(?:去掉|拿掉)?', pointer)
-        target = clauses[index-1] if index and (reference or whole or pointer in ('', '我')) else clause
+        demonstrative = _STOP_SAVING.search(clause) and re.fullmatch(r'我?[这那][个条件]', pointer)
+        if index and (reference or whole or demonstrative or pointer in ('', '我')):
+            target = clauses[index-1]
+        else:
+            target = clause
         if reference and (fact := _ROUTINE.search(source)) and fact[2] not in target:
             return 'silent'
         target = subject(text if impression_questions._QUOTE.search(text) else target)
@@ -619,6 +641,12 @@ def _decide(con, source, question, previous, reply, recall):
 
 def _meal_example(question, preferences):
     # A deterministic lab example, using only the clauses passed to the answer model.
+    if re.search(r'调[汁味料]|拌[料汁]|蘸[水料]', question):
+        for item in preferences:
+            if (fact := events.diet._SCOPED.fullmatch(item)) and re.search(r'[多少][加放撒]$', fact['choice']):
+                amount = fact['choice'][-2:]
+                return f"先用小碗调，{amount}一点{fact['option']}。蘸一点尝尝，合口了再拌进去。"
+        return '先在小碗里调，蘸一点尝尝，合口了再拌进去。'
     if re.search(r'馅|包子|饺子|云吞|馄饨', question):
         options = ('香菇鸡蛋馅', '白菜豆腐馅', '胡萝卜木耳馅')
     else:

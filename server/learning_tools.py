@@ -162,6 +162,22 @@ def _natural_request(text):
 _REFERENCE_UNIT = re.compile(r'(?:当|那)一?整?个?([天日月年])|这一整?个?([天日月年])')
 
 
+def _day_request(text):
+    """Only narrow date parsing, never the text used to check ownership or refusal."""
+    clauses = [s for s in re.split(r'[，,。；;！？!?]+', text) if s]
+    if len(clauses) < 2 or _RANGE.search(text) or _ROLLING.search(text):
+        return text
+    lead, request = '，'.join(clauses[:-1]), clauses[-1]
+    if not (_DAY_WORD.search(lead) and (day := _DAY_WORD.search(request))):
+        return text
+    if (_OUTLOOK.search(lead) or _time_only(lead) or re.search(r'查|看|算|问', lead)
+            or re.search(r'比较|对比|分别|两天|一起看|都[查算看]|[至到]$', lead)):
+        return text
+    if re.search(r'查|看|算|问', request[:day.start()]):
+        return request
+    return text
+
+
 def _bind_reference(question):
     # Resolve an event date before the subject parser can mistake a temporal
     # noun for a name. Do not remove people, restrictions or surrounding tasks.
@@ -176,7 +192,7 @@ def _bind_reference(question):
     if not lead or _NEGATED_PERIOD.search(lead) or _ROLLING.search(question):
         return question, False
     if unit in '天日':
-        dates = context.calendar_request(lead)
+        dates = context.calendar_request(_day_request(lead))
         try:
             choices = days.dates_for(dates, _NOW.date())
         except ValueError:
@@ -582,7 +598,7 @@ def _period_text(text, recent=()):
     # when it closes a range. Preserve the entire interval before applying it.
     if _ROLLING.search(text):
         return text
-    text = context.period_text(text).replace('下一个月', '下个月')
+    text = context.period_text(_day_request(text)).replace('下一个月', '下个月')
     lead, _, rest = text.partition('，')
     dated_event = ((_DAY_WORD.search(lead) or _EDGE_DAY.search(lead)) and not _time_only(lead)
                    and (_DAY_WORD.search(rest) or context._MONTH_WORD.search(rest) or _FULL_YEAR.search(rest))

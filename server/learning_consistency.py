@@ -173,12 +173,17 @@ def _number(text):
     return int(text.translate(_DIGITS))
 
 
+_COUNT_FIELD = re.compile(r'([一-龥]{1,4})([一-龥])数(?:量)?')
+
+
 def _comparable(label, text):
     """Compare equivalent spellings without replacing the quoted evidence."""
     if _WEEKDAY.fullmatch(text):
         return '周' + text[-1].replace('天', '日')
     if label == '从业年数' and (years := re.fullmatch(rf'({_NUM})年?', text)):
         return str(_number(years[1]))
+    if (count := _COUNT_FIELD.fullmatch(label)) and (amount := re.fullmatch(rf'({_NUM}){count[2]}', text)):
+        return str(_number(amount[1])) + count[2]
     if label in ('当前职业', '原职业'):
         # A shortened trade name can describe the same occupation.
         return text.removesuffix('师') if len(text) >= 3 else text
@@ -291,6 +296,10 @@ def _fields(question, facts=()):
     if '记录时间' in facts and '出生时间' not in fields and (re.search(r'时区|[一-龥]时间', query) or _CLOCK.search(query)):
         fields.add('记录时间')
     fields.update(_action_fields(query, facts))
+    for key in facts:
+        if (count := _COUNT_FIELD.fullmatch(key)) and re.search(
+                rf'(?:^|[你我，,。])(?:们)?{count[1]}了?(?:几|多少){count[2]}', query):
+            fields.add(key)
     if re.search(r'(?:填|选|用|按|录入|登记)的?是?(?:公|阳|阴|农)历', question):
         fields.add('历法')
     return fields
@@ -470,11 +479,16 @@ def _claims(text, facts, hinted=(), subject='', periods=None, intro=False):
         text = _QUOTE.sub(lambda m: m[0][1:-1] if m[0][1:].startswith('我') else '', text)
     labels = {**{key: key for key in facts}, **_FIELD_NAMES}
     text = re.sub(r'\s+', '', _QUOTE.sub('', text))
-    # Match quantities by the unit encoded in the record, not by the chosen item.
+    # Bind the amount only to the selected person's action and the recorded
+    # classifier. For example, cancelling or adding units is not a booking.
     for key in facts:
-        if count := re.fullmatch(r'([一-龥]{1,4})([门张件份次本节])数', key):
+        if count := _COUNT_FIELD.fullmatch(key):
             verb, unit = count.groups()
-            text = re.sub(rf'{verb[0]}(?:{verb[1:]})?了?({_NUM}{unit})(?:[一-龥]{{1,4}})?(?=[，,。！；;]|$)', key + r'是\1', text)
+            if verb.endswith('名'):
+                verb = verb[:-1] + '名?'
+            owner = rf'{re.escape(subject)}|[他她]' if subject else r'[你我]们?'
+            text = re.sub(rf'(^|[，,。！；;])(?:{owner})?(?:已(?:经)?|一共)?{verb}了?'
+                          rf'({_NUM}{unit})(?:[一-龥]{{1,2}})?(?<![吧吗呢])(?=[，,。！；;]|$)', rf'\1{key}是\2', text)
         elif key.endswith('姓氏') and key not in text:
             text = text.replace(key[:-2] + '姓', key + '是')
     bindings = _action_fields(text, facts)
@@ -544,6 +558,8 @@ def _claims(text, facts, hinted=(), subject='', periods=None, intro=False):
                 if field not in ('出生地', '现居地') or _bare_place(m[1], facts.get(field, ())):
                     clause = field + '是' + m[1]
             elif (field not in _VALUES and field in facts and field not in clause
+                  and (not (count := _COUNT_FIELD.fullmatch(field))
+                       or re.fullmatch(rf'(?:是|为|还是)?{_NUM}{count[2]}', clause))
                   and not (_retracts(clause) or _CONFIRM.search(clause))
                   and clause == text.strip('。！!') and re.fullmatch(r'(?:是|为|还是)?[\w-]{1,8}', clause)):
                 clause = field + '是' + re.sub(r'^(?:还是|是|为)', '', clause)

@@ -11,6 +11,13 @@ def replay(event, question, *, history=(), mentioned=0, owner='self', version=1)
 
 
 class MemoryReplayTests(unittest.TestCase):
+    def test_seasoning_uses_the_current_dish_instead_of_suggesting_another(self):
+        result = replay('我吃拌面喜欢多放醋，一点蒜都不要。', '我自己吃拌面，按平时的口味怎么调汁？')
+        self.assertEqual(result['actual']['decision'], 'recall')
+        self.assertEqual(len(result['evidence']['dietary_preferences']), 2)
+        self.assertIn('多放一点醋', result['output'])
+        self.assertNotIn('蒜', result['output'])
+
     def test_same_object_for_update_and_removal(self):
         event = '我常去河边的中心图书馆。'
         changed = replay(event, '我常去的图书馆换了，以后记成新城图书馆。')
@@ -36,6 +43,19 @@ class MemoryReplayTests(unittest.TestCase):
         self.assertFalse(answer['evidence']['raw_visible'])
         for other in (question.replace('喝茶', '喝汤'), '别回忆我以前喝茶不放什么'):
             self.assertEqual(replay(event, other, mentioned=1)['actual']['decision'], 'silent')
+
+    def test_taste_edit_must_identify_the_right_activity_and_value(self):
+        event = '我点餐通常要微甜。'
+        changed = replay(event, '把点餐甜度偏好从微甜更新为不甜。', mentioned=1)
+        self.assertEqual(changed['evidence']['corrected'], '我点餐通常要不甜。')
+        deleted = replay(event, '把点餐甜度偏好删掉，我不想再保存这个。', mentioned=1)
+        self.assertEqual(deleted['actual']['decision'], 'forget')
+        self.assertFalse(deleted['evidence']['old_visible_after'])
+        for question in ('把点餐咸度偏好删掉。', '把同事的点餐甜度偏好删掉。',
+                         '把点餐偏好从微酸更新为不甜。', '把饮料偏好从微甜更新为不甜。',
+                         '微甜改成不甜吧，我要改买饮料了。', '点餐微甜改成不甜，又改成多甜。',
+                         '不要把点餐甜度偏好删掉。'):
+            self.assertEqual(replay(event, question, mentioned=1)['actual']['decision'], 'silent', question)
 
     def test_public_cases(self):
         for item in memory.CASES:

@@ -82,6 +82,9 @@ class IntentTest(unittest.TestCase):
     def test_term_target_in_trace_and_output(self):
         for question, terms in [
             ('同学说的“伤官见官”，这里的“见”到底是什么意思？', ('伤官见官', '“见”')),
+            ('看书时见到一个词，七政四余是啥意思呀？', ('七政四余',)),
+            ('刚才讲了偏印，真太阳时到底是什么意思？', ('真太阳时',)),
+            ('风水里说的“门冲”是什么意思？', ('门冲',)),
             ('刚才聊的是八字。现在只问概念，正印和偏印究竟差在哪？', ('正印', '偏印')),
         ]:
             result = learning_intent.run(dict(question=question), 1)

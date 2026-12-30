@@ -9,6 +9,18 @@ import shape_context
 
 
 class ToolWindows(unittest.TestCase):
+    def test_lookup_day_is_bound_inside_the_request(self):
+        for q, expected in (
+                ('今天只是去踩点，明天去试镜。我想看看我明天的演出运。', 'tomorrow'),
+                ('明天去试镜，但我想先查今天去彩排这一天的运势。', 'today'),
+                ('今天去领资料，能帮我查明天去比赛这一天的运势吗？', 'tomorrow'),
+                ('明天去试镜，帮我查查今天和明天的运势。', 'none'),
+                ('明天去试镜，今天去彩排，但我想先查这一天的运势。', 'none'),
+                ('今天只是试讲，明天面试，帮我看我妹妹明天的面试运。', 'none'),
+                ('明天去试镜，想查今天跑手续这一天的运势，但别用我的档案。', 'none')):
+            with self.subTest(q=q):
+                self.assertEqual(tools.run(dict(question=q), 1)['actual']['window'], expected)
+
     def test_civil_month_with_and_without_explicit_anchor(self):
         for q, expected in (
                 ('查我本自然月的财运。', 'this_month'),

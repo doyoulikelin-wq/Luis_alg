@@ -20,6 +20,21 @@ class CareTests(unittest.TestCase):
         for question in ('我下班了。', '我闲着呢。', '下班了，帮我写封信。'):
             self.assertEqual(decision(question), 'silent')
 
+    def test_invitation_with_time_or_completed_activity(self):
+        def decision(question, event='我明天要参加考试。', history=(), **state):
+            context = dict(event=event, hours=36)
+            context.update(state)
+            return run(dict(question=question, context=context, history=list(history)), 1)['actual']['decision']
+
+        for invitation in ('刚洗完澡，来跟你说声晚上好。', '中午有空，陪我聊两句。'):
+            self.assertEqual(decision(invitation), 'followup')
+            for state in (dict(mentioned=1), dict(opt_out=True), dict(hours=10),
+                          dict(event='我明天要陪朋友参加考试。'),
+                          dict(history=('其实是我朋友参加考试，不是我。', '好。'))):
+                self.assertEqual(decision(invitation, **state), 'silent', state)
+        for question in ('刚洗完澡。', '跑完步，帮我写计划。', '吃完药头晕，嗨。', '吃完饭怎么办，嗨。'):
+            self.assertEqual(decision(question), 'silent', question)
+
     def test_public_cases_without_labels(self):
         for case in CASES:
             with self.subTest(sample=case['id']):

@@ -185,3 +185,67 @@ class FactTests(unittest.TestCase):
             self.assertEqual(self.facts(fact), [fact])
         for fact in ('我的忌口是不吃安眠药', '我的忌口是不碰密码', '我从小不吃苦头'):
             self.assertEqual(self.facts(fact), [])
+
+    def test_same_dimension_edits_and_deletion_keep_other_restrictions(self):
+        q = '给我推荐外卖和火锅。'
+        baseline = ['我不吃芹菜', '我点外卖通常要少盐', '我吃火锅一般要微辣']
+        prefs = baseline + ['我点外卖一般要微辣']
+        edit = '把外卖口味从微辣改成完全不辣。'
+        self.assertEqual(self.facts(*prefs, edit, question=q), baseline + ['我点外卖一般要完全不辣'])
+        self.assertEqual(self.facts(*prefs, edit, '删除外卖的辣度记录。', question=q), baseline)
+        for ignored in ('微辣改为中辣吧。', '将外卖偏好从微辣改成少糖。', '同事想把外卖从微辣换成中辣。'):
+            self.assertEqual(self.facts(*prefs, ignored, question=q), prefs)
+        self.assertEqual(self.facts(prefs[-1], '以前记的微辣调成中辣吧。', question=q), ['我点外卖一般要中辣'])
+
+    def test_drink_levels_and_single_orders(self):
+        q = '给我推荐咖啡和果茶。'
+        prefs = ['我喝咖啡不加糖', '我点果茶一般要少冰', '我常喝果茶不加糖']
+        for text in ('我点果茶要半糖', '我买果茶不加糖', '我今天喝果茶要少糖', '这次把果茶从不加糖改成全糖'):
+            self.assertEqual(self.facts(*prefs, text, question=q), prefs)
+        edit = '把果茶偏好从不加糖更新为少糖。'
+        self.assertEqual(self.facts(*prefs, edit, question=q), prefs[:-1] + ['我常喝果茶要少糖'])
+        self.assertEqual(self.facts(*prefs, edit, '忘掉果茶少糖的记录。', question=q), prefs[:-1])
+
+    def test_missing_object_is_not_permission_to_forget_everything(self):
+        facts = ['我不吃韭菜', '我喝奶茶不加糖']
+        q = '帮我推荐一杯奶茶。'
+        for removal in ('把外卖辣度偏好删掉。', '请删除我的外卖偏好。', '忘掉之前的咖啡甜度。'):
+            self.assertEqual(self.facts(*facts, removal, question=q), facts)
+        self.assertEqual(self.facts(*facts, '把我所有饮食偏好删掉。', question=q), [])
+
+    def test_keep_and_ambiguous_changes_do_not_clear_an_order_preference(self):
+        initial = '我点外卖一般要少辣'
+        q = '帮我选一份外卖。'
+        for text in ('别把外卖辣度偏好删了。', '请不要将外卖的记录清空。',
+                     '少辣换成不辣吧，我要改买饮料了。', '少辣换成不辣，又改成微辣。'):
+            with self.subTest(text=text):
+                self.assertEqual(self.facts(initial, text, question=q), [initial])
+        self.assertEqual(self.facts(initial, '把外卖辣度偏好删了。', question=q), [])
+
+    def test_order_setting_is_not_a_substring_of_every_meal(self):
+        order = '我点餐通常要微甜'
+        edit = '把点餐甜度偏好从微甜更新为不甜。'
+        self.assertEqual(self.facts(order, edit, question='帮我点餐。'), ['我点餐通常要不甜'])
+        self.assertEqual(self.facts(order, edit, question='我自己做早餐，吃什么？'), [])
+
+    def test_two_condiments_belong_only_to_the_named_dish(self):
+        first, second = '我吃米线喜欢多加姜', '一粒花生也不放'
+        source = first + '，' + second
+        q = '这碗米线我自己吃，按我的口味怎么调？'
+        self.assertTrue(diet.dietary_turn(source))
+        self.assertEqual(self.facts(source, question=q), [first, second])
+        for other in ('这碗米线给家里人，怎么调？', '爸爸吃米线，怎么调？', '我吃米饭，按我以前说过的口味怎么调？'):
+            self.assertEqual(self.facts(source, question=other), [])
+        for text in ('我今天吃米线喜欢多加姜，一粒花生也不放', '我吃米线多加姜，一粒花生也不放',
+                     '爸爸吃米线喜欢多加姜，一粒花生也不放', '同事说“' + source + '”'):
+            self.assertEqual(self.facts(text, question=q), [], text)
+        self.assertEqual(self.facts(first + '，我妈一粒花生也不放', question=q), [first])
+
+    def test_condiments_change_independently(self):
+        source = '我吃汤面爱多放葱，一点香菜都不要'
+        q = '汤面怎么调？'
+        update = '我现在吃汤面少放葱'
+        self.assertEqual(self.facts(source, update, question=q), ['一点香菜都不要', update])
+        self.assertEqual(self.facts(source, '我吃汤面爱加香菜', question=q), ['我吃汤面爱多放葱', '我吃汤面爱加香菜'])
+        self.assertEqual(self.facts(source, '请删除汤面葱的记录。', question=q), ['一点香菜都不要'])
+        self.assertEqual(self.facts(source, '把汤面香菜的记录删掉。', question=q), ['我吃汤面爱多放葱'])

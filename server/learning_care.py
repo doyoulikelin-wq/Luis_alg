@@ -138,6 +138,9 @@ def _hello(text):
     return advisory_routing.GREETING.fullmatch(text) and not re.match(r'谢|多谢|再见|回头见|晚安', text)
 
 
+# Current time may qualify an invitation or an aside, never authorize one.
+_NOW_PREFIX = re.compile(r'^(?:今[天日]?)?(?:[早晚]上|[上中下]午)|^(?:今[晨早晚夜]|此刻|这会儿?)')
+_BREAK = re.compile(r'我?(?:刚刚?|才|总算|终于)?(?:吃完[早中午晚]?[餐饭]|洗完澡|跑完步|干完活|(?:放下|收起)(?:手[头上]的)?\w{2})')
 _ARRIVAL = re.compile(r'(?:我|手机|网络|刚|才|终于|总算|又|恢复|重新)*(?:有信号|连上网|下[班课井车]|到家)')
 _PHONE_VISIT = re.compile(r'(?:我|刚|才|总算|可算|终于)+(?:有空|得空|能|可以)(?:摸|拿起|看|打开)(?:手机|聊天框)')
 
@@ -150,7 +153,10 @@ def _opening(question):
     greeting_only = False
     for part in re.split(r'[，,。！!？?\s]+', question):
         part = part.rstrip('了啦呀啊哇哦呢吧呗咯哟哒～~').removeprefix('癸癸').removesuffix('癸癸')
-        if not part or _ASIDE.fullmatch(part) or _ARRIVAL.fullmatch(part):
+        timed = _NOW_PREFIX.sub('', part)
+        if timed != part and (_RETURN.fullmatch(timed) or _ASIDE.fullmatch(timed)):
+            part = timed
+        if not part or _ASIDE.fullmatch(part) or _ARRIVAL.fullmatch(part) or _BREAK.fullmatch(part):
             continue
         # A visitor saying hello differs from a request for just a greeting.
         part = re.sub(r'^我?(?:就|只是|只)[过回]?来[跟向和]你(?=打|问|说|道)', '只', part)
