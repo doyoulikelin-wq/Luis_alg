@@ -374,7 +374,12 @@ def answer_instructions(data):
     if progress := data.get('calendar_now',{}).get('month_progress'):
         system += '\n若讨论当月进度请按实际起止时间核对。' + progress
     if data.get('chart_reading', {}).get('reading_notes'):
-        system += '\nreading_notes 是当代整理的本命条目索引。check 是核对问题，specific 是本盘性别适用的参考角度，均不能当成事实、古籍引文或喜用结果。只用与问题相关且条件可核实的部分，不输出内部编号。喜忌须核实制约关系，未进排名不算忌。判断食神制杀或印化杀须核实相应作用是否成立。带条件的细论优先于日上口诀。十二宫只按对应柱位读，不凭宫名或口诀断疾病、寿命、灾祸、财产、犯罪或伴侣行为。'
+        system += ('\nreading_notes 是本命条目索引，check 和 specific 只列核对方向，不能当成盘面事实、古籍引文或喜用结果。'
+                   '先用 natal 或已核实的结果核对条目所需的前提。只见某个十神，别直接推出旺衰、喜忌、性格、天赋或职业偏好。'
+                   '条件未核实就略过那条推论，继续用已知事实回答。把最相关的盘面依据和它对眼前问题的启发连着说清，'
+                   '需要现实验证的部分，给一个能观察的具体办法。省去内部编号和核对过程。'
+                   '喜忌须核实制约关系，未进排名不算忌。判断食神制杀或印化杀须核实相应作用是否成立。'
+                   '带条件的细论优先于日上口诀。十二宫只按对应柱位读，不凭宫名或口诀断疾病、寿命、灾祸、财产、犯罪或伴侣行为。')
     if 'daily_fortune' in data:
         system += ('\ndaily_fortune 是本人 App 首页已经展示的今日简报。scope 为 general 时是通用简报，没有使用个人生辰。'
                    'score 是页面分值，suitable 和 avoid 是原样显示的宜与不宜。'
