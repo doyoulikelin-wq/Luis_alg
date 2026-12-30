@@ -195,9 +195,20 @@ _NARRATIVE_PERIODS = {
 }
 _YEAR_WORD = re.compile(r'(?P<year>[12]\d{3})\s*年|(?P<relative>前年|去年|今年|本年|明年|后年)')
 _MONTH_WORD = re.compile(r'(?P<number>1[0-2]|0?[1-9]|十一|十二|十|[一二三四五六七八九])\s*月|(?P<relative>上上个?月|下下个?月|上个?月|下个?月|本月|这个月|这月)')
+# The first month in an adjacent-month instruction is an anchor. Consume
+# only a one-month move, leaving comparisons and longer ranges intact.
+_MONTH_MOVE = re.compile(
+    r'份?(?:结束|过完)?[，,\s]*'
+    r'(?:(?:(?:再)?(?:往[前后]|向[前后]|顺延|推迟|提前)(?:再)?[挪移推延]?|再过)的?(?:那一?|[一1])'
+    r'|(?:之[前后]|以[前后]|[前后]面)(?:紧挨着|紧接着)?的?那一?)'
+    r'个(?:自然|公历)?月(?!内|里|以来|之内|时间)')
 _MONTH_NUMBERS = '一 二 三 四 五 六 七 八 九 十 十一 十二'.split()
 DECLINED_YEAR = re.compile(r'^(?:先)?(?:别|不要|不用)(?!忘|漏|只|光)[^，,。；;]{0,3}(?:一?整年|全年)的?$')
 _YEAR_OFFSETS = {'前年':-2,'去年':-1,'今年':0,'本年':0,'明年':1,'后年':2}
+
+
+def adjacent_month(text):
+    return any(_MONTH_MOVE.match(text, m.end()) for m in _MONTH_WORD.finditer(text))
 
 
 def calendar_targets(question, recent, focuses, now):
@@ -247,6 +258,10 @@ def calendar_targets(question, recent, focuses, now):
                 word = m['relative']
                 offset = word.count('下')-word.count('上')
                 year, zero_based_month = divmod(now.year*12 + now.month-1 + offset,12)
+                month = zero_based_month + 1
+            if move := _MONTH_MOVE.match(question, m.end()):
+                offset = -1 if '前' in move[0] else 1
+                year, zero_based_month = divmod(year * 12 + month - 1 + offset, 12)
                 month = zero_based_month + 1
             months.append((year,month))
         if months:
@@ -393,7 +408,7 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
     span = civil_lookup(question)
     periods = [key for key in focuses if key in _NARRATIVE_PERIODS]
     targets = calendar_targets(question,recent,periods,now)
-    month_only = (MONTH_RANGE.search(question) and not DAILY_DETAIL.search(question)
+    month_only = ((MONTH_RANGE.search(question) or adjacent_month(question)) and not DAILY_DETAIL.search(question)
                   and not re.search(r'流年|全年|整年|大运', question))
     if (len(targets.get('month', [])) == 1
             and (month_only or any(DECLINED_YEAR.fullmatch(p) for p in re.split(r'[，,。；;！？!?]+', question)))):

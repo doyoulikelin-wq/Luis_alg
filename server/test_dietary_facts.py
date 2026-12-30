@@ -249,3 +249,23 @@ class FactTests(unittest.TestCase):
         self.assertEqual(self.facts(source, '我吃汤面爱加香菜', question=q), ['我吃汤面爱多放葱', '我吃汤面爱加香菜'])
         self.assertEqual(self.facts(source, '请删除汤面葱的记录。', question=q), ['一点香菜都不要'])
         self.assertEqual(self.facts(source, '把汤面香菜的记录删掉。', question=q), ['我吃汤面爱多放葱'])
+
+    def test_retire_a_restriction_without_resetting_other_tastes(self):
+        history = ['我不吃芥末', '我对花生过敏', '我喜欢清淡', '我喝奶茶不加糖']
+        q = '你还记得我的忌口和奶茶口味吗？'
+        for instruction in ('把芥末这条抹掉', '我以前不吃芥末那条别再存了', '不吃芥末这条不适用了',
+                            '芥末那条停用，花生保留', '不要删除我的花生过敏记录，芥末这条撤销'):
+            self.assertEqual(self.facts(*history, instruction, question=q), history[1:], instruction)
+        for instruction in ('我的忌口停用', '别再存我的忌口了', '我现在没有忌口了'):
+            self.assertEqual(self.facts(*history, instruction, question=q), history[2:], instruction)
+        self.assertEqual(self.facts(*history, '把饮食偏好全部抹掉', question=q), [])
+
+    def test_absent_target_and_local_veto_do_not_consume_previous_fact(self):
+        history = ['我不吃芝麻', '我也不吃葱']
+        for instruction in ('我不吃蒜那条抹掉', '删除那条论坛昵称', '删掉我的忌口里关于花生那条',
+                            '别抹掉我的忌口', '暂时别用我的忌口', '同事叫我抹掉葱的记录',
+                            '把“我不吃葱那条抹掉”翻成英文'):
+            self.assertEqual(self.facts(*history, instruction), history, instruction)
+        self.assertEqual(self.facts(*history, '把我不吃葱那条抹掉，现在不吃的是蒜。'),
+                         [history[0], '我现在不吃的是蒜'])
+        self.assertEqual(self.facts(*history, '把忌口停用。', '我现在不吃葱。'), ['我现在不吃葱'])

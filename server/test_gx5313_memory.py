@@ -44,6 +44,106 @@ class EventTests(unittest.TestCase):
         self.send(text, **kwargs)
         return str(self.data['memory'])
 
+    def test_withdrawal_filters_the_named_item_and_its_echo_only(self):
+        source = '我的游戏昵称叫苍兰。我的论坛昵称叫夏蝉。'
+        thread, uid = self.send(source, '夏蝉很好听。')
+        self.send('你怎么叫我？', '我会叫你夏蝉。', thread=thread)
+        self.send('同事的论坛昵称是青松。', thread=thread)
+        self.send('别再记我的论坛昵称。', '好的，不再提夏蝉。', thread=thread)
+        for dest in (thread, None):
+            self.send('还记得我的昵称吗？', thread=dest)
+            self.assertNotIn('夏蝉', str((self.recent, self.data)))
+            self.assertIn('苍兰', str(self.data['memory']))
+            if dest:
+                self.assertIn('青松', str(self.data['memory']))
+        self.assertEqual(self.con.execute('SELECT content FROM messages WHERE id=?', (uid,)).fetchone()[0], source)
+        self.send('我的论坛昵称改成云杉了。请记住。')
+        self.assertIn('云杉', self.memory('还记得我的论坛昵称吗？'))
+
+    def test_scoped_handle_can_be_withdrawn_in_a_separate_clause(self):
+        for request in ('我那个论坛昵称，你从记忆里抹了吧。', '以前论坛的马甲名别再存着了，清掉吧。'):
+            with self.subTest(request=request):
+                thread, _ = self.send('我在游戏里叫小桥。我之前在论坛叫秋山雁。', '秋山雁这个名字很有画面。')
+                self.send('我的网名是什么？', '秋山雁。', thread=thread)
+                self.send(request, thread=thread)
+                for dest in (thread, None):
+                    archive = self.memory('我在游戏和论坛的网名是什么？', thread=dest)
+                    self.assertIn('小桥', archive)
+                    self.assertNotIn('秋山雁', str((archive, self.recent)))
+
+    def test_withdrawal_outside_search_window_covers_inline_replacement(self):
+        thread, _ = self.send('我每天坐公交去上班。上班时间是八点。')
+        self.send('我改成骑车上班，把之前记的通勤方式删掉，新旧都别存。', thread=thread)
+        self.send('资料' * 1300, '摘要' * 1300)
+        for _ in range(10):
+            self.send('资料' * 1300, '摘要' * 1300, thread=thread)
+        for dest in (thread, None):
+            self.send('你还记得我怎么上班，上班时间几点吗？', thread=dest)
+            archive = str(self.data['memory'])
+            self.assertIn('八点', archive)
+            self.assertNotRegex(archive, '公交|骑车')
+
+    def test_non_commands_do_not_revoke_and_previous_is_thread_local(self):
+        thread, _ = self.send('我的网名是小鹿。')
+        for request in ('请不要删除我的网名，只是这次别提。', '我忘记网名了。', '请改写“请删除我的网名”。'):
+            self.send(request, thread=thread)
+            self.assertIn('小鹿', self.memory('还记得我以前的网名吗？'))
+        other, _ = self.send('我的花名叫海燕。')
+        self.send('我的项目叫雨燕。', thread=thread)
+        self.send('请忘掉上一条记忆。', thread=other)
+        history = self.memory('你还记得我说过的花名、网名和项目吗？')
+        self.assertNotIn('海燕', history)
+        self.assertIn('雨燕', history)
+        self.assertIn('小鹿', history)
+
+    def test_withdrawal_covers_confirmed_impression_without_mutating_it(self):
+        source = '我不吃芹菜。'
+        thread, uid = self.send(source)
+        with self.con:
+            self.con.execute("INSERT INTO impression_notes(account,user_message,source,text,confirmed) VALUES('a',?,?,?,1)",
+                             (uid,source,source))
+        self.send('请删掉不吃芹菜那条。', thread=thread)
+        for dest in (thread, None):
+            self.send('我平时的生活习惯是什么？', thread=dest)
+            self.assertNotIn('芹菜', str((self.recent, self.data)))
+        self.assertEqual(self.con.execute('SELECT text FROM impression_notes WHERE user_message=?', (uid,)).fetchone()[0], source)
+
+    def test_confirmed_diet_keeps_other_items_on_a_nonmeal_question(self):
+        source = '我不吃洋葱和芹菜。'
+        thread, uid = self.send(source)
+        with self.con:
+            self.con.execute("INSERT INTO impression_notes(account,user_message,source,text,confirmed) VALUES('a',?,?,?,1)",
+                             (uid,source,source))
+        self.send('请删除我不吃洋葱那条。', thread=thread)
+        self.send('还记得我的生活习惯吗？')
+        self.assertIn('芹菜', self.data['companion_preferences']['confirmed'])
+        self.assertNotIn('洋葱', str(self.data))
+        self.send('请删除我的全部饮食偏好。')
+        self.send('还记得我的生活习惯吗？')
+        self.assertNotIn('芹菜', str(self.data))
+
+    def test_borrower_cannot_withdraw_an_owner_fact(self):
+        self.send('我的网名是山雀。')
+        guest, _ = self.send('我是机主的同事。')
+        self.send('请删掉我的网名。', thread=guest)
+        self.assertIn('山雀', self.memory('还记得我的网名吗？'))
+
+    def test_confirmed_general_note_and_expanded_lookup_respect_withdrawal(self):
+        import memory_events
+        source = '我的网名是暮雪。'
+        thread, uid = self.send(source)
+        with self.con:
+            self.con.execute("INSERT INTO impression_notes(account,user_message,source,text,confirmed) VALUES('a',?,?,?,1)",
+                             (uid,source,source))
+        self.send('请把网名这条记忆忘掉。', thread=thread)
+        self.send('你还记得我以前的网名吗？')
+        self.assertNotIn('暮雪', str(self.data))
+        self.send('我养的猫叫团团。', thread=thread)
+        self.send('请把我养的猫这条记忆忘掉。', thread=thread)
+        view = memory_events.Recall(self.con, 'a', thread, '你还记得我说过什么？', self.app.now, None)
+        expanded = storage.memory(self.con, 'a', thread, '网名 暮雪 养的猫 团团', 'pending', recall=view)
+        self.assertNotRegex(str(expanded), '暮雪|团团')
+
     def test_meal_scope_in_real_chat(self):
         self.send('我不吃韭菜。', '好，记住了。')
         self.app.tomorrow()

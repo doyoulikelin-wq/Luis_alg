@@ -297,6 +297,148 @@ def _independent_facts(text, medical_recall):
     return ''.join(kept).strip().rstrip('，,')
 
 
+# A durable opt-out names a field or a specific prior turn. Topic overlap
+# alone (e.g. two different addresses) is not authority to withdraw either.
+_ERASE = re.compile(r'删[除掉去]?|清[空除掉]|移除|抹[掉去了]|忘[掉记了]|'
+                    r'(?:别|不要|不用|不再|不许|停止)(?:再|继续)?(?:保存|保留|记录|记(?!得|错|成)[住下着]?|存[储着]?)')
+_COLLECTIVE = re.compile(rf'(?:新旧|两[个条项]|全部)?都?(?:{_ERASE.pattern})了?[。！!]*')
+_POINTER = re.compile(r'(?:上|前|这|那)一?[条件句项个]|刚[才刚](?:说|提)的?')
+_HANDLE = re.compile(r'(论坛|社区|游戏|平台|微信|微博|群)(?:里|上)?(?:的|那个|这个|以前的)*(?:网名|昵称|用户名|马甲名?|(?=叫))')
+_COMMUTE = re.compile(r'通勤|[上下]班.{0,8}(?:坐|乘|骑|步行|开车)|(?:坐|乘|骑|步行|开车).{0,8}[上下]班')
+
+
+def _withdrawal(part):
+    plain = questions._QUOTE.sub('', part)
+    verb = _ERASE.search(plain)
+    if (not verb or diet._KEEP.search(plain) or re.search(r'不删|不忘|不清除|我(?:又|都|自己)?忘|别忘|怎么删|如何删|'
+            r'简历|草稿|文件|文案|短信|邮件|照片|[吗么]$', plain)
+            or diet._ONE_TURN.search(plain) and not re.search(r'删|清除|忘掉', plain)):
+        return None
+    if verb[0] in ('忘记','忘了') and not re.search(r'^忘记|请|把|将|麻烦|帮我|吧$', plain):
+        return None
+    target = _ERASE.sub('', part, count=1)
+    target = re.sub(r'^(?:请|你|麻烦|帮我|把|将|从记忆里|关于|以后|之前|以前|我的?|记的|记录的|存的|说过的|那个|这个)+', '', target)
+    target = re.sub(r'(?:的|[这那]一?[条件](?:事)?|长期记忆|记忆|记录|偏好|全|都|了|吧)+$', '', target)
+    target = target.strip('“”"《》‘’ ')
+    if (not target and (_POINTER.search(plain) or '从记忆里' in plain or verb[0].startswith(('别', '不要', '不用', '停止')))) or _POINTER.fullmatch(target):
+        return ''
+    return target if len(target) >= 2 else None
+
+
+def _names(target, part):
+    if target in ('通勤', '通勤方式'):
+        return not _other(part) and _COMMUTE.search(part)
+    if handle := _HANDLE.search(target):
+        saved = _HANDLE.search(part)
+        return saved and saved[1] == handle[1] and _other(target) == _other(part)
+    if target not in part:
+        return False
+    return _other(target) == _other(part)
+
+
+def _withdrawals(con, account):
+    # Look for instructions independently of top-k retrieval. Replay speaker
+    # ownership only in threads containing a possible instruction.
+    threads = con.execute("""SELECT m.conversation,m.content FROM messages m JOIN conversations c ON c.id=m.conversation
+        WHERE c.account=? AND m.role='user' AND m.content GLOB '*[删清移抹忘记存留]*'""", (account,))
+    cutoffs, changed = {}, {}
+    for thread in {t for t, text in threads if _ERASE.search(text)}:
+        speaker = advisory_routing.SpeakerState()
+        previous = None
+        for seq, uid, text, at in con.execute("""SELECT rowid,id,content,created_at FROM messages
+                WHERE conversation=? AND role='user' ORDER BY rowid""", (thread,)):
+            owner = speaker.observe(text)
+            plain = questions._QUOTE.sub('', text)
+            if (owner and _ERASE.search(plain) and not (diet._INDIRECT.search(plain) or diet._NONFACT.search(plain)
+                    or _DRAFT_REPLY.search(plain) or feng_shui.TRANSLATION.search(plain)
+                    or re.search(_THIRD.pattern + r"(?:说|让我|要求|希望|问)", plain))):
+                kept = []
+                for part in re.split(r'(?<=[，,。！？!?；;\n])', text):
+                    target = _withdrawal(part.rstrip('，,。！？!?；;\n'))
+                    if uid in changed and _COLLECTIVE.fullmatch(part):
+                        continue
+                    if target is None:
+                        kept.append(part)
+                        continue
+                    if target == '' and kept and (field := _HANDLE.search(kept[-1])):
+                        target = field[0]
+                        kept.pop()
+                    if target:
+                        cutoffs[target] = max(cutoffs.get(target, (0, '')), (seq, at))
+                    elif kept and not re.search(r'上一?[条句]', part):
+                        kept.pop()
+                    elif previous:
+                        changed[previous] = ''
+                    changed[uid] = ''
+                if uid in changed:
+                    changed[uid] = ''.join(kept).strip('，,')
+            previous = uid if owner else None
+    return changed, cutoffs
+
+
+def _project_withdrawals(rows, changed, cutoffs, clean):
+    # Match whole clauses before excerpt clipping. An assistant reply can
+    # contain only the withdrawn value, without naming the field.
+    affected = set()
+    echoes = {}
+    projected = []
+    for row in rows:
+        key = row['conversation'], row['client_id']
+        text = changed.get(row['id'], clean(row))
+        targets = [term for term, (until, _) in cutoffs.items() if row['seq'] <= until]
+        if row['role'] == 'assistant':
+            if key in affected or any(_names(t, text) for t in targets):
+                continue
+            if not any(value in text and row['seq'] <= until for value, until in echoes.items()):
+                projected.append(row)
+            continue
+        parts = re.split(r'(?<=[，,。！？!?；;\n])', text)
+        kept = []
+        for part in parts:
+            term = next((t for t in targets if _names(t, part)), None)
+            if not term:
+                kept.append(part)
+                continue
+            field = _HANDLE.search(part) if _HANDLE.search(term) else None
+            rest = part[field.end():] if field else part.partition(term)[2]
+            if value := re.match(r'(?:叫|是|为)([\w-]{2,24})', rest):
+                echoes[value[1]] = cutoffs[term][0]
+        if row['id'] in changed or len(kept) != len(parts):
+            affected.add(key)
+            if value := ''.join(kept).strip('，,'):
+                projected.append(dict(row, content=value))
+        else:
+            projected.append(row)
+    return projected
+
+
+def _confirmed_diet(con, account, note):
+    # A lifestyle question can receive a confirmed note without running
+    # meal retrieval. Reuse the same item-level corrections on this path.
+    memory = diet.DietaryMemory('', True)
+    speakers = defaultdict(advisory_routing.SpeakerState)
+    original = None
+    for uid, thread, text in con.execute("""SELECT m.id,m.conversation,m.content FROM messages m
+            JOIN conversations c ON c.id=m.conversation WHERE c.account=? AND m.role='user'
+            ORDER BY m.rowid""", (account,)):
+        owner = speakers[thread].observe(text)
+        if uid == note['id']:
+            memory.observe(thread, note['source'])
+            original = memory._facts.copy()
+            if not original:
+                break
+        elif original and owner:
+            memory.observe(thread, text)
+    if not original:
+        return note
+    kept = [v for k, v in original.items() if memory._facts.get(k) == v]
+    if len(kept) == len(original):
+        return note
+    if kept:
+        return dict(note, source='，'.join(kept), text='，'.join(kept))
+    return None
+
+
 class Recall:
     """One App turn. Expanded search terms can find evidence but never grant permission."""
     def __init__(self, con, account, thread, question, now, zone, *, translating=False):
@@ -328,6 +470,7 @@ class Recall:
             direct = self.recall and diet.proactive_only(self.rejected) and diet.meal_request(self.request)
             allowed = (self.ordinary or planning) and (not self.veto or direct)
             self.diet = diet.DietaryMemory(self.request if direct else question, bool(allowed))
+        self.withdrawn, self.cutoffs = _withdrawals(con, account)
         self.hidden = set()
         self.edits = {}
         self.medical_recall = bool(diet._MEDICINE.search(question))
@@ -349,11 +492,12 @@ class Recall:
                 and not (_FILM_REVOKE.search(question) or re.search(
                     r'别|不要|不用|不按|不参考|[替给为帮](?!我|自己)|[和跟]我|客户|客人|票价|影评|写|分析|翻译|解释|如何|怎么', question))
                 and not _FILM_PREFERENCE.search(question)):
-            self.film_source = _film_source(con, account, self.hidden, self.since)
+            self.film_source = _film_source(con, account, self.hidden.union(self.withdrawn), self.since)
 
         if self.casual and not self.veto:
             proposed = candidate(impressions._history(con, account, self.offset), self.today.isoformat())
-            if proposed and proposed['id'] not in self.hidden and impressions.may_ask(con, account, proposed):
+            if (proposed and proposed['id'] not in self.hidden and proposed['id'] not in self.withdrawn
+                    and impressions.may_ask(con, account, proposed)):
                 self.offer = proposed
 
     def meal_context(self, rows, clean):
@@ -437,6 +581,8 @@ class Recall:
         self.diet.done = True
 
     def select(self, rows, expanded, clean):
+        if self.withdrawn:
+            rows = _project_withdrawals(rows, self.withdrawn, self.cutoffs, clean)
         if self.translating:
             rows = [r for r in rows if r['conversation'] == self.thread]
             if not any(r['role'] == 'user' and diet.suppress_history(clean(r)) for r in rows):
@@ -577,6 +723,20 @@ class Recall:
     def preferences(self, con, account, state):
         if self.veto or self.other:
             return {'answers':[]}
+        if self.cutoffs and state.get('answers'):
+            dates = dict(con.execute("SELECT question_id,answered_at FROM impression_questions WHERE account=?", (account,)))
+            state['answers'] = [a for a in state['answers'] if not any(
+                (dates.get(a['id']) or '') <= at and _names(term, a['text'] + a['answer'])
+                for term, (_, at) in self.cutoffs.items())]
+        if note := state.get('impression'):
+            if note.get('id') in self.withdrawn:
+                state.pop('impression')
+            elif diet.dietary_turn(note['source']):
+                if not self.diet:
+                    state['impression'] = _confirmed_diet(con, account, note)
+            elif any((note.get('source_at') or '') <= at and (_names(term, note['source']) or _names(term, note['text']))
+                     for term, (_, at) in self.cutoffs.items()):
+                state.pop('impression')
         if self.film_task and state.get('impression') and _FILM_MENTION.search(state['impression']['source']):
             state.pop('impression')
         if note := state.get('impression'):

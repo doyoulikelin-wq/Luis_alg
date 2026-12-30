@@ -265,6 +265,47 @@ class RequestedDays(unittest.TestCase):
         self.assertIn('2027-01-30', self.ask('帮我查一下下个月30日的财运。'))
         self.assertIn('请核对', self.ask('查我下下个月30日的财运。'))
 
+    def test_adjacent_month_is_the_target_not_the_reference(self):
+        self.routing = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['month'])
+        for phrase, year, month in (
+                ('过完这个月，再往后那一个月', 2027, 1),
+                ('本月之后紧挨着的那个月', 2027, 1),
+                ('跳过下个月，往后再推一个月', 2027, 2),
+                ('下个月再过一个月，也就是2027年2月', 2027, 2),
+                ('2028年三月往前挪一个月', 2028, 2),
+                ('2027年1月之前的那个月再往前看', 2026, 12),
+                ('上个月再往前一个月', 2026, 10)):
+            with self.subTest(phrase=phrase):
+                state = {}
+                self.ask('按我的盘看看' + phrase + '的事业运。', reading_state=state,
+                         on_mode=lambda mode: None, on_reading=lambda **kwargs: None)
+                facts = self.payloads[-1]
+                target = f'{year}年{month}月'
+                # The current month is already in calendar_now.month.
+                extras = set() if (year, month) == (2026, 12) else {f'{year}-{month:02}'}
+                self.assertEqual(set(facts['calendar_now'].get('civil_months', {})), extras)
+                period = facts['chart_reading']['periods']['month']
+                self.assertEqual(period['requested_period'], target)
+                self.assertEqual(state['current']['period_target'], target)
+                segments = period['civil_window']['segments']
+                self.assertEqual(segments[0]['starts_at'], f'{year}-{month:02}-01T00:00:00+08:00')
+                self.assertEqual(segments[-1]['until_exclusive'],
+                                 f'{year + month // 12}-{month % 12 + 1:02}-01T00:00:00+08:00')
+
+    def test_adjacent_month_preserves_comparisons_and_non_month_requests(self):
+        now = CalendarClock.now(ZoneInfo('Asia/Shanghai'))
+        for text, expected in (
+                ('比较这个月和下个月', [(2026, 12), (2027, 1)]),
+                ('从本月到下月', [(2026, 12), (2027, 1)]),
+                ('2027年3月往后看一年的运势', [(2027, 3)]),
+                ('本月之后，比较下个月和下下个月', [(2026, 12), (2027, 1), (2027, 2)]),
+                ('下个月再往后那一个月和本月相比', [(2027, 2), (2026, 12)])):
+            with self.subTest(text=text):
+                result = advisory_context.calendar_targets(text, [], ['month'], now)
+                self.assertEqual(result['month'], expected)
+        self.assertNotIn('month', advisory_context.calendar_targets('农历三月之后的那个月', [], ['month'], now))
+        self.assertIn('solar_months', advisory_context.calendar_targets('本月往后十二个月', [], ['month'], now))
+
     def test_relative_month_and_inclusive_start(self):
         prior = [dict(role='user', content='12月18日的运势')]
         self.assertIn('2027-01-01 庚辰日', self.ask('下个月1号的运势', recent=prior))

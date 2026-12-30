@@ -21,6 +21,62 @@ class ReadingOwnerTests(unittest.TestCase):
         self.assertEqual('saved_profile' in payload, own)
         return payload
 
+    def test_explicit_relative_supersedes_my_intervening_chart(self):
+        self.turns.route = dict(route='chat', chart_request='other')
+        self.turns.ask('我堂姐是1998年出生的，先帮她看看工作运。')
+        self.turns.route = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['year'])
+        self.check_turn('按我的命盘看看我今年的事业运。', True)
+        for action in ('continue', 'new'):
+            self.turns.route['reading_action'] = action
+            payload = self.check_turn('继续聊我堂姐，今年工作运如何？', False)
+            self.assertNotIn('reading_tools', self.turns.routed[-1])
+            for view in (self.turns.routed[-1]['recent'], payload['memory']):
+                self.assertIn('1998年', str(view))
+                self.assertNotIn('按我的命盘', str(view))
+
+    def test_other_owner_filters_profile_history_before_routing(self):
+        self.turns.route = dict(route='chat', chart_request='other')
+        self.turns.ask('我外甥女是1998年出生的，先看看她的盘。')
+        self.turns.route = dict(route='profile', fields=['date'], chart_request='self')
+        self.assertIn('2000年', self.turns.ask('查我的出生日期。')['content'])
+        self.turns.route = dict(route='chat', chart_request='other')
+        payload = self.check_turn('还是看我外甥女的盘，她换工作合适吗？', False)
+        for view in (self.turns.routed[-1]['recent'], payload['memory']):
+            self.assertIn('1998年', str(view))
+            self.assertNotIn('2000年', str(view))
+
+    def test_omitted_actor_does_not_invent_a_competing_owner(self):
+        self.turns.route = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['chart'])
+        self.check_turn('按八字看适合做什么工作？', True)
+        self.check_turn('我收到了两份邀请，从盘上看应该选哪个？', True)
+        self.turns.route['reading_action'] = 'continue'
+        self.check_turn('那从命盘看适合搬家吗？', True)
+        self.turns.route = dict(route='chat', chart_request='other')
+        self.check_turn('接着看我表哥的八字，他也要搬家。', False)
+        self.turns.route = dict(route='personal', chart_request='self', reading_action='continue', reading_focus=['chart'])
+        self.check_turn('从盘上看该去吗？', False)
+        self.assertNotIn('reading_tools', self.turns.routed[-1])
+
+    def test_repeating_my_own_table_can_drop_a_named_relative(self):
+        self.turns.route = dict(route='personal', chart_request='self', reading_action='schedule', reading_focus=['luck'])
+        for text in ('我表哥不看了，再排一遍我的大运表。', '嫂子先放下，列一次我自己的完整大运。'):
+            with self.subTest(text=text):
+                reply = self.turns.ask(text)
+                self.assertIn('起运', reply['content'])
+                self.assertTrue(self.turns.routed[-1]['reading_tools'])
+
+    def test_reporter_is_not_the_decision_maker(self):
+        self.turns.route = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['chart'])
+        self.check_turn('我爸说机会难得，那从盘上看我该去吗？', True)
+        self.assertTrue(self.turns.routed[-1]['reading_tools'])
+        for q in ('我表哥说机会不错，那从盘上看该去吗？', '我外甥说，从盘上看我该去吗？',
+                  '我和我爸都接到邀请，从盘上看该去吗？',
+                  '我爸也有个机会，按他的盘看，他该去吗？', '我妈说机会难得，那从盘上看我弟该去吗？',
+                  '我姐的盘，从盘上看我该去吗？', '我爸说机会难得，不用我的档案，那从盘上看我该去吗？'):
+            with self.subTest(q=q):
+                self.check_turn(q, False)
+                self.assertFalse(self.turns.routed[-1].get('reading_tools'))
+
     def test_background_and_excluded_people_are_not_owners(self):
         for proposal in ({'route':'chat'}, {'route':'personal', 'chart_request':'other'}):
             self.turns.route = proposal

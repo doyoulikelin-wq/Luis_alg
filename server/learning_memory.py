@@ -132,7 +132,7 @@ def _lookup(con, question, translating=False, *, candidate=False, previous=''):
     return recall, raw, note
 
 
-_REMOVE = re.compile(r'忘[掉记了]|删(?:[除掉去了]|干净)?|清[空除掉]|抹[掉去]|移除')
+_REMOVE = re.compile(r'忘[掉记了]|删(?:[除掉去了]|干净)?|清[空除掉]|抹[掉去了]|移除')
 _STOP_SAVING = re.compile(r'(?:别|勿|不要|不用|不再|不想|不希望|不需要)(?:再|给我|继续|你|让你)*'
                           r'(?:(?:把|将)(.+?))?(?:保存|存储|保留|存档|留着|留底|留记录|存着|记录|记住|记着|记下|'
                           r'(?:存|留)(?=我|[那这]条|关于)|记(?![得忆成错反作为混漏]))')
@@ -436,6 +436,8 @@ def _removal_matches(source, terms, target):
         return re.fullmatch(rf'{base}的?(?:{field}|{value})|{value}', target)
     if (fact := _ROUTINE.search(source)) and fact[1] == '去' and '去' in target:
         return _names_object(fact, target)
+    if events._HANDLE.search(target):
+        return events._names(target, source)
     if '网名' in _topics(target):
         return '网名' in terms
     if (known := _NAME.search(source)) and re.search(r'名|叫', target):

@@ -398,6 +398,11 @@ class MemoryReplayTests(unittest.TestCase):
             self.assertIn(value, read['output'])
             self.assertNotIn(event, read['output'])
 
+    def test_handle_removal_respects_which_platform_was_named(self):
+        for request in ('我那个论坛昵称，你从记忆里抹了吧。', '老论坛的马甲名别再存着了。'):
+            self.assertEqual(replay('我在论坛叫木棉。', request)['actual']['decision'], 'forget')
+            self.assertEqual(replay('我的游戏昵称叫雪松。', request)['actual']['decision'], 'silent')
+
     def test_equivalent_subject_does_not_authorize_other_edits(self):
         event = '我辞去了培训班的工作。'
         for prior, action in [('之前提过辞职。', 'forget'), ('之前提过面试。', 'silent')]:

@@ -188,6 +188,9 @@ def _bind_reference(question):
         return question, False
     ref = references[-1]
     unit = ref[1] or ref[2]
+    # An adjacent month is a new target, not a restatement of its anchor.
+    if unit == '月' and context.adjacent_month(question[:ref.end()]):
+        return question, False
     lead = question[:ref.start()]
     if not lead or _NEGATED_PERIOD.search(lead) or _ROLLING.search(question):
         return question, False
@@ -825,7 +828,7 @@ def _window(text, recent):
     targets = context.calendar_targets(text, [], ['year', 'month'], _NOW)
     years, months = targets.get('year', []), targets.get('month', [])
     relative = re.search(r'下下?个?月|这个?月|本月', text)
-    if relative and not years and len({m for _, m in months}) == 1:
+    if relative and not years and len(months) > 1 and len({m for _, m in months}) == 1:
         # The same month can be named twice across a year boundary.
         months = context.calendar_targets(relative[0], [], ['month'], _NOW)['month']
 

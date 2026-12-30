@@ -40,7 +40,8 @@ _NO_USE = re.compile(r'(?:别|不要|不用|不许|不必|无需|不想|不准|�
 _OTHER = re.compile(r'爸|妈|哥|姐|弟|妹|侄[儿子女]|外甥|爷爷|奶奶|外婆|外公|邻居|搭档|爱人|朋友|同事|同学|室友|(?<!其)他|她|客人|客户|家里?人|家属|孩子|女儿|儿子|老人|老婆|老公|对象|伴侣|'
                     r'(?:为|给|替|按|照)(?!我|自己|着我|照我|现在|目前|如今|平时|以前|之前|原来).{1,6}(?:推荐|选|点|做|挑|包|口味|忌口)')
 _INDIRECT = re.compile(r'翻译|译成|改写|润色|转述|台词|扮演|剧本|代写|文案|例句|假如|假设|如果|要是|比如|角色|原话|说[，,:：]|听说|示例|举例|示范|题目|段子|故事|引用')
-_REMOVE = re.compile(r'删|忘掉|忘了这|忘记|清空|清除|移除|(?:别|不要|不必|不用|不想|不许|无需|忽略|不再)(?:再|你|考虑|参考|按|照|用|记|存|提|管|结合|理会|我的|以前|之前)*'
+_RETIRE = r'抹[掉去]|划掉|停[用掉]|不再?适用|过时了|(?:都|全|给我)忘了'
+_REMOVE = re.compile(_RETIRE + r'|删|忘掉|忘了这|忘记|清空|清除|移除|(?:别|不要|不必|不用|不想|不许|无需|忽略|不再)(?:再|你|考虑|参考|按|照|用|记|存|提|管|结合|理会|我的|以前|之前)*'
                      r'(?:用|提|存|记|保留|按|参考|考虑|管|忌口|口味|偏好|记忆)|不算数|记错|说错|不是我|(?:不要|别).{0,16}(?:记住|记下|保存|带上|带进|提及|带入|考虑|结合|参考|沿用)')
 _TEMP = re.compile(r'今天|今晚|这次|这一?[顿餐回]|最近|暂时|这几天|这周|明天|以前|之前|过去|昨天|曾经|偶尔|这阵|上次|这段时间')
 _FILLING = re.compile(r'馅|饺子|水饺|锅贴|包子|云吞|馄饨|包(?:点|什么|啥|哪种|哪样|个)')
@@ -78,15 +79,15 @@ _DENY = re.compile(r'不是我|我(?:从来|并|根本)?没(?:有)?说过?|^你�
 _PREVIOUS = re.compile(r'(?:[上前这那]一?|前面那|刚才那|刚刚那)(?:条|句|项)|刚[才刚](?:说|提)|这不是我的|这不算|[那这](?:个|条)?是我.{1,8}的(?:忌口|口味|饮食偏好|习惯)')
 _SILENT = re.compile(r'(?:别|不要|不再|不准|不许)(?:再|老|总|主动)*(?:提|问)')
 _KEEP = re.compile(r'(?:不要|别|不用|不必|不许|不准)(?:再)?(?:[把将][^，,。；;！？!?]{1,24})?'
-                   r'(?:删|清空|清除|忘掉|忘记|移除|作废|撤销)')
-_ONE_TURN = re.compile(r'(?:这|本)一?[次回轮顿]|今天(?!开始|起)|今晚')
+                   r'(?:删|清空|清除|抹了|忘掉|忘记|移除|作废|撤销|' + _RETIRE + r')')
+_ONE_TURN = re.compile(r'暂时|(?:这|本)一?[次回轮顿]|今天(?!开始|起)|今晚')
 _LIFT = re.compile(r'我(?:现在|已经|其实|又|如今|重新)*(?:不是不吃|不忌|不再忌|不再避开|(?:能|可以|开始)[吃喝][^，,。]{1,10}了|(?:现在|已经)吃[^，,。]{1,10}了)')
 _QUOTED_OWNER = re.compile(r'(?:请)?(?:记住|记下|保存)(?:我的?(?:原话|忌口|口味|饮食偏好))?[：:，, ]*')
 _ITEM_LIST = re.compile(r'、|和|以及|及|还有')
 
 
 # Ignore generic archive rows before sentence splitting and attribution.
-_CANDIDATE = re.compile(r'[吃喝素惯忌敏味碰沾删反厌爱喜忘清移错别不要忽无译譯幕翻语文作废撤取消失禁没tT]|只[加放要]|[糖冰]|' + _TASTE)
+_CANDIDATE = re.compile(r'[吃喝素惯忌敏味碰沾删反厌爱喜忘清移错别不要忽无译譯幕翻语文作废撤取消失禁没tT]|只[加放要]|[糖冰]|' + _RETIRE + '|' + _TASTE)
 
 
 def suppress_history(text):
@@ -427,6 +428,29 @@ _RESET = re.compile(r'我(?:自己|本人|现在|如今|已经|再也)*(?:(?:没
                     r'|(?:我的?)?(?:全部|所有|以前的|之前的|旧的)?(?:饮食)?忌口(?:全部|都)?(?:作废|撤销|取消)(?:了)?$')
 
 
+_RESTRICTION = re.compile(r'不(?:太能?|爱|喜欢|能)?[吃喝碰沾]|忌口|过敏|讨厌|[吃喝]不了|只吃素|素食')
+_POINTER = re.compile(r'(?:请|把|将|帮我|以前|之前|刚才|我|说的|删除|删掉|忘掉|抹掉|停用|别再存){0,6}'
+                      r'[这那]一?[条句项](?:记录|记忆|偏好|忌口)?(?:都|也)?(?:删掉?|删除|忘掉|抹掉|停用|作废|别再存)?[了吧]*')
+
+
+_PRESERVE = re.compile(r'(?<!别)(?<!不要)(?<!别再)(?<!不再)(?:保留|留着|继续记)|别动')
+_NEW_FACT = re.compile(r'(?:请?记住)?(?:我?(?:现在|如今|目前)|我不[吃喝])')
+
+
+def _statements(text):
+    for sentence in re.split(r'[。！!；;\n]|[，,](?=(?:现在|如今|目前)我)', text):
+        # Separate a preserved target or a fresh declaration from a deletion.
+        if (re.search('[，,]', sentence) and not questions._QUOTE.search(sentence) and not _REPORTED_REQUEST.match(sentence)
+                and (_REVOKE.search(sentence) or _REMOVE.search(sentence))):
+            parts = re.split('[，,]', sentence)
+            if _KEEP.search(sentence) or _PRESERVE.search(sentence) or any(_NEW_FACT.match(p) for p in parts[1:]):
+                for part in parts:
+                    if not (_KEEP.search(part) or _PRESERVE.search(part)):
+                        yield re.sub(r'^(现在|如今|目前)(?=不[吃喝])', r'我\1', part)
+                continue
+        yield sentence
+
+
 def clears_diet(text):
     """A current, explicit reset takes effect before scanning the archive."""
     if _INDIRECT.search(text) or _NONFACT.search(text) or questions._QUOTE.search(text):
@@ -510,7 +534,7 @@ class DietaryMemory:
         if _INDIRECT.search(outside.replace('我的原话', '')) or _NONFACT.search(outside):
             return
         statements = questions._QUOTE.sub(lambda m: m[0].replace('。',''), text)
-        for sentence in re.split(r'[。！!；;\n]|[，,](?=(?:现在|如今|目前)我)', statements):
+        for sentence in _statements(statements):
             if not sentence:
                 continue
             request = questions._QUOTE.sub('', sentence).strip()
@@ -532,8 +556,7 @@ class DietaryMemory:
                     self._drop(candidates)
                 continue
             if clears_diet(sentence):
-                self._facts.clear()
-                self.corrections.clear()
+                self._drop(self._restrictions())
                 # An unrestricted first-person statement can be qualified by
                 # the very next clause. Parse that clause as a fresh fact.
                 parts = re.split(r'[，,]', sentence)
@@ -681,6 +704,10 @@ class DietaryMemory:
         self.last_thread = {key: owner for key, owner in self.last_thread.items()
                             if key in self._facts or key in self.corrections}
 
+    def _restrictions(self):
+        return {k for k in self._facts.keys() | self.corrections.keys()
+                if _RESTRICTION.search(self._facts.get(k, '') + self.corrections.get(k, ''))}
+
     def revoke(self, sentence, previous=()):
         keys = self._facts.keys() | self.corrections.keys()
         dimension = re.search(r'[辣糖甜](?=度)|[冰盐油](?=量)|(?:微|少|半|低|无|全|去|不加)[糖冰辣盐油]', sentence)
@@ -698,12 +725,20 @@ class DietaryMemory:
             return
         targets = {key for key in keys if any(term in sentence for term in key.split(':'))}
         if not targets and not questions._QUOTE.search(sentence):
-            if _PREVIOUS.search(sentence) or _reassigned(sentence):
+            # A demonstrative after a named, absent fact is not a pointer
+            # to the previous turn (which may hold an unrelated preference).
+            ref = _PREVIOUS.search(sentence)
+            if ref and re.fullmatch(r'[这那]一?[条项句]', ref[0]) and not _POINTER.fullmatch(sentence):
+                return
+            if ref or _reassigned(sentence):
                 targets = previous
             # A named preference that does not exist cannot authorize a reset.
-            elif re.search(r'(?:^|我的?|以前的|之前的|全部|所有|删掉|删除|清除|清空|撤销|忘掉|忘记|用|参考|把)'
-                           r'(?:饮食|食物|忌口|口味|偏好)|(?:所有|全部)记忆', sentence):
-                targets = keys
+            elif re.search(r'(?:^|我的?|以前的|之前的|全部|所有|删掉|删除|清除|清空|撤销|忘掉|忘记|用|参考|把|' + _RETIRE + r')'
+                           r'(?:饮食(?:偏好|习惯)?|食物|忌口|口味|偏好)(?!偏好|习惯|里|中|关于)|(?:所有|全部)记忆', sentence):
+                if '忌口' in sentence and not re.search(r'饮食偏好|口味|所有记忆|全部记忆', sentence):
+                    targets = self._restrictions()
+                else:
+                    targets = keys
         self._drop(targets)
 
     def _drop(self, targets):
