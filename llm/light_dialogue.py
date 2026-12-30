@@ -22,6 +22,12 @@ _EVENTS = {
 }
 # A causal question about one mishap can mention a chart without asking to read it.
 _ATTRIBUTION = re.compile(r'[跟和与]我?的?(?:八字|命盘|命理|运势)(?=有|没|无|相关)')
+# These cues leave the choice of method to the semantic router.
+_READING_CUE = re.compile(
+    r'时机|时运|气运|运程|转运|运[气势].{0,5}(?:吗|如何|怎样|怎么样)|'
+    r'(?:最近|近期|这阵子?|这段时间|现在)的?运(?!动|输|营|行)|'
+    r'(?:刚才|之前|前面|上次|你说).{0,12}(?:有关|关系|意思|说的|那种)|'
+    r'犯冲|犯煞|化解|格局')
 _READING = re.compile(
     r'合盘|合婚|四柱|八字|排盘|解盘|看盘|命盘|命理|风水|日主|[年月日时][柱干支]|干支|十神|喜用|用神|五行|'
     r'大运|流年|流月|流时|宜忌|简报|财运|事业运|运势|算命|生辰|档案|典籍|出处|原文|'
@@ -38,7 +44,7 @@ _NO_NOTE = re.compile(
 def incident(question):
     for kind, pattern in _EVENTS.items():
         if pattern.search(question):
-            return None if _READING.search(_ATTRIBUTION.sub('', question)) else kind
+            return None if _READING_CUE.search(question) or _READING.search(_ATTRIBUTION.sub('', question)) else kind
     return None
 
 
@@ -47,7 +53,7 @@ def writing_task(question):
 
 
 def life_choice(question):
-    if re.search(r'合盘|合婚|配对|双方|甲方|乙方|风水|运势|择日|排盘|时柱|日柱|宜忌|简报|哪一?[年月天]|什么时候', question):
+    if _READING_CUE.search(question) or re.search(r'合盘|合婚|配对|双方|甲方|乙方|风水|运势|择日|排盘|时柱|日柱|宜忌|简报|哪一?[年月天]|什么时候', question):
         return False
     topic = re.search(r'人生|前途|出路|职业|工作|失业|离职|辞职|跳槽|转行|创业|大厂|老家|城市|考研|考公|留学|读研|结婚|分手|复合|异地|感情', question)
     return bool(topic and re.search(r'还是|选|取舍|纠结|犹豫|迷茫|要不要|该不该|怎么办|怎么走|适合|该去|该留|该换', question))

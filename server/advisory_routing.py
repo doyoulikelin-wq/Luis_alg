@@ -115,6 +115,10 @@ _CURRENT_OUTLOOK = re.compile(
     r'(?=.*(?:看|算|查|问|想知道|如何|怎么样|怎样|好不好|好吗|运势|运程))'
     + _ASK_READING + r'(?:(?:一算|一看|问问?)(?:我的?)?)?'
     r'(?:(?:近来|最近|近期|这段时间|眼下|现在)的?(?:我的?)?)?(?:整体|个人)?运[势气程]?' + _OUTLOOK)
+_RECENT = r'(?:最近|近期|这阵子?|这段时间|现在)'
+_PERIOD_QUESTION = re.compile(
+    rf'[，,。！？!?；;\n]\s*(?:这|那)?(?:是(?:不是)?|会不会是)(?P<owner>我)?{_RECENT}的?'
+    r'(?:运[势气程]?|时运|气运)(?:的?问题|不顺|不好)?[吗么呢？?][？?。！!\s]*$')
 _FORTUNE_REQUEST = re.compile(
     _ASK_READING +
     rf'(?:(?:最近|近期|(?:未来|接下来)(?:一|几|\d+)个月|{_MONTH_WORD.pattern})的?)?'
@@ -165,7 +169,8 @@ def outlook_task(question):
         return question
     if len(parts) == 2:
         # A mishap may have its own date. Don't count that as another requested day.
-        if (not light_dialogue.incident(parts[0]) or light_dialogue.writing_task(parts[0])
+        own = '我' in parts[1] and _CURRENT_OUTLOOK.fullmatch(parts[1].strip())
+        if (not (own or light_dialogue.incident(parts[0])) or light_dialogue.writing_task(parts[0])
                 or advisory_days._OTHER_SUBJECT.search(parts[0]) or re.search(r'说|问|转述', parts[0])):
             return question
     task = parts[-1].strip().replace('运气', '运势').replace('咋样', '怎么样')
@@ -504,7 +509,7 @@ def resume_question(question, recent, *, previous_mode=None):
 
 
 _AFFECT = re.compile(
-    r'(?:有点|好|太|很|特别|真|挺|总是|一直|真的|我|今天|最近){0,4}(?:委屈|累|烦|不开心|开心|难过|失落|紧张|害怕|孤单|孤独|焦虑|沮丧|心烦|想哭)'
+    r'(?:有点|好|太|很|特别|真|挺|总是|一直|真的|我|今天|最近){0,4}(?:委屈|累|烦|不开心|开心|难过|失落|紧张|害怕|孤单|孤独|焦虑|沮丧|心烦|想哭|倒霉)'
     r'(?:了|啊|呀|呢|死了|得很|的)?|(?:我|就|只|想|来|让我)*(?:吐槽|抱怨|说说|聊聊)(?:一?下|两句|一会儿?|而已)?[吧了]?')
 # A complete, self-contained comparison of stems is a theory question.
 _STEM_LIST = r'[甲乙丙丁戊己庚辛壬癸][金木水火土]?(?:[、和与，,][甲乙丙丁戊己庚辛壬癸][金木水火土]?){0,9}'
@@ -534,6 +539,8 @@ def local_intent(question, nearby):
 
     if len(question) > 160 or feng_shui.text_agreement({'current_thread':nearby}):
         return None
+    if not nearby and feng_shui.PLACEMENT_REPORT.fullmatch(question):
+        return {'route': 'chat'}
     if GREETING.fullmatch(question):
         return {'route': 'chat'}
     if not nearby and dao_context._REQUEST_PAIR.fullmatch(question):
@@ -640,8 +647,8 @@ def _third_report(text):
     import memory_events
 
     clause = re.split(r'[，,。；;！？!?]', text, maxsplit=1)[0]
-    clause = re.sub(r'^我的?', '', advisory_days._DATE.sub('', clause).strip())
-    person = memory_events._THIRD.match(clause)
+    clause = re.sub(rf'^(?:{_RECENT})?(?:我的?)?', '', advisory_days._DATE.sub('', clause).strip())
+    person = memory_events._THIRD.match(clause) or advisory_days._OTHER_SUBJECT.match(clause)
     if not person:
         return None
     predicate = clause[person.end():].strip()
@@ -661,11 +668,47 @@ def _third_report(text):
 
 def _report_only(text):
     # A new fact is useful context for a later decision, not a decision request.
-    return (not re.search(r'[？?]|怎么|如何|为什么|该不该|要不要|帮我|建议|请你?|核对|核实|复核|算一?算|看看|解读|具体|详细', text)
+    last = re.split(r'[，,。！!；;\n]+', text.rstrip('!！。 '))[-1].strip()
+    return (not re.search(r'[？?]|[吗么][。！!]*$|怎么|如何|为什么|该不该|要不要|帮我|建议|请你?|核对|核实|复核|算一?算|看看|解读|具体|详细', text)
             and not _READING_TOPICS.search(text)
-            and (light_dialogue.incident(text) or _AFFECT.fullmatch(text.rstrip('!！。'))
+            and (light_dialogue.incident(text) or _AFFECT.fullmatch(last)
                  or _third_report(text) == 'shared'
                  or re.search(r'了|刚刚?|已经|还没|没[来到]|不在|越想越|[真好生]气', text)))
+
+
+# Match the entire report or practical question. A separate request about
+# timing or fortune in the same turn must still reach the shared router.
+_SYMPTOM = r'(?:感冒|(?:喉咙|嗓子|咽喉|头|胃|肚子)[疼痛]|鼻塞|流鼻涕|咳嗽|发烧|发热|头晕)'
+_SYMPTOM_REPORT = re.compile(
+    rf'(?:(?:我|最近|这几天|今天|现在|一直|有点|又|还|也|伴有|和|[，,、。\s])*{_SYMPTOM}了?)+'
+    r'(?:有?[一二两三四五六七八九十几0-9]+天了?)?(?:[，,。 ]*(?:该?怎么办|怎么缓解|怎么处理))?[？?。！!\s]*')
+
+
+def _period_intent(question):
+    """Resolve the subject of a recent-outlook question before using the event as context."""
+    import memory_events
+
+    period = _PERIOD_QUESTION.search(question)
+    if not period:
+        return None
+    lead = question[:period.start()]
+    if (light_dialogue.writing_task(question) or advisory_days._QUOTES.search(lead)
+            or any(_JUST_LISTEN.search(part) for part in re.split(r'[，,。！？!?；;\n]', lead))):
+        return 'ordinary'
+    if period['owner']:
+        return 'self'
+    # "我发现他…" describes someone else. In "我被他…" and "我跟他…"
+    # the other person is a participant in the speaker's own experience.
+    speaker = re.match(rf'^(?:{_RECENT})?我(?:自己)?', lead)
+    person = re.search(rf'{memory_events._THIRD.pattern}|{_OTHER}', lead)
+    if person:
+        participant = re.search(r'(?:被|跟|与|和|遭)(?:我的?)?$', lead[:person.start()])
+        if not (speaker and participant):
+            return 'ordinary'
+    when = re.search(_RECENT, lead)
+    if when and not speaker and lead[:when.start()].strip() not in ('', '本人'):
+        return 'ordinary'
+    return 'self' if speaker and not memory_events._WITNESS.search(lead) else 'implicit'
 
 
 def reading_barrier(question):
@@ -675,20 +718,29 @@ def reading_barrier(question):
 
     if dao_context._PAIR.search(question) and not dao_context._DECLINE_PAIR.search(question):
         return 'pair'
-    # Use the same family/third-person vocabulary as recall. A story about
-    # someone is not by itself a request to switch whose chart is being read.
+    period = _period_intent(question)
+    if period == 'ordinary':
+        return 'ordinary'
     subject = memory_events._THIRD.sub('他', question)
+    # A person in the background clause need not own the requested chart.
+    # A quote or a relayed question still belongs to its original speaker.
+    target = subject
+    if (not advisory_days._QUOTES.search(question)
+            and not re.search(r'说|转述|代问|让我问|问[，,。！？!?]', subject)):
+        target = re.split(r'[，,。；;！？!?\n]\s*(?=(?:帮我|给我|请|看看?|算算?|分析|解读|那){0,3}'
+                          r'(?:我的|我自己的|本人的?)(?:命盘|八字|大运|起运|交运))', subject)[-1]
     if (_OTHER_READING.search(subject) or dao_context._GROUP.search(question)
-            or re.search(r'(?:他|对方|另一个|另一张|别人|别的).{0,14}(?:大运|起运|交运|八字|命盘)', subject)
+            or re.search(r'(?:他|对方|另一个|另一张|别人|别的).{0,14}(?:大运|起运|交运|八字|命盘)', target)
             or re.search(r'(?:别|不要|不准|不用|不许)(?:再)?(?:查|读|取|用|看)(?:取|看)?我(?:的)?(?:信息|资料|生辰|档案)', question)):
         return 'other'
     if '大运表' in question and re.search(r'什么是|是什么|什么意思|怎么说|翻译|英文|英语|怎么读|怎么写', question):
         return 'theory'
-    if not _READING_TOPICS.search(question) and (_QUANTITY.search(question) or _third_report(question) == 'independent'):
+    if not period and not _READING_TOPICS.search(question) and (
+            _QUANTITY.search(question) or _third_report(question) == 'independent'):
         return 'ordinary'
     if _TERM_QUESTION.fullmatch(question):
         return 'theory'
-    if (_PRACTICAL.search(question) or dao_context.DECLINE_CHART.search(question)
+    if (_SYMPTOM_REPORT.fullmatch(question) or _PRACTICAL.search(question) or dao_context.DECLINE_CHART.search(question)
             or re.search(r'(?:先|只|就)安慰我.{0,6}(?:别|不要|不用)(?:再)?分析[吧了。！!]*$', question)
             or (advisory_days._LUCK_REMARK.search(question) and not advisory_days.day_request(question))
             or re.search(r'(?:别|不要|不用|不想|先不)(?:再|给我|帮我)*算(?:命|了|[，。！？]|$)|'
@@ -780,15 +832,21 @@ def reading_anchor(question, prior, recent):
 def reading_plan(question, routes, prior, previous_mode):
     """Accept only a scope/action. Get all pillars and period evidence locally."""
     action = routes.get('reading_action')
+    period = _period_intent(question)
+    current = _CURRENT_OUTLOOK.fullmatch(question) or period == 'self'
     explicit = (_CHART_REQUEST.fullmatch(question) or _DAILY_READING.fullmatch(question)
-                or _CURRENT_OUTLOOK.fullmatch(question) or asks_personal_reading(question))
+                or current or asks_personal_reading(question))
     if explicit:
         routes = dict(routes, route='personal', chart_request='self')
-        if _CURRENT_OUTLOOK.fullmatch(question):
+        if current:
             routes.update(reading_focus=['luck', 'year'], period_reference='active')
         elif _CHART_REQUEST.fullmatch(question):
             routes.update(reading_focus=['chart'])
         return routes, None
+    # A period can refine an accepted personal reading, never authorize one.
+    if (period == 'implicit' and action == 'new' and routes.get('route') == 'personal'
+            and routes.get('chart_request') == 'self'):
+        routes = dict(routes, reading_focus=['luck', 'year'], period_reference='active')
     if (action or prior) and _report_only(question):
         return {'route':'chat', 'chart_request':'none'}, None
     if prior and (action in ('continue', 'apply', 'verify') or _RECALCULATE.fullmatch(question)
@@ -818,12 +876,12 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
         available = [k for k in ('year','month','day','hour') if reading_context.valid_pillar(saved_pillars.get(k))]
         routing = ROUTING
         if light_dialogue.incident(outlook_task(question) if app else question):
-            routing += ('\n偶发小事、民俗好奇或担心征兆都按 chat，不需要本人命盘。'
-                        '若是台词或翻译、代写，仍按原任务标 text_task。另有明确解盘请求时按所问解读。')
+            routing += ('\n只担心一次意外有无预兆时选 chat。另问自己这阵子的运或承接前文求解读时按所问判断。'
+                        '若是台词或翻译、代写，仍按原任务标 text_task。')
         if previous_mode:
             domain = '命理等专业解读' if previous_mode == 'tianji' else '普通对话'
             routing += ('\n本会话上一次完成的是' + domain + '，仅在省略式追问时参考。'
-                        '优先听本轮最后有效的诉求。纠正误会、拒绝解读、只求安慰或改问生活问题时选 chat，'
+                        '优先听本轮最后有效的诉求。纠正误会、拒绝解读、只求安慰或只问现实办法时选 chat，'
                         '不要沿用前文的命盘、风水或简报任务。')
         if feng_shui.spatial_question(question):
             routing += '\n' + feng_shui.SPACE_GUIDE
@@ -852,7 +910,7 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
             payload['reading_tools'] = True
             if prior:
                 payload['prior_reading'] = prior
-            routing += ('\n仅当 request_reading 工具可用且用户要求本人查盘时优先调用它（new）。有 prior_reading 且仍问本人，'
+            routing += ('\n若 request_reading 可用，用户要解读本人的盘，含从命理看遭遇、时机或运势，优先调用它（new）。有 prior_reading 且仍问本人，'
                         '延续或细化用 continue，明确要求把建议落实成做法才用 apply，要求复核用 verify。'
                         '询问本人各步大运年表或分年龄排列大运时，调用 schedule，焦点为 luck。'
                         '中途问过术语不改变讨论对象。再次查本人排运时核实档案，不要求重复提供。'

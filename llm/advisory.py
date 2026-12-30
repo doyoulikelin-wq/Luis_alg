@@ -20,7 +20,7 @@ from storage import Fault
 import usage_meter
 from advisory_prompts import (ROUTING, PERSONA, PROFESSIONAL, JSON_REPLY, TEXT_REPLY,
                               _LANGUAGE_DELIVERY, _NARRATIVE_READING)
-from streaming import (chat_request, check_model_error, json_timeout,
+from streaming import (chat_request, check_model_error, json_timeout, provider,
                        model_endpoint, model_error, model_http_error, model_key, open_upstream,
                        retry_before_output)
 
@@ -87,36 +87,86 @@ def remote(url, token, payload, timeout, upstream):
         raise Fault(502,upstream+'_unavailable','服务暂时未返回有效结果，请稍后重试。') from None
 
 
-@retry_before_output
 def model_json(system, payload, purpose):
+    # The dialogue and photo classifiers share this transport with unrelated tasks
+    # (e.g. notes). Only reclassify a question, never replay an answer or a note.
+    classifier = None
+    if purpose == 'routing' and 'question' in payload and 'recent' in payload:
+        classifier = 'dialogue' if 'catalog' in payload or 'reading_tools' in payload else 'photo'
+    try:
+        return _json_request(system, payload, purpose, classifier, repair=False)
+    except Fault as error:
+        if not classifier or getattr(error, 'model_issue', None) not in ('invalid_format', 'invalid_tool_call'):
+            raise
+    # Keep the same turn budget, provider, and unmodified user context. The bad
+    # output is not an instruction, an answer, or part of the retry prompt.
+    return _json_request(system, payload, purpose, classifier, repair=True)
+
+
+@retry_before_output
+def _json_request(system, payload, purpose, classifier, *, repair):
     key = model_key(purpose)
-    offer_reading = purpose == 'routing' and payload.get('reading_tools') is True
+    reading = purpose == 'routing' and payload.get('reading_tools') is True and reading_tools.available()
     if 'reading_tools' in payload:
         payload = {k: v for k, v in payload.items() if k != 'reading_tools'}
+    if repair:
+        system += '\n本轮只分类。不要回答用户、调用工具或附加解释。仅返回一个符合要求的 JSON 对象。'
+        if reading:
+            system += '若需本人解读，把动作填入 reading_action（new、continue、apply、verify 或 schedule），其余填 null。'
     request = chat_request(system, payload, purpose)
     request['response_format'] = {'type': 'json_object'}
-    if offer_reading:
+    if repair and provider() == 'openai':
+        request['response_format'] = reading_tools.recovery_format(
+            photo=classifier == 'photo', reading=reading, daily='asks_daily_fortune' in system)
+    elif reading and not repair:
         reading_tools.offer(request)
     call = usage_meter.start_call(purpose, request['model'], request.get('reasoning_effort')) if key else None
-    raw = remote(model_endpoint(), key, request, json_timeout(purpose), 'model')
+    if repair and call is not None:
+        call['format_retry'] = True
+    try:
+        raw = remote(model_endpoint(), key, request, json_timeout(purpose), 'model')
+    except Fault as error:
+        if getattr(error, 'model_issue', None) == 'refusal':
+            usage_meter.record_issue(call, 'refusal')
+        raise
     if isinstance(raw, dict):
         usage_meter.record_usage(call, raw.get('usage'))
-        check_model_error(raw)
+    refused = check_model_error(raw) == 'refusal'
+    if not refused and isinstance(raw, dict) and raw.get('error'):
+        # Unknown provider errors are not malformed classifications.
+        raise Fault(502, 'model_response', '模型未返回完整答复，请重试。')
+    finish = None
+    issue = 'refusal' if refused else 'invalid_format'
+    fault = Fault(502, 'model_response', '模型未返回完整答复，请重试。')
     try:
         choice = raw['choices'][0]
-        if 'tools' in request and choice['finish_reason'] == 'tool_calls' and len(raw['choices']) == 1:
-            return reading_tools.route(choice['message'])
-        if choice['finish_reason'] != 'stop' or choice['message'].get('tool_calls'):
+        finish = choice['finish_reason']
+        if refused:
+            raise ValueError('refusal')
+        if finish == 'length':
+            issue = 'truncated'
+            raise ValueError('length')
+        message = choice['message']
+        if finish == 'tool_calls' or message.get('tool_calls'):
+            issue = 'invalid_tool_call'
+            if 'tools' in request and finish == 'tool_calls' and len(raw['choices']) == 1:
+                return reading_tools.route(message)
+            raise ValueError('unexpected tool call')
+        if finish != 'stop':
             raise ValueError('incomplete model output')
-        content = choice['message']['content']
-        if purpose == 'answer' and isinstance(content,str) and not content.strip():
-            raise EmptyModelAnswer(502, 'model_response', '模型未返回完整答复，请重试。')
+        content = message['content']
+        if purpose == 'answer' and isinstance(content, str) and not content.strip():
+            fault = EmptyModelAnswer(502, 'model_response', '模型未返回完整答复，请重试。')
         result = json.loads(content)
         if not isinstance(result, dict):
             raise ValueError('expected JSON object')
+        if classifier:
+            reading_tools.validate_route(result, photo=classifier == 'photo', reading=reading)
         return result
     except (KeyError, IndexError, AttributeError, TypeError, ValueError):
-        raise Fault(502, 'model_response', '模型未返回完整答复，请重试。') from None
+        usage_meter.record_issue(call, issue, finish)
+        fault.model_issue = issue
+        raise fault from None
 
 
 ELEMENTS = frozenset('金木水火土')
@@ -733,7 +783,8 @@ class _PersonalReading:
         try:
             return compose(data,sources,forward if delta else None, self.on_progress)
         except Fault as error:
-            if published or not error.code.startswith('model_'):
+            if (published or not error.code.startswith('model_')
+                    or getattr(error, 'model_issue', None) in ('refusal', 'truncated')):
                 raise
             if delta:
                 delta(confirmed)

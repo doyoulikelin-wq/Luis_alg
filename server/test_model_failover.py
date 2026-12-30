@@ -317,6 +317,33 @@ class AppTakeoverTests(unittest.TestCase):
         self.assertEqual(visible,'已显示。')
         self.expect('/gpt','/gpt')
 
+    def test_bad_route_is_repaired_before_one_visible_answer(self):
+        self.replies = [body('模型在分类时直接写了答复'), body({'route':'chat'}), text('你说过喜欢桂花茶。')]
+        question = '还记得我上次喜欢喝什么吗？'
+        reply, _ = self.finish(self.request(question))
+        self.assertEqual(reply, '你说过喜欢桂花茶。')
+        self.expect('/gpt', '/gpt', '/gpt')
+        first, retry, writer = [c[2] for c in self.calls]
+        self.assertEqual(first['messages'][1], retry['messages'][1])
+        self.assertEqual(retry['response_format']['type'], 'json_schema')
+        self.assertNotIn('tools', retry)
+        self.assertNotIn('模型在分类时直接写了答复', str([retry,writer]))
+        usage = self.usage()
+        self.assertEqual(usage['total_tokens'], 25)
+        self.assertEqual([c.get('issue') for c in usage['calls']], ['invalid_format',None,None])
+        self.assertTrue(usage['calls'][1]['format_retry'])
+        self.assertEqual(self.db.execute('SELECT role,content FROM messages ORDER BY rowid').fetchall()[0]['content'],
+                         question)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM messages').fetchone()[0], 2)
+
+    def test_broken_repair_does_not_replay_or_switch_provider(self):
+        self.replies = [body({'answer':'提前写答'}), body({'route':'unsupported'})]
+        visible, _ = self.finish(self.request('还记得我上次喜欢喝什么吗？'), error='model_response')
+        self.assertEqual(visible, '')
+        self.expect('/gpt', '/gpt')
+        self.assertEqual([c.get('issue') for c in self.usage()['calls']], ['invalid_format'] * 2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM messages WHERE role='assistant'").fetchone()[0], 0)
+
     def test_json_route_trickle_switches_rest_of_turn(self):
         self.replies = [self.stall('{', ' '), body({'route':'chat'}), body({'answer':'完成。'})]
         result = self.request('你记得我上次喜欢喝什么吗？', stream=False)

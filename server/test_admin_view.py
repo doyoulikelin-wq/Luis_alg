@@ -49,6 +49,23 @@ class AdminViewTests(unittest.TestCase):
                        '请求提交的本命', '甲子', '乙丑', '癸丑', '出生时辰未知'):
             self.assertIn(phrase, text)
 
+    def test_call_diagnostics_preserve_attempt_status_and_legacy_calls(self):
+        call = {'purpose': 'routing', 'model': 'example', 'total_tokens': 12}
+        usage = {'calls': [dict(call, issue='invalid_format'), dict(call, format_retry=True),
+                           dict(call, purpose='answer')]}
+        text = ''.join(Markup(view.attempt_info({'status': 'completed', 'usage': usage}, 1)).texts)
+        self.assertIn('已完成', text)
+        self.assertNotIn('失败', text)
+        self.assertIn('第 1 次 · 意图识别输出格式错误', text)
+        self.assertIn('第 2 次 · 意图识别 · 自动重试', text)
+        self.assertEqual(text.count('自动重试'), 1)
+        self.assertIn('第 3 次 · 回答', text)
+        for issue, expected in [('invalid_tool_call', '工具参数异常'), ('truncated', '输出被截断'),
+                                ('refusal', '模型拒答或内容拦截'), ('private', '合计 12 token')]:
+            raw = view.usage_info({'calls': [dict(call, issue=issue, finish_reason='private')]})
+            self.assertIn(expected, raw)
+            self.assertNotIn('private', raw)
+
     def test_content_account_ids_and_pagination_are_escaped(self):
         unsafe = '"\'><img src="https://example.invalid/pixel" onerror="bad">'
         bad = {'account': unsafe, 'conversation_title': unsafe, 'conversation_id': unsafe,

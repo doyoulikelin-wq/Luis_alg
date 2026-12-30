@@ -106,13 +106,24 @@ def json_timeout(purpose):
     return 35 if purpose == 'routing' else 20 if purpose == 'summary' else ANSWER_DEADLINE
 
 
-def check_model_error(packet):
-    """Check only the provider envelope, never error-like text in a user's answer."""
-    turn = _turn.get()
-    if not turn or not isinstance(packet, dict):
+_FILTER_CODES = ('content_filter', 'content_policy_violation', 'safety_violation')
+
+
+def check_model_error(packet, *, allow_retry=True):
+    """Return 'refusal' on explicit safety signals, raise on retryable provider errors."""
+    if not isinstance(packet, dict):
         return
+    turn = _turn.get()
     error = packet.get('error')
-    if isinstance(error, dict):
+    choices = packet.get('choices')
+    choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+    part = choice.get('delta') or choice.get('message')
+    if (choice.get('finish_reason') == 'content_filter' or (isinstance(part, dict) and part.get('refusal'))
+            or isinstance(error, dict) and (error.get('code') in _FILTER_CODES or error.get('type') in _FILTER_CODES)):
+        if turn:
+            turn.allow_takeover = False
+        return 'refusal'
+    if allow_retry and turn and isinstance(error, dict):
         code = error.get('code') or error.get('type')
         if code == 'insufficient_quota':
             raise model_quota()
@@ -125,13 +136,6 @@ def check_model_error(packet):
             raise model_error('unavailable')
         if code in ('server_error', 'overloaded_error', 'service_unavailable'):
             raise model_error('upstream')
-    # A refusal can precede a disconnected stream or a final usage-only packet.
-    choices = packet.get('choices')
-    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
-        choice = choices[0]
-        part = choice.get('delta') or choice.get('message')
-        if choice.get('finish_reason') == 'content_filter' or (isinstance(part, dict) and part.get('refusal')):
-            turn.allow_takeover = False
 
 
 class _AppTurn:
@@ -344,16 +348,21 @@ def model_error(reason):
 
 def model_http_error(error, retry='重试'):
     # Distinguish spent credit from rate limits, and permission failures from blocked content.
-    code = None
+    code = kind = None
     with error:
         if error.code in (400, 403, 404, 429):
             with suppress(ValueError, OSError, http.client.HTTPException):
                 data = json.loads(error.read(8192))
                 info = data.get('error') if isinstance(data, dict) else None
                 if isinstance(info, dict):
-                    code = info.get('code') or info.get('type')
-    if code in ('content_filter', 'content_policy_violation', 'safety_violation'):
-        return Fault(502, 'model_unavailable', '上游服务暂时无法完成请求，请稍后重试。')
+                    kind = info.get('type')
+                    code = info.get('code') or kind
+    if code in _FILTER_CODES or kind in _FILTER_CODES:
+        if turn := _turn.get():
+            turn.allow_takeover = False
+        fault = Fault(502, 'model_unavailable', '上游服务暂时无法完成请求，请稍后重试。')
+        fault.model_issue = 'refusal'
+        return fault
     if error.code == 402 or code == 'insufficient_quota':
         return model_quota()
     if code == 'model_not_found':
@@ -915,16 +924,28 @@ def model_text(system, payload, purpose, on_delta=None):
     try:
         response = open_upstream(request, timeout=100)
     except urllib.error.HTTPError as error:
-        raise model_http_error(error, '再试') from None
+        fault = model_http_error(error, '再试')
+        usage_meter.record_issue(call, getattr(fault, 'model_issue', None))
+        raise fault from None
     except (OSError, http.client.HTTPException) as error:
         raise model_error('timeout' if isinstance(error, TimeoutError) else 'network') from None
 
     with response:
+        def rejected(issue, reason=None):
+            usage_meter.record_issue(call, issue, reason)
+            fault = incomplete()
+            fault.model_issue = issue
+            return fault
+
         if response.headers.get_content_type() != 'text/event-stream':
-            if response.headers.get_content_type() == 'application/json' and _turn.get():
+            if response.headers.get_content_type() == 'application/json':
                 with suppress(ValueError, OSError, http.client.HTTPException):
-                    check_model_error(json.loads(response.read(65536)))
-            raise incomplete()
+                    packet = json.loads(response.read(65536))
+                    if isinstance(packet, dict):
+                        usage_meter.record_usage(call, packet.get('usage'))
+                    if check_model_error(packet) == 'refusal':
+                        raise rejected('refusal')
+            raise rejected('invalid_format')
         chunks = []
         trailing = ''
         chars = 0
@@ -947,36 +968,51 @@ def model_text(system, payload, purpose, on_delta=None):
                     on_delta(visible)
 
         cleaner = PlainStream(publish)
-        for event in _events(response, deadline):
-            if event == '[DONE]':
-                if finish == 'stop':
-                    cleaner.finish()
-                    if chunks:
-                        return ''.join(chunks)
-                raise incomplete()
-            try:
-                packet = json.loads(event)
-                check_model_error(packet)
-                choices = packet['choices']
-                if not choices and 'usage' in packet:
-                    usage_meter.record_usage(call, packet['usage'])
-                    continue
-                if finish is not None:
-                    raise incomplete()
-                choice = choices[0]
-                text = choice['delta'].get('content') or ''
-                finish = choice.get('finish_reason')
-                if finish is not None:
-                    usage_meter.record_usage(call, packet.get('usage'))
-                if finish in ('length', 'content_filter'):
-                    # The final usage-only packet follows the rejected choice.
-                    # Never publish its content or accept this turn as complete.
-                    continue
-                if not isinstance(text, str) or finish not in (None, 'stop'):
-                    raise incomplete()
-            except (IndexError, KeyError, AttributeError, TypeError, ValueError):
-                raise incomplete() from None
-            chars += len(text)
-            if chars > 65536:
-                raise incomplete()
-            cleaner.feed(text)
+        issue = None
+        try:
+            for event in _events(response, deadline):
+                if event == '[DONE]':
+                    if not issue and finish == 'stop':
+                        cleaner.finish()
+                        if chunks:
+                            return ''.join(chunks)
+                    break
+                try:
+                    packet = json.loads(event)
+                    # After rejection only a stronger safety signal can change the outcome.
+                    if check_model_error(packet, allow_retry=issue is None) == 'refusal':
+                        issue = 'refusal'
+                    choices = packet.get('choices')
+                    if not choices and ('usage' in packet or issue):
+                        usage_meter.record_usage(call, packet.get('usage'))
+                        continue
+                    choice = choices[0]
+                    if finish is not None:
+                        issue = issue or 'invalid_format'
+                    if finish is None or choice.get('finish_reason') == 'content_filter':
+                        finish = choice.get('finish_reason')
+                    if finish is not None or issue:
+                        usage_meter.record_usage(call, packet.get('usage'))
+                    if finish == 'length' and issue != 'refusal':
+                        issue = 'truncated'
+                    # Drain trailing usage and stop frames without emitting rejected content.
+                    if issue:
+                        continue
+                    text = choice['delta'].get('content')
+                    if text is None:
+                        text = ''
+                    if not isinstance(text, str) or finish not in (None, 'stop'):
+                        issue = 'invalid_format'
+                        continue
+                except (IndexError, KeyError, AttributeError, TypeError, ValueError):
+                    issue = issue or 'invalid_format'
+                    break
+                chars += len(text)
+                if chars > 65536:
+                    issue = 'truncated'
+                    break
+                cleaner.feed(text)
+        except Fault as error:
+            if not issue or error.code != 'model_stream_incomplete':
+                raise
+        raise rejected(issue or 'invalid_format', finish)

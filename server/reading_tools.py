@@ -6,11 +6,14 @@ from datetime import datetime
 import luck_periods
 import streaming
 from advisory_profile import birth_notice, missing_birth_fields
-from advisory_routing import _BIRTH_YEAR_REPLY, _READING_FOCUSES
+from advisory_routing import _BIRTH_YEAR_REPLY, _READING_FOCUSES, _SCOPES
 
 
 _NAME = 'request_reading'
 _ACTIONS = ('new', 'continue', 'apply', 'verify', 'schedule')
+_ROUTES = ['chat', 'personal', 'profile', 'theory', 'feng_shui']
+_PHOTO_ROUTES = ['image', 'feng_shui']
+_SUBJECTS = ['self', 'other', 'text_task', 'none']
 _FIELDS = {
     'reading_action': {
         'type': 'string', 'enum': list(_ACTIONS),
@@ -24,25 +27,82 @@ _FIELDS = {
 }
 
 
-def offer(request):
+def available():
     # Only OpenAI App requests have a turn. A photo classifier also uses routing.
     turn = streaming._turn.get()
-    if turn is None or turn.photo or turn.switched:
-        return
+    return turn is not None and not turn.photo and not turn.switched
+
+
+def offer(request):
     request.update(tool_choice='auto', parallel_tool_calls=False, tools=[{
         'type': 'function',
         'function': {
             'name': _NAME, 'strict': True,
-            'description': '请求服务端只读核实本人解读所需依据。单纯报进展或抱怨时不调用。只选动作和焦点，不填写档案、结论或计算结果。',
+            'description': '请求服务端只读核实本人解读所需依据。生活事件中问本人气运、时机或接着上文求命理解读也可调用。仅报进展、补充症状或只求现实帮助不调用。只选动作和焦点，不填写档案、结论或计算结果。',
             'parameters': {'type': 'object', 'properties': _FIELDS,
                            'required': list(_FIELDS), 'additionalProperties': False},
         },
     }])
 
 
+def recovery_format(*, photo, reading, daily):
+    """Constrain the repair attempt without asking the model to call a tool again."""
+    if photo:
+        fields = {'route': {'type': 'string', 'enum': _PHOTO_ROUTES}}
+    else:
+        strings = {'type': 'array', 'items': {'type': 'string'}}
+        optional = {'type': ['string', 'null']}
+        boolean = {'type': 'boolean'}
+        fields = {
+            'route': {'type': 'string', 'enum': _ROUTES},
+            'chart_request': {'type': 'string', 'enum': _SUBJECTS},
+            'reading_focus': _FIELDS['reading_focus'],
+            'reading_scope': {'type': 'string', 'enum': ['none', *sorted(_SCOPES)]},
+            'period_reference': {'type': 'string', 'enum': ['active', 'different']},
+            'result_followup': {'type': 'string', 'enum': ['none', 'meaning', 'basis']},
+            'fields': strings, 'ids': strings, 'memory_terms': strings, 'knowledge_terms': strings,
+            'unavailable_periods': strings, 'delivery_language': optional, 'shape_topic': optional,
+            'setup_requested': boolean, 'checks_flow_day': boolean, 'consult_classics': boolean,
+        }
+        if reading:
+            fields['reading_action'] = {'type': ['string', 'null'], 'enum': [*_ACTIONS, None]}
+        if daily:
+            fields['asks_daily_fortune'] = boolean
+    return {'type': 'json_schema', 'json_schema': {
+        'name': 'classify_request', 'strict': True, 'schema': {
+            'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False,
+        },
+    }}
+
+
+def validate_route(result, *, photo, reading):
+    if result.get('route') not in (_PHOTO_ROUTES if photo else _ROUTES):
+        raise ValueError('invalid route')
+    # A malformed owner must never fall through to the account holder's chart.
+    if 'chart_request' in result and result['chart_request'] not in _SUBJECTS:
+        raise ValueError('invalid chart subject')
+    if 'reading_scope' in result and result['reading_scope'] not in ('none', *_SCOPES):
+        raise ValueError('invalid reading scope')
+    if 'reading_focus' in result:
+        _check_focus(result['reading_focus'])
+    action = result.get('reading_action')
+    if action is not None:
+        if (not reading or result['route'] != 'personal' or result.get('chart_request') != 'self'
+                or action not in _ACTIONS or 'reading_focus' not in result):
+            raise ValueError('unexpected reading action')
+
+
+def _check_focus(focus):
+    if (not isinstance(focus, list) or len(focus) > len(_READING_FOCUSES)
+            or not all(isinstance(item, str) and item in _READING_FOCUSES for item in focus)):
+        raise ValueError('invalid reading arguments')
+
+
 def route(message):
+    # Only the validated call is authoritative. Never publish its accompanying prose.
     calls = message['tool_calls']
-    if (not isinstance(calls, list) or len(calls) != 1 or message.get('content') not in (None, '')
+    if (not isinstance(calls, list) or len(calls) != 1
+            or (message.get('content') is not None and not isinstance(message['content'], str))
             or message.get('refusal')):
         raise ValueError('expected a single routing call')
     call = calls[0]
@@ -52,9 +112,7 @@ def route(message):
     if not isinstance(args, dict) or args.keys() != _FIELDS.keys() or args['reading_action'] not in _ACTIONS:
         raise ValueError('invalid reading arguments')
     focus = args['reading_focus']
-    if (not isinstance(focus, list) or len(focus) > len(_READING_FOCUSES)
-            or not all(isinstance(item, str) and item in _READING_FOCUSES for item in focus)):
-        raise ValueError('invalid reading focus')
+    _check_focus(focus)
     return dict(route='personal', chart_request='self', reading_action=args['reading_action'],
                 reading_focus=list(dict.fromkeys(focus)))
 

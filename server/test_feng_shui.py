@@ -79,6 +79,39 @@ class FengShuiTests(unittest.TestCase):
         self.assertEqual([r['purpose'] for r in meter['calls']], ['answer'])
         self.assertEqual(meter['total_tokens'], 15)
 
+    def test_seating_concern_and_practical_request(self):
+        answer = '先看座位和门的相对位置。'
+        with patch.object(advisory, 'model_json', return_value={'detail':answer, 'source_ids':[]}) as model:
+            reply = self.send('最近换工位后老不顺，是座位犯冲吗？')['message']
+            self.assertEqual(reply['detail'], answer)
+            self.assertEqual([c.args[2] for c in model.call_args_list], ['answer'])
+        for q in ('最近换工位后老不顺，座位怎么调才不反光？', '翻译“是座位犯冲吗”',
+                  '我同事问是不是座位犯冲，怎么回复他？'):
+            self.assertFalse(feng_shui.select(q, app=True), q)
+
+    def test_location_report_can_answer_an_active_layout_question(self):
+        report = '我换了个工位，坐下背后就是走廊。'
+        def answer(system, data, purpose):
+            if purpose == 'routing':
+                return {'route':'feng_shui'}
+            return {'detail':'座位后面有走动。'} if 'rules' in data else {'answer':'新位置坐着习惯吗？'}
+        with patch.object(advisory, 'model_json', side_effect=answer):
+            self.assertEqual(self.send(report)['message']['answer_mode'], 'renli')
+            self.assertEqual(self.send('工位这样背对过道，是不是不太好？', 'concern')['message']['answer_mode'], 'tianji')
+            self.assertEqual(self.send(report, 'details')['message']['answer_mode'], 'tianji')
+
+    def test_direction_followup_only_continues_a_layout(self):
+        question = '那我往哪边挪会好些？'
+        self.assertFalse(feng_shui.select(question, app=True))
+        with patch.object(advisory, 'model_json', return_value={'detail':'座位背后宜有靠。'}) as model:
+            self.send('换工位后总受打扰，背后是过道。帮我看看风水。')
+            reply = self.send(question, 'direction')['message']
+            self.assertEqual(reply['answer_mode'], 'tianji')
+            self.assertEqual([c.args[2] for c in model.call_args_list], ['answer', 'answer'])
+        self.assertTrue(feng_shui.select('书桌应该朝哪个方向摆？', READING, app=True))
+        for q in ('那我往哪边挪才不反光？', '只看采光，往哪边挪？', '把“往哪边挪”翻译成英语'):
+            self.assertFalse(feng_shui.select(q, READING, app=True), q)
+
     def test_implicit_routing_and_photo_follow_up(self):
         with patch.object(advisory, 'model_json', side_effect=[
                 {'route':'feng_shui'}, READING, READING]) as model:

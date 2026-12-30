@@ -11,6 +11,9 @@ LOCAL_ZONE = timezone(timedelta(hours=8))
 PLACE = {'year': '年', 'month': '月', 'day': '日', 'hour': '时'}
 ATTEMPT_STATUS = {'running': '处理中', 'completed': '已完成', 'failed': '失败',
                   'disconnected': '客户端断开', 'interrupted': '处理中断'}
+CALL_PURPOSE = {'routing': '意图识别', 'answer': '回答', 'summary': '摘要'}
+CALL_ISSUE = {'invalid_format': '输出格式错误', 'invalid_tool_call': '工具参数异常',
+              'truncated': '输出被截断', 'refusal': '模型拒答或内容拦截'}
 CSS = """
 :root{color-scheme:light;--ink:#1c302d;--gray:#60726f;--line:#e2e9e6;--jade:#106650;--tint:#e8f4ee}
 *{box-sizing:border-box}
@@ -129,8 +132,10 @@ dt{font-size:12px;color:var(--gray);margin-bottom:3px}
 dd time{white-space:normal;font-size:inherit}
 .chart{display:flex;gap:6px 17px;flex-wrap:wrap}
 .chart strong{font-weight:550}
-.tablewrap{overflow:auto}
-.tablewrap table{min-width:580px}
+.model-call{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:3px 12px;padding-top:9px;margin-top:9px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.model-call strong{font-weight:550}
+.model-call small{display:block;font-size:inherit;color:#a13020}
+.model-call span{color:var(--gray)}
 .signin{max-width:410px;margin:9vh auto 0;padding:30px}
 .signin h1{font-size:23px}
 .hint{margin:8px 0 22px}
@@ -175,6 +180,7 @@ dd time{white-space:normal;font-size:inherit}
  .message{margin-top:16px;font-size:15px}.message.user{background:#edf6f1;border-radius:10px;padding:12px 14px}
  .message .mobile{margin-bottom:5px;color:var(--jade);font-weight:600}.trace{margin-top:15px}
  dl{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.metadata,.attempt{padding:12px}
+ .model-call{grid-template-columns:1fr}
  .signin{margin:6vh 14px;padding:22px}.logins td{font-size:13px}
 }
 @media(max-width:380px){.avatar,.zone svg,.users .photo svg{display:none}.stats{font-size:12px}}
@@ -283,14 +289,26 @@ def usage_info(usage):
     calls = usage.get('calls')
     if isinstance(calls, list) and calls:
         rows = []
-        for call in calls:
-            if isinstance(call, dict):
-                rows.append('<tr>' + ''.join('<td>' + html(call.get(k)) + '</td>' for k in (
-                    'purpose', 'model', 'prompt_tokens', 'completion_tokens', 'total_tokens')) + '</tr>')
+        expanded = ''
+        for number, call in enumerate(calls, 1):
+            if not isinstance(call, dict):
+                continue
+            purpose = call.get('purpose')
+            label = html(CALL_PURPOSE.get(purpose, purpose))
+            issue = CALL_ISSUE.get(call.get('issue'))
+            retry = call.get('format_retry') is True
+            if issue or retry:
+                expanded = ' open'
+            if retry:
+                label += ' · 自动重试'
+            if issue:
+                label += f'<small>{issue}</small>'
+            tokens = ' · '.join(name + ' ' + html(call.get(key)) for name, key in (
+                ('输入', 'prompt_tokens'), ('输出', 'completion_tokens'), ('合计', 'total_tokens')))
+            rows.append(f'<div class="model-call"><strong>第 {number} 次 · {label}</strong>'
+                        f'<span>{html(call.get("model"))}</span><span>{tokens} token</span></div>')
         if rows:
-            result.extend(('<details><summary>模型调用明细</summary><div class="tablewrap"><table>',
-                           '<thead><tr><th>用途</th><th>模型</th><th>输入 token</th><th>输出 token</th><th>总 token</th></tr></thead>',
-                           '<tbody>', ''.join(rows), '</tbody></table></div></details>'))
+            result.extend((f'<details{expanded}><summary>模型调用明细</summary>', ''.join(rows), '</details>'))
     return ''.join(result)
 
 

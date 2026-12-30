@@ -80,7 +80,30 @@ BIRTH_DATE = re.compile(
     r'([0-9一二三四五六七八九十正冬腊]{1,2})\s*月\s*([0-9初一二三四五六七八九十廿]{1,3})\s*[日号]')
 
 
+_OUTLOOK = re.compile(r'运[势气程]|财运|事业运|感情运|工作运|桃花运|年运|月运|流[年月日时]|大运')
+_RELATIVE_DAY = re.compile(r'[今明昨前后][天日]')
+_OUTLOOK_PERIOD = re.compile(
+    r'新的一?[岁年]|这(?:一?年|阵子?|段时间)|最近|近期|近来|流[年月]|大运|(?:未来|接下来).{0,6}[年月]')
+
+
+def outlook_period(text):
+    """Keep the requested period separate from a dated event in the preamble."""
+    parts = re.split(r'[，,。！？!?；;\n]+', text, maxsplit=1)
+    if len(parts) == 2:
+        lead, task = parts
+        # Only drop a narrated event. Clock qualifiers and conjunctions
+        # can also follow a date when the user is comparing several days.
+        event = re.search(r'生日|面试|出差|搬家|入职|[了没被]|刚刚?|遇到|发生', lead)
+        if (event and (_DATE.search(lead) or _RELATIVE_DAY.search(lead))
+                and not _OUTLOOK.search(lead) and _OUTLOOK.search(task)
+                and (_YEAR_WORD.search(task) or _MONTH_WORD.search(task) or _OUTLOOK_PERIOD.search(task)
+                     or _RELATIVE_DAY.search(task) or _DATE.search(task))):
+            return task
+    return text
+
+
 def period_text(text):
+    text = outlook_period(text)
     if re.search(r'生辰|出生|生人|生日|生于|生的|八字|8字|命盘',text):
         return BIRTH_DATE.sub('',text)
     return text

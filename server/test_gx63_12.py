@@ -60,6 +60,73 @@ class ReadingToolTests(unittest.TestCase):
             self.assertEqual(self.classify(), route)
             self.assertEqual(self.remote.call_args.args[2]['response_format'], {'type': 'json_object'})
 
+    def test_call_with_comment_is_not_a_second_answer(self):
+        args = dict(reading_action='continue', reading_focus=['year'])
+        for comment in (' ', '我来看看。'):
+            with self.subTest(comment=comment), streaming.request_scope(None), usage_meter.capture_usage() as meter:
+                self.remote.return_value = completion(comment, [call(args)])
+                self.assertEqual(self.classify(), dict(route='personal', chart_request='self', **args))
+                self.assertEqual(len(meter.calls), 1)
+                self.assertNotIn('issue', meter.calls[0])
+
+    def test_bad_tool_reclassified_once_with_original_context(self):
+        wrong = completion('不要发给用户', [call(dict(reading_action='continue', reading_focus='year'))])
+        route = dict(route='personal', chart_request='self', reading_action='continue', reading_focus=['year'])
+        self.remote.side_effect = [wrong, completion(json.dumps(route))]
+        with streaming.request_scope(None), usage_meter.capture_usage() as meter:
+            self.assertEqual(self.classify(), route)
+        first, second = [x.args[2] for x in self.remote.call_args_list]
+        self.assertEqual(first['messages'][1], second['messages'][1])
+        self.assertNotIn('不要发给用户', str(second) + str(meter.summary()))
+        self.assertNotIn('tools', second)
+        schema = second['response_format']['json_schema']
+        self.assertTrue(schema['strict'])
+        self.assertIn('reading_action', schema['schema']['properties'])
+        self.assertEqual(meter.calls[0]['issue'], 'invalid_tool_call')
+        self.assertTrue(meter.calls[1]['format_retry'])
+
+    def test_refusal_or_cut_off_even_with_valid_call_is_terminal(self):
+        args = dict(reading_action='new', reading_focus=['day'])
+        for reason in ('refusal', 'content_filter', 'length'):
+            raw = completion(calls=[call(args)])
+            if reason == 'refusal':
+                raw['choices'][0]['message']['refusal'] = 'private'
+            else:
+                raw['choices'][0]['finish_reason'] = reason
+            with self.subTest(reason=reason), streaming.request_scope(None), usage_meter.capture_usage() as meter:
+                self.remote.return_value = raw
+                with self.assertRaises(storage.Fault) as exc:
+                    self.classify()
+                self.assertEqual(exc.exception.code, 'model_response')
+                self.assertEqual([c['issue'] for c in meter.calls],
+                                 ['truncated' if reason == 'length' else 'refusal'])
+                self.assertNotIn('private', str(meter.summary()))
+        self.assertEqual(self.remote.call_count, 3)
+
+    def test_ill_typed_subject_or_focus_does_not_default_to_personal_reading(self):
+        self.payload['question'] = '我父亲今年运势如何？'
+        fixed = {'route':'chat', 'chart_request':'other'}
+        for invalid in ({'chart_request':['other']}, {'reading_focus':'year'},
+                        {'reading_focus':[{}]}, {'reading_scope':['today']}):
+            with self.subTest(invalid=invalid), streaming.request_scope(None), usage_meter.capture_usage() as meter:
+                self.remote.side_effect = [completion(json.dumps(dict(route='personal', **invalid))),
+                                           completion(json.dumps(fixed))]
+                self.assertEqual(self.classify(), fixed)
+                self.assertEqual([c.get('issue') for c in meter.calls], ['invalid_format', None])
+
+    def test_photo_intent_repair_stays_text_only_and_never_offers_a_chart(self):
+        self.remote.side_effect = [completion('我看看照片'), completion('{"route":"image"}')]
+        with streaming.request_scope(None):
+            streaming.begin_photo()
+            payload = {'question':'看看这个房间', 'recent':[]}
+            self.assertEqual(advisory.model_json('附图分类', payload, 'routing'), {'route':'image'})
+        first, repair = [x.args[2] for x in self.remote.call_args_list]
+        self.assertNotIn('tools', repair)
+        self.assertEqual(first['messages'][-1], repair['messages'][-1])
+        schema = repair['response_format']['json_schema']['schema']
+        self.assertEqual(schema['required'], ['route'])
+        self.assertCountEqual(schema['properties']['route']['enum'], ['image', 'feng_shui'])
+
     def test_focus_count_matches_schema(self):
         with streaming.request_scope(None):
             self.remote.return_value = completion(calls=[call(dict(reading_action='continue', reading_focus=[]))])
@@ -117,4 +184,5 @@ class ReadingToolTests(unittest.TestCase):
                 with self.assertRaises(storage.Fault) as error:
                     self.classify()
                 self.assertEqual(error.exception.code, 'model_response')
-        self.assertEqual(self.remote.call_count, len(cases))
+        # The second request does not offer a tool. Repeated calls still fail closed.
+        self.assertEqual(self.remote.call_count, 2 * len(cases))

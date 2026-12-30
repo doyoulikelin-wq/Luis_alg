@@ -8,7 +8,7 @@ import chart_questions
 import reading_context
 import shape_context
 import shape_knowledge
-from advisory_context import instant
+from advisory_context import instant, outlook_period
 from almanac import DAYS
 from dao_feedback import _count
 from luck_periods import BRANCHES, shift_months
@@ -74,7 +74,7 @@ _INTERPRET = re.compile(
     rf'(?:(?:{_READ_VERB})?(?:为什么|为啥|怎么|为何)说?|{_READ_VERB})'
     rf'(?:我?的?(?:整体|个人)?(?:{_LUCK_REMARK.pattern}|运势[啊呀]+)|'
     r'(?:我?的?(?:命盘|八字)|原因|是?怎么回事|为什么(?:会这样)?)?' + OUTLOOK + r')')
-_OTHER_SUBJECT = re.compile(r'(?:朋友|同事|同学|他|她|别人|孩子|老婆|老公|对象|父母|爸爸|妈妈|儿子|女儿)(?:本人)?的?')
+_OTHER_SUBJECT = re.compile(r'(?:朋友|同事|同学|他|她|别人|孩子|老婆|老公|丈夫|妻子|对象|父母|爸爸|妈妈|父亲|母亲|儿子|女儿)(?:本人)?的?')
 _OUTLOOK_MENTION = re.compile(
     rf'(?:(?:{_OTHER_SUBJECT.pattern}|有人|听|据)(?:还|也|都|就)?(?:[跟对给]我)?说|怪|归因于|难道).*运势'
     rf'|说.*运势.*的{_OTHER_SUBJECT.pattern}|运势(?:[啊呀]+$|.*这句?话)')
@@ -82,7 +82,7 @@ OTHER_PERSON = re.compile(
     _OTHER_SUBJECT.pattern + r'(?:问|明天|明日|今天|后天|运势|财运|八字|盘|命盘|日柱)')
 _EXCLUDE = re.compile(
     r'翻译|字幕|改写|润色|代写|造句|台词|对戏|角色扮演|转述|原话|回忆|还记得|想聊聊|只想吐槽|'
-    r'出生|生于|生人|生日|填[写入]|后天八卦|先天.{0,6}后天|一般怎么|通用算法|'
+    r'填[写入]|后天八卦|先天.{0,6}后天|一般怎么|通用算法|'
     r'(?:不要|不用|先不|不想|别|不必)(?:再)?(?:帮我|给我)?(?:算|看|排|查|分析|解读|谈|说)|'
     r'榜|喜用|用神|几分|评分|分数|十二时辰|每个时辰|各个时辰')
 _QUOTES = re.compile(r'“[^”]*”|「[^」]*」|‘[^’]*’|"[^"]*"|《[^》]*》')
@@ -206,6 +206,7 @@ def asks_luck(text, *, other=False):
 
 def day_request(text, *, classified=False):
     """Keep a feeling out of both day lookups unless the user asks to interpret it."""
+    text = outlook_period(text)
     if '运势' not in text and '运气' not in text:
         return text
     # Only set aside incidental mentions. Keep the original date parser for
@@ -242,7 +243,7 @@ def _resolve(text, clock, prior, classified=False):
         clock = clock.astimezone(ZoneInfo('Asia/Shanghai'))
     original = text
     text = day_request(text, classified=classified)
-    if not text:
+    if not text or re.search(r'出生|生于|生人|生日', text):
         return None
     recheck = bool(_RECHECK.search(text))
     short = _FOLLOW.fullmatch(_without_dates(text))

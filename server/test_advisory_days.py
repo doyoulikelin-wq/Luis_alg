@@ -104,7 +104,7 @@ class RequestedDays(unittest.TestCase):
         card = dict(observed_at='2026-12-20T17:00:00+08:00', timezone='Asia/Shanghai',
                     day='戊辰', score=90, suitable=['散步'], avoid=['熬夜'])
         for q in ('明后天的运势', '12月21日、22日的财运', '2026-12-21到2026-12-22的运势',
-                  '2026年12月21、22号的事业运', '明天和后天的运势'):
+                  '2026年12月21、22号的事业运', '明天和后天的运势', '12月21日，12月22日的运势'):
             with self.subTest(q=q):
                 answer = self.ask(q, daily_fortune=card)
                 self.assertIn('2026-12-21 己巳日', answer)
@@ -121,6 +121,21 @@ class RequestedDays(unittest.TestCase):
                 for key in ('daily_fortune', 'observation', 'unavailable_periods'):
                     self.assertNotIn(key, payload)
                     self.assertNotIn(key, facts)
+
+    def test_comparisons_keep_every_date(self):
+        clock = CalendarClock.now(ZoneInfo('Asia/Shanghai'))
+        for q, days in (('明天上午，后天下午，哪天运势更好？', [21, 22]),
+                        ('明天、后天，和大后天的运势如何？', [21, 22, 23])):
+            with self.subTest(q=q):
+                result = advisory_days.resolve(q, [], clock)
+                self.assertEqual([date.day for date in result.dates], days)
+
+    def test_dated_event_is_not_an_extra_requested_day(self):
+        for q in ('今天是我生日，明天的运势如何？', '昨天面试，明天事业运怎么样？'):
+            with self.subTest(q=q):
+                self.ask(q)
+                day = self.payloads[-1]['chart_reading']['periods']['day']
+                self.assertEqual(day['requested_period'], '2026-12-21')
 
     def test_accessories_accompany_the_requested_days_only_when_wanted(self):
         answer = self.ask('明后天运势如何，分别佩戴什么五行饰品？')

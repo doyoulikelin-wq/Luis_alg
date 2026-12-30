@@ -68,6 +68,120 @@ class ReadingDecisions(unittest.TestCase):
                 self.prior['gap'] += 1
         return modes[-1], result
 
+    def test_health_update_and_request_for_a_reading_are_separate(self):
+        self.assertEqual(self.turn('感冒有两天了', tool('new'))[0], 'renli')
+        self.history[-1]['content'] = '我在听。'
+        for q in ('喉咙痛鼻塞', '嗓子疼，还有点咳嗽。', '鼻塞怎么办？'):
+            with self.subTest(q=q):
+                self.assertEqual(self.turn(q, tool('new'), live=False)[0], 'renli')
+                self.assertIsNone(self.current)
+                self.assertNotIn('saved_profile', self.writer)
+                self.assertNotIn('chart_reading', self.writer)
+        self.assertEqual(self.turn('嗓子疼，另外想看看我的运势', tool('new', 'year'))[0], 'tianji')
+        self.assertIn('year', self.current['verified'])
+
+    def test_life_events_can_prompt_a_reading_or_continue_one(self):
+        for q in ('最近总碰壁，是这阵子的运吗', '昨天摔了一跤，是这阵子的运吗？'):
+            with self.subTest(q=q):
+                self.assertEqual(self.turn(q, tool('new'), live=False)[0], 'tianji')
+                self.assertIsNotNone(self.routing)
+                self.assertEqual(self.current['verified'], ['luck', 'year'])
+                self.assertEqual(self.writer['question'], q)
+        q = '我被裁了，现在是换工作的好时机吗'
+        self.assertEqual(self.turn(q, CHAT, live=False)[0], 'renli')
+        self.assertEqual(self.turn(q, tool('new', 'year'))[0], 'tianji')
+        self.assertEqual(self.turn('那我工作上又碰壁了，也跟刚才说的有关吗', tool('continue'))[0], 'tianji')
+        self.assertEqual(self.writer['prior_reading']['question'], q)
+
+    def test_incident_is_not_consent_to_read_my_chart(self):
+        for q in ('我同事最近总碰壁，是这阵子的运吗', '最近我朋友总碰壁，是这阵子的运势吗',
+                  '最近总碰壁，先不算了，只想吐槽一下',
+                  '最近总碰壁，只讲现实做法', '翻译“最近碰壁，是这阵子的运吗”'):
+            with self.subTest(q=q):
+                self.turn(q, tool('new'), live=False)
+                self.assertIsNone(self.current)
+                self.assertNotIn('saved_profile', self.writer)
+
+    def test_luck_question_does_not_change_the_speaker_or_cancel_a_request_to_listen(self):
+        for q in ('我丈夫最近老丢东西，是最近运气不好吗？', '我父亲最近老摔跤，是最近运势不好吗？',
+                  '小明最近老丢东西，是最近运气不好吗？', '我只想吐槽，最近总倒霉，是最近运气不好吗？'):
+            for route in (CHAT, tool('new')):
+                with self.subTest(q=q, route=route):
+                    self.assertEqual(self.turn(q, route, live=False)[0], 'renli')
+                    self.assertIsNone(self.current)
+                    self.assertNotIn('chart_reading', self.writer)
+                    self.assertNotIn('saved_profile', self.writer)
+        for q in ('我最近老丢东西，是我最近运气不好吗？', '我最近总碰壁，是这阵子的运吗？', '最近总碰壁，帮我看看我的运势'):
+            self.assertEqual(self.turn(q, CHAT, live=False)[0], 'tianji')
+            self.assertEqual(self.current['verified'], ['luck', 'year'])
+        self.assertEqual(self.turn('我最近老丢东西，是最近运气不好吗？', tool('new'))[0], 'tianji')
+        self.assertEqual(self.current['verified'], ['luck', 'year'])
+
+    def test_chart_owner_is_not_every_participant_in_an_event(self):
+        proposal = dict(tool('new'), reading_focus=['luck', 'year'])
+        for q in ('帮我看看我父亲的八字', '我丈夫的命盘怎么看？',
+                  '最近我父亲老摔跤，是最近运势不好吗？', '我丈夫老丢东西，是最近运气不好吗？'):
+            with self.subTest(q=q):
+                self.turn(q, proposal, live=False)
+                self.assertFalse(self.routing.get('reading_tools'))
+                self.assertIsNone(self.current)
+                self.assertNotIn('saved_profile', self.writer)
+                self.assertNotIn('chart_reading', self.writer)
+        for q in ('我最近一直被老板骂，是最近运势不好吗？', '我最近老跟同事吵架，是最近运气不好吗？',
+                  '我最近总和父亲起争执，是这阵子的运吗？'):
+            with self.subTest(q=q):
+                self.assertEqual(self.turn(q, proposal, live=False)[0], 'tianji')
+                self.assertEqual(self.current['verified'], ['luck', 'year'])
+
+    def test_explicit_owner_outweighs_who_experienced_the_event(self):
+        for q in ('我同事总加班，帮我看看我的大运', '我朋友离婚了，我的命盘有晚婚迹象吗？'):
+            with self.subTest(q=q):
+                self.assertEqual(self.turn(q, tool('new'), live=False)[0], 'tianji')
+                self.assertIn('chart_reading', self.writer)
+        for q in ('我朋友让我问，我的命盘怎么样？', '我同事总加班，想看看他的大运'):
+            with self.subTest(q=q):
+                self.turn(q, tool('new'), live=False)
+                self.assertNotIn('chart_reading', self.writer)
+                self.assertNotIn('saved_profile', self.writer)
+        for route in (CHAT, tool('new')):
+            for q in ('我最近发现我爸老摔跤，是最近运势不好吗？', '我最近发现他总丢东西，是最近运气不好吗？',
+                      '最近我看到我母亲又丢了东西，是最近运气不好吗？'):
+                with self.subTest(q=q, route=route):
+                    self.assertEqual(self.turn(q, route, live=False)[0], 'renli')
+                    self.assertIsNone(self.current)
+                    self.assertNotIn('saved_profile', self.writer)
+            for q in ('我父亲病了，是我最近运气不好吗？', '最近老公被裁了，是我最近运气不好吗？',
+                      '我最近发现他总丢东西，是我最近运气不好吗？'):
+                with self.subTest(q=q, route=route):
+                    self.assertEqual(self.turn(q, route, live=False)[0], 'tianji')
+                    self.assertEqual(self.current['verified'], ['luck', 'year'])
+
+    def test_exclamation_and_question_after_a_mishap(self):
+        self.turn(WORK)
+        for q in ('今天公交又没赶上，真倒霉。', '投的简历又没回音，太失落了！'):
+            with self.subTest(q=q):
+                self.assertEqual(self.turn(q, tool('new', 'day'), live=False)[0], 'renli')
+                self.assertIsNone(self.current)
+                self.assertNotIn('chart_reading', self.writer)
+        self.assertEqual(self.turn('怎么最近老赶不上，真是运气不好吗', tool('new', 'year'), live=False)[0], 'tianji')
+        self.assertEqual(self.turn('按刚才算的看，是这个原因吗', tool('continue'))[0], 'tianji')
+        self.assertEqual(self.writer['prior_reading']['question'], WORK)
+
+    def test_background_date_and_requested_period(self):
+        self.assertEqual(self.turn('今天生日，连条祝福都没收到，有点失落。',
+                                   dict(tool('new'), reading_focus=[]), live=False)[0], 'renli')
+        self.assertIsNone(self.current)
+        self.assertNotIn('saved_profile', self.writer)
+        for q, proposed, expected in (
+                ('今天是我生日，新的一岁我的运势会怎样？', ['luck', 'year'], ['luck', 'year']),
+                ('昨天被裁了，下个月的事业运怎么样？', ['month'], ['month']),
+                ('12月1日面试没过，明年运势怎么样？', ['year'], ['year']),
+                ('今天是我生日，今天运势怎么样？', ['luck', 'year'], ['day'])):
+            with self.subTest(q=q):
+                self.assertEqual(self.turn(q, dict(tool('new'), reading_focus=proposed), live=False)[0], 'tianji')
+                self.assertEqual(self.current['verified'], expected)
+                self.assertEqual(self.writer['question'], q)
+
     def test_current_outlook_and_concrete_followup(self):
         q = OUTLOOK
         mode, first = self.turn(q, tool('new'))

@@ -75,3 +75,19 @@ def record_usage(call, usage):
                 value = details.get(field)
                 if type(value) is int and value >= 0:
                     call[field] = value
+
+
+def record_issue(call, issue, finish_reason=None):
+    """Keep only known diagnostic labels. Never store upstream text."""
+    if call is None:
+        return
+    if issue in ('invalid_format', 'invalid_tool_call', 'truncated', 'refusal'):
+        call['issue'] = issue
+    if finish_reason in ('stop', 'tool_calls', 'content_filter', 'length', 'function_call',
+                         'insufficient_system_resource'):
+        call['finish_reason'] = finish_reason
+
+
+def last_call():
+    meter = _current.get()
+    return meter.calls[-1] if meter and meter.calls else None

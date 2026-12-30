@@ -10,6 +10,7 @@ import feng_shui
 import position_verifier
 import reading_context
 import shape_knowledge
+import usage_meter
 from advisory_citations import CitedProse, quotation_to_verify, quote_options
 from advisory_prompts import (GREETING, PERSONA, RENLI, RENLI_CHAT, PROFESSIONAL, READING_LEAD, READING_STYLE,
                               JSON_REPLY, TEXT_REPLY, _LANGUAGE_DELIVERY)
@@ -596,6 +597,8 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
         try:
             result = model_json(system + JSON_REPLY + language_rule, data, 'answer')
         except Fault as error:
+            if getattr(error, 'model_issue', None) in ('refusal', 'truncated'):
+                raise
             if not isinstance(error,EmptyModelAnswer) and not (
                     error.code == 'model_response' and data.get('chart_reading',{}).get('status') == 'ready'):
                 raise
@@ -608,8 +611,10 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
         if isinstance(message, str):
             message = plain_text(message)
         if not isinstance(message,str) or not message.strip() or not isinstance(ids,list):
+            usage_meter.record_issue(usage_meter.last_call(), 'invalid_format', 'stop')
             raise Fault(502,'model_response','模型答复不完整，请重试。')
         if sources and any(not isinstance(i,str) or i not in sources for i in ids):
+            usage_meter.record_issue(usage_meter.last_call(), 'invalid_format', 'stop')
             raise Fault(502,'model_response','模型返回的依据无法核对，请重试。')
         if require_source and not ids:
             return missing_basis,[]
@@ -630,20 +635,20 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
             ids = []
         else:
             # Only IDs validated against this turn can authorize a quotation.
-            class InvalidSourceHeader(Exception):
-                pass
-
             header = ''
             ids = None
             prose = None
             cleaner = None
             def receive(part):
                 nonlocal header, ids, prose, cleaner
+                # Ignore rejected prose while the stream supplies its finish reason and usage.
+                if header is None:
+                    return
                 if ids is None:
                     header += part
                     if '\n' not in header:
                         if len(header) > 768:
-                            raise InvalidSourceHeader()
+                            header = None
                         return
                     line,part = header.split('\n',1)
                     try:
@@ -651,7 +656,8 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
                     except ValueError:
                         parsed = None
                     if not isinstance(parsed,list) or not all(isinstance(i,str) and i in sources for i in parsed):
-                        raise InvalidSourceHeader()
+                        header = None
+                        return
                     ids = parsed
                     prose = CitedProse(sources, ids, options, on_delta, data['question'], checks=checks)
                     cleaner = PlainStream(prose.feed)
@@ -663,15 +669,19 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
             # correct it without replaying any text already shown in the app.
             for attempt in range(2):
                 header = ''
+                previous = usage_meter.last_call()
                 try:
                     model_text(system + format_rule, data, 'answer', receive)
-                    if ids is None:
-                        raise InvalidSourceHeader()
+                finally:
+                    call = usage_meter.last_call()
+                    if attempt and call is not None and call is not previous:
+                        call['format_retry'] = True
+                if ids is not None:
                     break
-                except InvalidSourceHeader:
-                    if attempt:
-                        raise Fault(502,'model_response','模型返回的依据无法核对，请重试。') from None
-                    format_rule += ' 上次首行未通过核对，请从上面清单原样选键，第一行只输出其 JSON 数组。'
+                usage_meter.record_issue(call, 'invalid_format', 'stop')
+                if attempt:
+                    raise Fault(502,'model_response','模型返回的依据无法核对，请重试。')
+                format_rule += ' 上次首行未通过核对，请从上面清单原样选键，第一行只输出其 JSON 数组。'
             if require_source and not ids:
                 on_delta(missing_basis)
                 return missing_basis,[]

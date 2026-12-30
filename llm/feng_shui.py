@@ -41,6 +41,10 @@ _AMBIGUOUS = re.compile(
     r'(?:学习?|研究)风水|风水的?(?:师|摆件|书(?!房|桌)|课|视频|街)|收费|多少钱|报价')
 _OBJECT = r'(?:床[头尾位]?|沙发|书桌|办公桌|工位|炉灶|灶台|镜子|鱼缸|玄关|入户门|大门|房门|卧室门|卫生间门)'
 _OBJECT_MATCH = re.compile(_OBJECT)
+PLACEMENT_REPORT = re.compile(
+    rf'(?:我?(?:刚|最近)?(?:换|搬|挪)(?:了|到)?(?:一?个)?新?{_OBJECT}[，,。])?'
+    rf'(?:我|坐下|{_OBJECT})?(?:背后|身后|后面|前面|旁边|左边|右边)(?:就)?是'
+    r'(?:一[条扇面个])?(?:过道|走廊|门|窗户?|墙|楼梯|电梯)[。！!]*')
 _ROOM = r'(?:房子|房屋|住宅|户型|家居|客厅|厨房|卧室|房间|办公室)'
 _PLACEMENT = r'(?:朝向|坐向|方位|布局)'
 _METHOD = re.compile(r'请?(?:从|按)风水(?:上|角度)?(?:来|再)?(?:看|讲|说)')
@@ -54,6 +58,8 @@ _CONVERSATION = re.compile(
     r'|(?:怎么|如何|帮我|替我)(?:给.{1,4})?(?:回(?!事)|说服|安慰|劝|跟.{1,5}沟通)|发朋友圈')
 _PRACTICAL = re.compile(r'普通(?:家装|装修)|节?省空间|好打扫|方便通行|挡路|留.{0,4}(?:过道|走道)|晒醒|反光|眩光|隔音|减噪|太亮|会晒')
 _CHANGE = re.compile(
+    rf'那?我?(?:{_OBJECT}|座位)?(?:应该|该|要)?(?:往|朝|向)哪(?:边|里|个方向|个方位)(?:挪|移|摆|放)'
+    r'(?:会|比较|更)?(?:好|合适)?(?:一?[些点]|呢|吗)?|'
     r'那?(?:一定|必须|需要|有必要|应该|要不要|要)?(?:得|要)?(?:摆|挂|放|装|加|拆|挪|移)'
     r'(?:个|一[个面道])?(?:屏风|帘子?|镜子?|床|书桌|鱼缸)(?:吗|么|呢)?')
 # Prefer the complete relation, so the remaining text is the purpose of the question.
@@ -226,6 +232,8 @@ def select(question, previous=None, *, photo=False, app=False):
     if (len(clauses) > 1 and re.fullmatch(r'(?:从|按)?风水(?:上|角度)?(?:看)?(?:一定|真的|会)?(?:漏财|破财|有忌讳)吗', clauses[-2].strip()) and
             _CHANGE.fullmatch(last)):
         return True
+    if re.fullmatch(rf'(?:是|是不是|会不会是)?(?:我的?|这个|这张)?(?:{_OBJECT}|座位)犯[冲煞](?:吗|么|呢)?', last):
+        return True
     layout = _LAYOUT.search(last)
     # A reported topic or a room used as background needs the normal intent pass.
     if _TOPIC.search(last):
@@ -262,7 +270,7 @@ def spatial_question(question):
 
 SPACE_GUIDE = (
     '按本轮希望解决的问题判断。明确想按传统观念判断布局、方位、宜忌或承接上一轮风水分析才选风水。'
-    '提及风水、引用别人的看法、倾诉或代写回复都不表示想分析。普通装修、摆放、隐私、采光和动线按实际需求答。'
+    '仅描述周围环境时选 chat。前文在看风水，这轮补充方位或位置时继续 feng_shui。提及风水、引用别人的看法、倾诉或代写回复都不表示想分析。普通装修、摆放、隐私、采光和动线按实际需求答。'
     '没有要求传统判断时，读字、看配色、描述图片也不选风水。'
 )
 
