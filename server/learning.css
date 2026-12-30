@@ -99,6 +99,7 @@ nav button { scroll-margin-top:240px; font-size:16px; min-height:42px; padding:7
 .labels { color:var(--muted); font-size:13px; padding-top:0 }
 .axis { border:0; width:100%; font-size:14px; min-height:54px; font-weight:500; line-height:1.35 }
 .axis + .axis { border-top:1px solid #eef2ee }
+.untested { grid-column:2/-1; text-align:left }
 .axis:enabled:hover { background:#edf5ee }
 .bars,.counts { display:grid; grid-template-rows:repeat(2,18px); align-items:center }
 .counts { font-size:13px; white-space:nowrap; color:var(--muted) }
@@ -116,7 +117,8 @@ meter::-moz-meter-bar { background:var(--color); border-radius:2px }
 .replayNote b { color:var(--jade); font-size:14px }
 .replayNote .row { gap:0 }
 .replayDetails > small { display:block; margin-bottom:8px }
-.scroll { overflow:auto; margin-bottom:10px }
+.panHint { display:block; margin-inline:6px; font-size:12px }
+.scroll { overflow:auto; margin:0 auto 10px }
 #chart svg { display:block; min-width:100%; height:auto; max-height:250px }
 #chart svg:not(.wide) { width:100% }
 .coverage { display:block; margin:0 0 10px }
@@ -467,3 +469,11 @@ legend { margin:0 0 6px; font-size:14px }
 @media (max-width:390px) {
   nav button { padding-inline:2px; font-size:14px }
 }
+
+#variants { margin:0 clamp(10px,2vw,20px); padding-bottom:8px }
+#variants > summary { font-size:16px }
+#variants .groupScore { display:flex; flex-wrap:wrap; gap:2px 8px; font-size:14px; margin-top:3px; font-weight:500 }
+#variants p { margin-bottom:10px }
+#variants summary span:not(.groupScore) { white-space:nowrap }
+.variantCase { display:block; width:100%; text-align:left; margin-top:6px; color:var(--jade) }
+.variantCase .between { gap:2px 8px; color:var(--ink); font-size:13px; margin-bottom:2px }

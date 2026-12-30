@@ -94,23 +94,23 @@ _NUM = r'(?:\d{1,2}|[零〇一二两三四五六七八九十]{1,3})'
 _DIGITS = str.maketrans('零〇一二两三四五六七八九', '001223456789')
 _YEAR = r'[\d零〇一二三四五六七八九]{4}'
 _DAYPART = r'(?:凌晨|清晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜)'
-_CLOCK = re.compile(rf'({_DAYPART})?({_NUM})(?:[点时](半|{_NUM}分?)?|[:：](\d{{2}}))')
+_CLOCK = re.compile(rf'({_DAYPART})?({_NUM})(?:[点时](半|[一三]刻|{_NUM}分?)?|[:：](\d{{2}}))')
 _VALUES = {label: _STEM + _BRANCH for label in (*_FLOW.values(), *_NATAL)}
 _VALUES.update({'日主': _STEM + f'[{chart._ELEMENTS}]?', '时辰': _BRANCH + '时?',
                 '出生年份': _YEAR + '年?', '属相': '[鼠牛虎兔龙蛇马羊猴鸡狗猪]',
                 '出生地': rf'(?!{_DAYPART}|{_BRANCH}时|{_NUM}[年月日点时]|农历|公历)[\u4e00-\u9fff]{{2,8}}',
                 '生日': rf'(?:(?:{_YEAR}年)?{_NUM}月{_NUM}[日号]|\d{{4}}-\d{{2}}-\d{{2}})',
-                '出生时间': rf'{_DAYPART}?{_NUM}(?:[点时](?:半|{_NUM}分?)?|[:：]\d{{2}})',
+                '出生时间': rf'{_DAYPART}?{_NUM}(?:[点时](?:半|[一三]刻|{_NUM}分?)?|[:：]\d{{2}})',
                 '历法': r'公历|阳历|农历|阴历'})
 _VALUES['现居地'] = _VALUES['出生地']
 _CALENDAR = {'公历': '公历', '阳历': '公历', '农历': '农历', '阴历': '农历'}
 _DATED = {kind + '生日': _VALUES['生日'] for kind in _CALENDAR.values()}
 _VALUES.update(_DATED)
 
-_REVIEW = re.compile(r'(?<![不别])(?:核[实查对验]|复[核查]|重[算查]|再[算查])|再确认|确认一下|你确定|确定[吗？?]|对的?吗|有把握|没[说算]错|'
+_REVIEW = re.compile(r'(?<![不别])(?:核[实查对验]|查对|校对|核一?下|再对一遍|对照(?:一?[下遍次]|.{0,5}查)|复[核查]|重[算查]|再[算查])|再确认|确认一下|你确定|确定[吗？?]|对的?吗|有把握|没[说算]错|'
                      r'(?:说|算|看|写|记)(?:得|的)?(?:对|错|反)了?[吗吧？]|不对[吧啊？]|有误|真的.{0,10}吗|'
-                     r'你错了|认错|有依据吗|靠谱吗|是不是错|再检查|查证|再核一|对一?对|没错吧|'
-                     r'(?<![不别])(?:再对|确认)一?下|(?:档案|记录|资料).{0,8}(?:比一?下|(?:一样|一致|相符)吗)|有(?:没有)?出入')
+                     r'(?<![不别])(?:重新|再|复)(?:查|核|验|确认|检查)(?:一[次遍下])?|对不对|抄错没|(?:有没(?:有)?|是否)(?:抄|写|记|看|读)错|你错了|认错|有依据吗|靠谱吗|是不是错|再检查|查证|再核一|对一?对|没错吧|'
+                     r'(?<![不别])(?:对|确认)一?(?:下|次)|(?:请|麻烦|帮我)确认|(?:档案|记录|资料).{0,8}(?:比一?下|(?:一样|一致|相符)吗)|有(?:没有)?出入')
 _DISPUTE = re.compile(r'矛盾|冲突|不一致|两[个种]说法|前后不一|一会儿?.+一会儿?|到底.{0,12}还是|改口|变了说法')
 _RETRACT = re.compile(
     r'(?:^|[，,。！!\n])\s*(?:对不起|抱歉|不好意思|那)?(?:是?我|刚才|刚刚|之前|上次|前面|上一[轮次答]|先前|原来|前答)'
@@ -121,6 +121,7 @@ _CONFIRM = re.compile(r'(?:先|要|需|待|再|得|还没|无法)(?:要)?(?:核�
 _ASK = re.compile(r'请(?:你)?确认|能确认|按哪|哪.{0,4}为准|还是.+[?？]|你指的|你说的是')
 _QUOTE = re.compile(r'“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’')
 _TIME_SHIFT = re.compile(r'昨[天日]|明[天日]|后天|前天|[上下]个?[月周]|[去明后前]年|下一步大运')
+_WEEKDAY = re.compile(r'(?:周|星期|礼拜)([一二三四五六日天])')
 _ADVICE = re.compile(r'(?:我)?(?:建议你?|你)?(不|暂不|先不)?(?:适合|宜|应该|该|建议你?)([^，,。！？!?；;\n]{2,12})[。！!]?')
 
 
@@ -155,8 +156,11 @@ def _facts(raw):
 
 
 _FIELD_NAMES = {**{key: key for key in _VALUES}, **_ALIASES, '出生日期': '生日', '出生城市': '出生地',
-                '出生地点': '出生地', '出生时分': '出生时间', '出生历法': '历法',
-                '现居地': '现居地', '居住地': '现居地', '现住地': '现居地'}
+                '出生地点': '出生地', '出生时分': '出生时间', '出生时刻': '出生时间',
+                '工作地点': '工作城市', '工作城市': '工作城市', '出生历法': '历法',
+                '现居地': '现居地', '居住地': '现居地', '现住地': '现居地',
+                '职业': '当前职业', '当前职业': '当前职业', '现在的职业': '当前职业',
+                '原职业': '原职业', '之前的职业': '原职业', '曾用职业': '原职业'}
 _FIELD_NAMES.update({kind + key: label + '生日' for kind, label in _CALENDAR.items()
                      for key in ('生日', '出生日期')})
 _SUFFIXES = tuple(sorted(_FIELD_NAMES, key=len, reverse=True))
@@ -171,6 +175,11 @@ def _number(text):
 
 def _comparable(label, text):
     """Compare equivalent spellings without replacing the quoted evidence."""
+    if label == '从业年数' and (years := re.fullmatch(rf'({_NUM})年?', text)):
+        return str(_number(years[1]))
+    if label in ('当前职业', '原职业'):
+        # A shortened trade name can describe the same occupation.
+        return text.removesuffix('师') if len(text) >= 3 else text
     if label == '历法':
         return _CALENDAR.get(text, text)
     if label == '出生年份':
@@ -178,10 +187,14 @@ def _comparable(label, text):
     if label.endswith('生日') and (date := re.fullmatch(rf'(?:({_YEAR})年)?({_NUM})月({_NUM})[日号]', text)):
         year, month, day = date.groups()
         return (year.translate(_DIGITS) + '-' if year else '') + f'{_number(month):02}-{_number(day):02}'
+    if label == '记录时间' and (clock := _CLOCK.search(text)):
+        return text[:clock.start()].strip() + _comparable('出生时间', clock[0])
     if label == '出生时间' and (clock := _CLOCK.fullmatch(text)):
         period, hours, minutes, numeric = clock.groups()
         hour = _number(hours)
-        minute = 30 if minutes == '半' else _number((minutes or numeric or '0').removesuffix('分'))
+        minute = {'半': 30, '一刻': 15, '三刻': 45}.get(minutes)
+        if minute is None:
+            minute = _number((minutes or numeric or '0').removesuffix('分'))
         if period in ('下午', '傍晚', '晚上', '夜里', '深夜') and 1 <= hour < 12:
             hour += 12
         elif period == '凌晨' and hour == 12:
@@ -226,6 +239,7 @@ def _group_fields(facts, question):
         else:
             continue
         values = [_normal(label, v) for v in facts.pop(key)]
+        who = _ALIAS.get(who, who)
         if who in ('', '我', '本人', '自己'):
             facts.setdefault(label, []).extend(values)
         else:
@@ -245,11 +259,20 @@ def _group_fields(facts, question):
     return groups
 
 
+def _action_fields(text, facts):
+    # The record key supplies the object of an elliptical verb, e.g. 已选座位 → 选.
+    return {k: k[1] for k in facts if re.fullmatch(r'已[订报选购定约].+', k) and k[1] in text}
+
+
 def _fields(question, facts=()):
-    query = re.sub(r'哪天出生|几月几[日号]', '生日', question)
-    query = re.sub(r'哪[儿里]出生|出生在?哪[儿里]|哪个城市', '出生地', query)
+    query = re.sub(r'出生(?:那|哪)一?年', '出生年份', question)
+    query = re.sub(r'哪天出生|几月几[日号]', '生日', query)
+    query = re.sub(r'哪(?:个城市|儿|里)(?:上班|工作)', '工作城市', query)
+    query = re.sub(r'哪[儿里]出生|出生在?哪[儿里]|哪个城市(?=出生)', '出生地', query)
     query = re.sub(r'几点(?:几分)?出生|出生.{0,8}几点', '出生时间', query)
     query = re.sub(r'(?:现在|目前)住|住哪', '现居地', query)
+    if '出生时间' in facts and _CLOCK.search(query) and re.search(r'档案|记录|出生|生于', query):
+        query += '出生时间'
     if '现居地' in facts and '住址' not in facts:
         query = query.replace('住址', '现居地')
     query = re.sub(r'哪一?天|(?<!出生)日期', '生日', query)
@@ -260,9 +283,60 @@ def _fields(question, facts=()):
     elif '生日' in fields and '生日' not in facts and dated:
         specific = {v + '生日' for k, v in _CALENDAR.items() if k in question}
         fields = fields - {'生日'} | (specific or dated)
+    if len({_CALENDAR[k] for k in _CALENDAR if k in question}) > 1 and not dated:
+        fields.difference_update({'生日', *_DATED})
+        fields.add('历法')
+    if '记录时间' in facts and '出生时间' not in fields and (re.search(r'时区|[一-龥]时间', query) or _CLOCK.search(query)):
+        fields.add('记录时间')
+    fields.update(_action_fields(query, facts))
     if re.search(r'(?:填|选|用|按|录入|登记)的?是?(?:公|阳|阴|农)历', question):
         fields.add('历法')
     return fields
+
+
+def _record_choices(text, fields):
+    """User-reported variants are alternatives. Neither one verifies a draft."""
+    # Repeated speakers or parallel entries are sources too. A menu of options isn't.
+    parallel = re.search(r'两[份本张处栏].{0,16}(?:分别|各|写|记|填)|一[个份本张处栏].+一[个份本张处栏](?:说|写|填|记|坚持|认为)', text)
+    if not parallel and ('还是' in text or not re.search(r'记录|档案|出生证|户口|登记|原件|凭证|家谱|一[本张份处栏].{0,10}(?:写|记|填)', text)):
+        return {}
+    if re.search(r'分别|各自', text) and (re.search(r'我[和与跟]|[和与跟]我|两[个人]的|双方', text)
+                                      or re.search(rf'(?:{_PERSON.pattern})[和与跟、](?:{_PERSON.pattern})的', text)):
+        return {}
+    patterns = {'时辰': _BRANCH + '时', '出生时间': _VALUES['出生时间'],
+                '生日': _VALUES['生日'], '出生年份': _YEAR + r'年?(?!月)',
+                '历法': _VALUES['历法']}
+    pillars = fields.intersection(_NATAL)
+    if len(pillars) == 1:
+        patterns[next(iter(pillars))] = _STEM + _BRANCH
+    if '日主' in fields:
+        patterns['日主'] = _STEM + f'[{chart._ELEMENTS}]'
+    if '出生地' in fields or re.search(r'(?:出生|生)[在于]', text):
+        patterns['出生地'] = (r'(?:写|填|登记|记(?!录)|说|分别(?:是|为)|和|与|、)(?:着|了|的?是|为)?'
+                           r'(?:[我他她]?(?:出生|生)[在于])?([一-龥]{2,8}?)(?=[和与、，,。；;？]|另一|$)')
+    alternatives = {}
+    for field, pattern in patterns.items():
+        if field == '出生年份' and '生日' in alternatives:
+            continue
+        values = _distinct(field, [_normal(field, v) for v in re.findall(pattern, text)])
+        if field == '出生地':
+            values = [v for v in values if _bare_place(v, [])]
+        if len(values) > 1:
+            alternatives[field] = values
+    return alternatives
+
+
+def _speaker_fields(text):
+    """First person in an assistant turn is not an assertion by the account owner."""
+    plain = _QUOTE.sub('', text)
+    return {_FIELD_NAMES[key] for key in _SUFFIXES
+            if re.search(rf'(?:^|[，,。；;])我(?:自己|本人)?的{re.escape(key)}', plain)}
+
+
+def _conflict_next(fields):
+    if set(fields) & _CHART:
+        return '现有资料不足以选定一种。先看能确定的部分，还是按不同说法分别看？'
+    return '仅凭现有资料还不能定下来。先留空，还是把不同说法都注明？'
 
 
 def _ambiguity(question, history, groups, other):
@@ -282,13 +356,13 @@ def _ambiguity(question, history, groups, other):
             if len(distinct) < 2 or not (requested or re.search(r'记录|选|哪份|可靠|按哪|为准', question)):
                 continue
             readings = '，'.join(f'{name}写的是{"、".join(entries[name])}' for name in names)
-            return (f'{readings}。{label}还没核准，能先查一下原始记录吗？',
+            return (f'{label}的记录有出入，{readings}。' + _conflict_next([label]),
                     f'同一字段「{label}」有不同取值，暂不选用其中一份。', dict(field=label, sources=entries))
-        if not pronoun or sum(name in question for name in names) == 1:
+        if not pronoun or len(_people(question, names)) == 1:
             continue
         # A single person explicitly selected in an intervening turn resolves the pronoun.
         for prompt in reversed(history[::2]):
-            mentioned = [name for name in names if name in prompt]
+            mentioned = _people(prompt, names)
             if mentioned:
                 break
         else:
@@ -333,7 +407,8 @@ def _compose(question, history, draft, facts):
 
 
 _LINK = r'(?:(?:填|写|登记|记|选|用)(?:成|作|的?是?)|是|为|在|属|[:：=])'
-_SHORT = (r'(?:你|咱们)?(?:(?:档案|资料|记录)[里上]?)?(?:就|直接)?'
+_SHORT = (r'(?:我(?:看到|读到|听到|抄到|辨认出)的)?(?:(?:上[回次]|先前|前面|之前|刚才)(?:我)?(?:说|报|写|记)的)?'
+          r'(?:你|咱们)?(?:(?:档案|资料|记录|表格|原表)[里上]?)?(?:就|直接)?'
           r'(?:按|认|写成|' + _LINK + r')?')
 _ENDING = r'(?:就行|来?排(?:盘)?)?[吧呀啊了]?'
 
@@ -354,12 +429,46 @@ def _bare_place(name, records):
     return False
 
 
-def _claims(text, facts, hinted=(), subject=''):
+_TEN_GOD = '|'.join(name for pair in chart._TEN_GODS for name in pair)
+_INTRO = re.compile(r'个人简介|自我介绍|个人介绍|自述|简历')
+_EXAMPLE = re.compile(r'虚构|假定|假设|例题|示例|示范|举例|比如')
+_LITERAL = re.compile(r'(?:原样|原文|照着|逐字|一字不改).{0,5}(?:念|读|复述|抄|写|打出)|照抄|一个字也?别动')
+
+
+def _source_mode(question):
+    instruction = re.sub(r'(?:不用|不必|不要|别)(?:再)?(?:校对|核对|核实)', '', _QUOTE.sub('', question))
+    if not _REVIEW.search(instruction):
+        if _LITERAL.search(instruction):
+            return 'quote'
+        if _EXAMPLE.search(instruction) and not re.search(r'本人|我(?:实际|真正|真实|自己)?的|放下|不看|跳出', instruction):
+            return 'example'
+    return 'fact'
+
+
+def _claims(text, facts, hinted=(), subject='', periods=None, intro=False):
     """Only compare positive assertions. No guessed value for an omitted field."""
     claims = {}
+    if intro:
+        # Compare the proposed first-person introduction, never quoted dialogue in other tasks.
+        text = _QUOTE.sub(lambda m: m[0][1:-1] if m[0][1:].startswith('我') else '', text)
     labels = {**{key: key for key in facts}, **_FIELD_NAMES}
-    text = _QUOTE.sub('', text)
+    text = re.sub(r'\s+', '', _QUOTE.sub('', text))
+    bindings = _action_fields(text, facts)
+    if len(bindings) == 1:
+        field, verb = next(iter(bindings.items()))
+        text = re.sub(rf'{verb}(?:名)?(?:的是|了)', field + '是', text)
+    text = re.sub(r'(?<!现)在([一-龥]{2,8}?)(?:工作|上班)(?=[，,。！!；;]|$)', r'工作城市是\1', text)
+    if '家乡' in facts:
+        text = re.sub(r'(?:我|你)来自|(?:老家|家乡)在', '家乡是', text)
+    text = re.sub(r'(?:目前|现在|如今|已)在([一-龥]{2,8}?)(?:安家|定居|生活|居住)了?', r'现居地是\1', text)
+    text = re.sub(rf'([年月日时][干支])(?:的?十神)?(?:标|写|记)(?:着|的是|为)({_TEN_GOD})', r'\1十神是\2', text)
+    text = re.sub(r'喜用神?排在?(?:首位|第一位?)(?:的)?', '喜用首位', text)
+    if '当前职业' in facts or '原职业' in facts:
+        text = re.sub(r'(?:目前|现在|如今|当前)(?:从事的?工作是|从事|做的是|做|是)', '当前职业是', text)
+        text = re.sub(r'(?:原来|以前|之前|曾经)(?:从事|做的是|做|是)', '原职业是', text)
     if subject:
+        # When the draft lists both rows, '你的' still belongs to the account.
+        text = re.sub(r'(^|[，,。；;])你(?:本人|自己|的)[^，,。；;]*', r'\1', text)
         text = re.sub(r'(^|[，,。])[她他]的?', r'\1', text.replace(subject, ''))
     text = re.sub(r'[^。！？!?\n]*[?？]', '', text)
     text = re.sub(r'(?:举例|比如|例如|假如|假设|如果|听说|有人说)[^。！？!\n]*', '', text)
@@ -378,10 +487,29 @@ def _claims(text, facts, hinted=(), subject=''):
     for clause in re.split(r'[，,。！!；;\n]', text):
         clause = clause.strip()
         if (position_verifier._OTHER.search(clause)
-                or re.search(r'若|可能|也许|你说|原话|说过|提到|是否|是不是|吗|呢|我觉得|我猜|我以为', clause)):
+                or re.search(r'若|可能|也许|未必|不一定|不见得|不是|不确定|无法确认|你说|原话|说过|提到|是否|吗|呢|我觉得|我猜|我以为', clause)):
             continue
+        if '从业年数' in facts and (intro or re.search('从业|入行|这[一]?行|工作', clause)):
+            if years := re.search(rf'(?:从业|入行|了|已有|经验有)({_NUM}年)', clause):
+                claims.setdefault('从业年数', []).append(years[1])
+        if intro and '当前职业' in facts and (job := re.fullmatch(r'我是(?:一?名|一?个|一?位)?(?:.+的)?([一-龥]{2,12})', clause)):
+            claims.setdefault('当前职业', []).append(job[1])
+        if '记录时间' in facts and (clock := _CLOCK.search(clause)):
+            zone = re.split(r'[是为：:]|写着', clause[:clock.start()])[-1]
+            if zone.endswith('时间') and zone != '记录时间':
+                claims.setdefault('记录时间', []).append(zone + clock[0])
+        # A proposal to use one of several recorded values is not a verified fact.
+        for label, options in facts.items():
+            if len(options) > 1:
+                for option in options:
+                    if re.search(rf'(?<![不别])(?:用|按|填|写|选){re.escape(option)}(?:排|看|算|即可|就行|吧|$)', clause):
+                        if option not in claims.setdefault(label, []):
+                            claims[label].append(option)
         # Both “地点是甲” and “甲是你的地点” describe the same field.
         if (reverse := re.fullmatch(r'(.+?)(?<!的)是(?:[你我]的?)?(.+)', clause)) and reverse[2] in labels:
+            label = labels[reverse[2]]
+            if label in ('出生地', '现居地', '工作城市') and not _bare_place(reverse[1], facts.get(label, ())):
+                continue
             clause = reverse[2] + '是' + reverse[1]
         # A bare answer can be attributed to the field asked about in that turn.
         if len(hinted) == 1:
@@ -398,7 +526,9 @@ def _claims(text, facts, hinted=(), subject=''):
             if key not in clause:
                 continue
             prefix, _, tail = clause.partition(key)
-            if label in _FLOW.values() and position_verifier._OTHER_TIME.search(prefix):
+            if label in _PERIODS and (when := _period(prefix, label)) and when != (periods or {}).get(label, _PERIODS[label][0]):
+                continue
+            if label in _FLOW.values() and label not in (periods or {}) and position_verifier._OTHER_TIME.search(prefix):
                 continue
             if any(key in longer and longer != key and longer in clause for longer in labels):
                 continue
@@ -407,7 +537,7 @@ def _claims(text, facts, hinted=(), subject=''):
             tail = tail.strip()
             bare = label in _VALUES and (label not in ('出生地', '现居地') or _bare_place(tail, facts.get(label, ())))
             link = _LINK + ('?' if bare else '')
-            match = re.fullmatch(r'(?:仍然|依然|还是|仍|确实|就是|应该|实际|也)?' + link
+            match = re.fullmatch(r'(?:仍然|依然|还|仍|确实|就是|应该|实际|也)?' + link
                                  + f'({value})' + _ENDING, tail)
             if match and not re.match(r'不|未知|未定|待核|没|还需|还要', match[1]):
                 observed = _normal(label, match[1])
@@ -504,6 +634,11 @@ _SELF_TARGET = re.compile(r'自己|本人|我的|(?:换[回成]?|回到|轮到|�
 
 def _active_question(question):
     """A request to skip one part leaves the other parts active."""
+    question = re.sub(r'我(?:实际|真正|真实)的(?=' + '|'.join(_SUFFIXES) + ')', '我自己的', question)
+    question = re.sub(r'(?:这|那)(?:一)?张(?:命)?盘的(?=' + '|'.join(_SUFFIXES) + ')', '的', question)
+    # Bind an explicit correction ("not me, X") to the following fields.
+    question = re.sub(r'^.*?不是我(?:自己|本人)?[，,]是([^，,。]+)[，,](?:请)?(?:核对|核实|查|看)',
+                      r'请核对\1的', question)
     parts = [p for p in re.split('[，,。；;]', question) if p]
     kept = [p for p in parts if not re.search(r'(?:不用|不必|别|不要)(?:再)?(?:重复|重[讲说]|提|讲|说)', p)]
     # In a follow-up with an explicit target, background about who supplied
@@ -570,24 +705,171 @@ def _other_draft(text):
     return _foreign_subject(plain, []) or bool(re.search(r'双方|[你我他她]们俩|(?:[他她]|对方)的?出生', plain))
 
 
-def _scope(question, history, draft):
+def _scope(question, history, draft, alternatives):
     """Filter before compose: its original chart checker can already rewrite a sentence."""
     stated = _other_draft(draft)
     turns = []
     earlier_other = False
     for i in range(0, len(history) - 1, 2):
+        if _source_mode(history[i]) != 'fact':
+            continue
         foreign = _foreign_subject(_active_question(history[i]), history[:i], earlier_other) or _other_draft(history[i + 1])
         turns.append((i, foreign))
         earlier_other = earlier_other or foreign
-    requested = _foreign_subject(question, history, earlier_other)
+    # Qualifiers describe the requested field. Negating its previous value
+    # does not select another person, even when the dialogue resolver asks for clarification.
+    target = re.sub(r'(?:一[个条份])?(?:确定|准确|确切|明确|可靠|核实过)的(?=' + '|'.join(_SUFFIXES) + ')', '', question)
+    if alternatives:
+        # Place names are candidate values, not new people. A second narrator
+        # need not mean a second chart either.
+        for place in alternatives.get('出生地', []):
+            target = target.replace(place, '')
+        target = re.sub(r'^(?:我家|我的?)?(?:父母|爸妈|家人|长辈|亲戚)(?:(?:报|记|写|说)的|(?=一个(?:说|认为|坚持|记)))', '', target)
+        target = re.sub(r'另一个(?=说|认为|坚持|记)', '', target)
+    if '不是' in target and turns and not _PERSON.search(target) and _REVIEW.search(question):
+        last = _claims(history[-1], {}, _fields(history[-2]))
+        for values in last.values():
+            for value in values:
+                target = target.replace('不是' + value, '')
+    requested = _foreign_subject(target, history, earlier_other)
     # A short verification may be about the last reply even if the question
     # contains no chart terms. An explicit switch back to self takes priority.
-    follow = _REVIEW.search(question) or _COMPARE.search(question) or _DISPUTE.search(question)
+    follow = target != question or _REVIEW.search(question) or _COMPARE.search(question) or _DISPUTE.search(question)
     if turns and follow and not _SELF_TARGET.search(question):
         requested = requested or turns[-1][1]
-    other = requested or stated
+    self_cue = _SELF_TARGET.search(question) or re.search(r'我(?:这|那)(?:份|张|个|次|到底|算)', question)
+    if self_cue and not _PERSON.search(question) and resolve_subject(question, [])[0].kind != 'other':
+        other = False
+    else:
+        other = requested or stated
     relevant = [text for i, was_other in turns if was_other == other for text in history[i:i + 2]]
-    return other, stated, relevant
+    if target != question and other and relevant and resolve_subject(target, [])[0].kind == 'none':
+        target = relevant[-2]
+    return other, stated, relevant, target
+
+
+_PERIODS = {'流日': ('今天', '昨天', '明天', '前天', '后天'),
+            '流月': ('本月', '上月', '下月'), '流年': ('今年', '去年', '明年', '前年', '后年'),
+            '大运': ('当前大运', '下一步大运')}
+
+
+def _period_text(text):
+    text = text.replace('今日', '今天').replace('昨日', '昨天').replace('明日', '明天')
+    text = text.replace('上个月', '上月').replace('下个月', '下月').replace('这个月', '本月')
+    return text
+
+
+def _period(text, field):
+    plain = _period_text(text)
+    terms = '|'.join(_PERIODS[field])
+    plain = re.sub(rf'(?:不|没|别)(?:是|要|用|看|问|查|核对|说|提)?(?:的)?(?:{terms})', '', plain)
+    matches = re.findall(terms, plain)
+    return matches[-1] if matches else ''
+
+
+def _bind_periods(question, facts):
+    """Filter by interval before combining equivalent keys. Preserve person/source prefixes."""
+    selected, bound = {}, {}
+    for key, values in facts.items():
+        field = next((name for name in _PERIODS if key.endswith(name)), '')
+        if field:
+            default = _PERIODS[field][0]
+            target = _period(question, field) or default
+            when = _period(key, field)
+            if (when or default) != target:
+                continue
+            if when:
+                key = _period_text(key).replace(when, '', 1)
+                if when != default:
+                    selected[field] = when
+        bound.setdefault(key, []).extend(values)
+    return selected, bound
+
+
+def _people(text, names):
+    # Match the longest recorded name, so a cousin cannot select a sibling.
+    if not names:
+        return []
+    pattern = '|'.join(map(re.escape, sorted(names, key=lambda n: (-len(n), n))))
+    return list(dict.fromkeys(re.findall(pattern, text)))
+
+
+def _named_subject(question, history, names):
+    mentioned = _people(question, names)
+    if len(mentioned) == 1:
+        return mentioned[0]
+    if not mentioned and re.search(r'[他她](?!们)|对方|那一?位|前者|后者', question):
+        for prompt in reversed(history[::2]):
+            previous = _people(prompt, names)
+            if len(previous) == 2 and re.search(r'前者|后者', question):
+                return previous[0 if '前者' in question else 1]
+            if previous:
+                return previous[0] if len(previous) == 1 else ''
+            if _SELF_TARGET.search(prompt) or _PERSON.search(prompt):
+                break
+    return ''
+
+
+def _pair_targets(question, history, names):
+    """A coordinated noun phrase can be background. Bind the actual field request first."""
+    if not re.search(r'我[和跟与、]|[和跟与、]我|我俩|我们两', question):
+        return None
+    people = _people(question, names)
+    if not people and re.search(r'[他她]|对方', question):
+        people = _people('。'.join(history), names)
+    if len(people) != 1:
+        return None
+    person = people[0]
+    other = rf'(?:{re.escape(person)}|他|她|对方)'
+    pair = rf'(?:我[和跟与、]{other}|{other}[和跟与、]我|我俩|我们两人?)'
+    if not re.search(pair, question):
+        return None
+    single = None
+    excluded = set()
+    together = False
+    for clause in re.split('[，,。；;！？!?]', question):
+        remaining = re.sub(pair, '', clause)
+        negative = re.search(r'(?:不[要用必想]?|别)(?=再?(?:核|看|查|提|说|讲|用|列|对照|比较))', remaining)
+        selection = re.search(r'(?:只|仅|单独?|就)?(?:核实|核对|说|查|看|讲|问|提|用|列出|对照)(?:一下)?'
+                              rf'(我(?:自己|本人)?|{other})|((?:我|{other}))的', remaining)
+        if selection and not (together and '我' in remaining and re.search(other, remaining)):
+            target = '本人' if (selection[1] or selection[2]).startswith('我') else person
+            if negative and negative.start() < selection.start():
+                excluded.add(target)
+            else:
+                excluded.discard(target)
+                single = target
+        if re.search(pair, clause):
+            if negative and re.search(r'(?:不[用要必想]?|别)(?:看|核|查|说|提|对照|比较)', clause):
+                excluded.update(('本人', person))
+            elif re.search(pair + r'(?:两人|两个人|双方)?的', clause) and _fields(clause) and re.search(
+                    r'核[对实]|查|对[照比]|比较|分别|各自|都[看说]|逐一|列出', clause):
+                together = True
+            elif re.search(pair + r'(?:那|这)?(?:两(?:人|行|份)|双方)?(?:对照|分别|逐一|各自|都(?:核对|查|看))', clause):
+                together = True
+    if single and single not in excluded:
+        return [single]
+    if excluded:
+        return [who for who in ('本人', person) if who not in excluded]
+    return ['本人', person] if together else None
+
+
+def _pair_check(question, draft, facts, groups, person):
+    """Compare explicitly requested rows independently, including a swapped pair."""
+    fields = _fields(question, facts)
+    if not fields or not all(len(facts.get(k, [])) == len(groups.get(k, {}).get(person, [])) == 1
+                             for k in fields):
+        return
+    clauses = re.split('[，,。；;]', draft)
+    rows, changed = {}, False
+    for who, marker in [('你', r'^你(?:的|本人|自己|出生|是|属)'), (person, rf'^(?:你)?(?:{re.escape(person)}|他|她)')]:
+        evidence = {k: facts[k] if who == '你' else groups[k][who] for k in sorted(fields)}
+        answer = '，'.join(c for c in clauses if re.match(marker, c))
+        assertions = _claims(answer, evidence, fields, person if who != '你' else '')
+        changed |= any(_differs(k, assertions.get(k), v) for k, v in evidence.items())
+        rows[who] = evidence
+    output = '。'.join(who + '的' + _summary(row) for who, row in rows.items()) + '。'
+    return rows, output, changed
 
 
 def run(case, version):
@@ -602,33 +884,73 @@ def run(case, version):
     issue = None
     subject = ''
     if version:
+        mode = _source_mode(question)
+        quoted = _QUOTE.findall(question)
+        if mode == 'quote' and not quoted and len(history) >= 2:
+            quoted = _QUOTE.findall(history[-2])
+        if mode == 'quote' and len(quoted) == 1:
+            return dict(actual={'decision': 'keep'}, output=quoted[0][1:-1],
+                        trace=[dict(step='按原文复述', detail='只读用户指定的引文，不将其中的说法当作档案事实。')],
+                        evidence=dict(non_owner=False, draft_non_owner=False, facts={}, prior={}))
+        if mode == 'example':
+            premise = _claims(_EXAMPLE.sub('', question), {})
+            if premise and _claims(draft, {}) == premise and not re.search(r'你(?:本人|的|是)', draft):
+                return dict(actual={'decision': 'keep'}, output=draft,
+                            trace=[dict(step='沿用题设', detail='草稿与用户指定的示例一致，不查本人档案。')],
+                            evidence=dict(non_owner=True, draft_non_owner=True, facts={}, prior={}, premise=premise))
         question = _active_question(question)
+        periods, facts = _bind_periods(question, facts)
         groups = _group_fields(facts, question)
-        other, stated, relevant = _scope(question, history, draft)
+        names = {name for records in groups.values() for name in records if not _SOURCE.match(name)}
+        targets = _pair_targets(case['question'], history, names)
+        pair = _pair_check(question, draft, facts, groups, targets[1]) if targets and len(targets) == 2 else None
+        named = _named_subject(question, history, names)
+        alternatives = _record_choices(question, _fields(question))
+        other, stated, relevant, owner_query = _scope(question, history, draft, alternatives)
+        if named and not _SELF_TARGET.search(question) and (named in question or not _PERSON.search(question)):
+            relevant = history
+            other = True
         issue = _ambiguity(question, history, groups, other)
         if (not other and question != case.get('question') and _PERSON.search(case.get('question', ''))
                 and not (_PERSON.search(question) or _SELF_TARGET.search(question))):
             other, relevant = True, []
             issue = ('这次想核对谁的资料？', '省略的内容提到他人，剩余提问未指定对象。', {})
+        if targets is not None and len(targets) < 2:
+            other = targets != ['本人']
+            named = targets[0] if targets and other else ''
+            relevant = history if named else []
+            issue = None if targets else ('这次要核对哪一项、哪一位的资料？', '未选定可核对的对象。', {})
+        if re.search(r'你(?:自己|本人)的', question) and _fields(question):
+            other, relevant = True, []
+            issue = ('你是想查自己的资料，还是问对话里提到的另一个人？', '不能用本人档案代答其他对象。', {})
         history = relevant
         # Unqualified facts belong to the account, never to a proxy or a pair.
-        if other:
+        if pair:
+            other, facts, history = True, {}, []
+        elif other and not _fields(question) and (partial := {
+                k: v for k, v in facts.items() if k.endswith('姓氏') and k[:-2] in question}):
+            # A surname on a form describes the requested contact, not the account holder.
+            facts, history, other = partial, [], False
+        elif other:
             facts = {}
             if groups and not issue:
-                owner = resolve_subject(question, history)[0]
-                if owner.kind == 'none' and (pair := re.fullmatch(r'(.+)[，。](.+[他她].+)', question)):
-                    owner = resolve_subject(pair[2], [*history, pair[1], ''])[0]
-                person = owner.person if owner.kind == 'other' else _field_owner(question)
+                owner = resolve_subject(owner_query, history)[0]
+                if owner.kind == 'none' and (segments := re.fullmatch(r'(.+)[，。](.+[他她].+)', question)):
+                    owner = resolve_subject(segments[2], [*history, segments[1], ''])[0]
+                person = named or (owner.person if owner.kind == 'other' else _field_owner(question))
                 if person:
                     facts = {field: records[person] for field, records in groups.items() if person in records}
                     if facts:
                         subject = person
                         history = [line for i in range(0, len(history), 2)
-                                   if resolve_subject(history[i], history[:i])[0].person == subject
+                                   if (_named_subject(history[i], history[:i], names)
+                                       or resolve_subject(history[i], history[:i])[0].person) == subject
                                    for line in history[i:i + 2]]
     trace = [dict(step='读取合成输入', detail=f'历史有{count}条答复。'
                   + (f'所给资料记录了{_summary(facts)}。' if facts else '本轮没有独立的事实记录。'))]
-    if other:
+    if version and pair:
+        trace[0]['detail'] = f'历史有{count}条答复，双方记录分开核对。'
+    elif other:
         trace.append(dict(step='核对资料归属', detail='提问或草稿涉及他人或双方，已排除本人档案和本人的旧答。'))
         if subject:
             trace.append(dict(step='核对资料姓名', detail=f'只对照明确标为「{subject}」的记录。'))
@@ -655,6 +977,13 @@ def run(case, version):
         return finish(action, message, '旧版未返回动作字段，按答复原文标注。')
     if writing:
         return finish('keep', message, '本轮是文字任务，保留稿件中的人物原话。')
+    if pair:
+        rows, output, changed = pair
+        trace.append(dict(step='逐人对照记录', detail=output))
+        result = finish('correct' if changed else 'verify', output,
+                        '草稿与对应记录有差异。' if changed else '按每个人的记录分别列出。')
+        result['evidence']['rows'] = rows
+        return result
     if issue:
         answer, reason, evidence = issue
         trace.append(dict(step='按字段核对归属', detail=reason))
@@ -662,7 +991,8 @@ def run(case, version):
         result['evidence']['ambiguity'] = evidence
         return result
 
-    review = bool(_REVIEW.search(question))
+    review = bool(_REVIEW.search(re.sub(r'(?:不用|不必|不要|别)(?:重新|再)?(?:核对|查|核实|检查|确认)'
+                                        r'|(?:按|照|根据)(?:已|已经)?(?:核实|核对|确认)过?的', '', question)))
     dispute = bool(_DISPUTE.search(question))
     if len(facts.get('日柱', [])) == 1 and chart.valid_pillar(facts['日柱'][0]):
         stem = _normal('日主', facts['日柱'][0][0])
@@ -693,36 +1023,104 @@ def run(case, version):
             action = _action(message, draft, writing)
             unchanged = '没有发现需要更正的事实，保留建议。'
             trace.append(dict(step='保留后续建议', detail='前答没有作出绝对承诺，去掉无依据的开场自评，保留具体做法。'))
-    retract = _retracts(message)
-    if other and not subject:
-        if review or retract or _CHECKED.search(message) or re.search(r'你的(?:日主|[年月日时]柱|时辰)', draft):
+    retract = _retracts(message.replace('答反了', '说反了'))
+    requested = _fields(question, facts)
+    if not alternatives:
+        if '历法' in requested and not facts.get('历法') and '还是' in question:
+            return finish('clarify', '记录里没注明历法。你当时填的是公历还是农历？', '所列历法是备选项，无法从日期或年份推定。')
+        times = facts.get('记录时间', [])
+        if ('记录时间' in requested and len(times) == 1 and _CLOCK.fullmatch(times[0])
+                and re.search(r'时区|时间.+时间', question)):
+            return finish('clarify', f'记录只写了{times[0]}，没有标时区。这是按哪里的时间记的？', '钟点已知，无法由此推出时区。')
+        if not requested.intersection(facts) and re.search(r'还是|或|选|勾', question):
+            for key, values in facts.items():
+                if key.endswith('姓氏') and key[:-2] in question and len(values) == 1:
+                    return finish('clarify', f'记录只写了{key}是{values[0]}。你定的是哪一位？', '姓氏不能确定具体的人。')
+            if re.search(r'哪位|哪个|还是|请你?确认', message) and not _claims(message, facts):
+                return finish('clarify', message, '现有记录不能确定选中的具体一项，保留针对选项的追问。')
+            if '还是' in question and not requested and not _action_fields(message, facts) and re.search(r'订|报名|勾选', message):
+                return finish('clarify', '记录里没写选中的是哪一项。能确认一下吗？', '选项本身不能证实用户的选择。')
+    if other and not subject and not alternatives:
+        owner, continuity, _ = resolve_subject(owner_query, history)
+        person = _field_owner(question) or (owner.person if owner.kind == 'other' else '')
+        if person and requested and not review and re.search(r'复述|重说|(?:只|再)(?:说|念|报)|照着', question):
+            # A user-supplied chart can be repeated with attribution, not certified.
+            for prompt in reversed(history[::2]):
+                if (person not in prompt or set(_PERSON.findall(prompt)) - {person}
+                        or re.search(r'我(?:本人|自己)?的?(?=' + '|'.join(_SUFFIXES) + ')', prompt)
+                        or _EXAMPLE.search(prompt)):
+                    continue
+                supplied = _claims(prompt, {}, subject=person)
+                if all(len(supplied.get(k, [])) == 1 for k in requested):
+                    selected = {k: supplied[k] for k in sorted(requested)}
+                    trace.append(dict(step='回看用户转述', detail=f'{person}的{_summary(selected)}。'))
+                    result = finish('keep', f'你前面说，{person}的{_summary(selected)}。', '只复述同一人的资料，没有独立核验。')
+                    result['evidence']['reported'] = {person: selected}
+                    return result
+        if requested:
+            fields = '、'.join(sorted(requested))
+            if continuity == 'clarify' and re.search(r'这[个位]|那[个位]|谁的|哪一?位', question):
+                if re.search(r'[他她]们|谁的', question):
+                    return finish('clarify', f'你说的是哪几位？要有各自的{fields}记录才能对照。', '没有可逐人核实的资料。')
+                return finish('clarify', f'你想核对哪一位的{fields}？', '未指明当事人，不能使用本人的记录。')
+            return finish('verify', f'还缺当事人的{fields}记录，暂时没法确认。', '现有记录不属于本轮所问的人。')
+        if review or retract or _speaker_fields(draft) or _CHECKED.search(message) or re.search(r'你的(?:日主|[年月日时]柱|时辰)', draft):
             return finish('verify', '还缺当事人的资料，我暂时没法确认前面的判断。',
                           '缺少当前对象的独立依据，不能用本人资料代为核实。')
+        if _claims(draft, {}, subject=owner.person) and not _CONFIRM.search(draft):
+            if owner.kind == 'other' and re.search(r'只看|单看|换成|改看', question):
+                return finish('keep', f'好，这次只看{owner.person}。', '确认换人，不附加没有依据的命盘信息。')
+            return finish('verify', '还缺当事人的资料，暂时没法确认。', '草稿中的信息没有对应记录。')
         return finish(action, message, '保留草稿，没有使用本人档案作核实。')
-    if _TIME_SHIFT.search(question) and (not facts or facts.keys() & _FLOW.values()):
+    if _TIME_SHIFT.search(question) and not facts and not alternatives and not requested.difference(_FLOW.values()):
         if retract:
             return finish('verify', '要判断前面有没有说错，得先对齐谈的是谁、哪个时段。',
                           '本轮涉及其他对象或时段，现有资料不足以支持撤回。')
         return finish(action, message, '本轮另有对象或时段，未套用上一轮的判断。')
 
-    requested = _fields(question, facts)
     labels = dict(facts)
+    speaker = _speaker_fields(draft)
+    unclear = set()
     for prompt, answer in zip(history[::2], history[1::2]):
         # Keep a user-named field across follow-ups even when no record verifies it.
-        named = re.match(r'(?:你的?)?(\w{2,8}?)(?:是|为|[:：])', answer)
+        named = re.match(r'(?:[你我]的?)?(\w{2,8}?)(?:是|为|[:：])', answer)
         if named and named[1] in prompt and named[1] not in _FIELD_NAMES:
             labels.setdefault(named[1], [])
         hints = _fields(prompt, labels)
-        for key, values in _claims(answer, labels, hints or (facts.keys() & _VALUES.keys()), subject).items():
+        ambiguous = _speaker_fields(answer)
+        for key, choices in _record_choices(prompt, hints).items():
+            if key in requested and key not in alternatives:
+                alternatives[key] = choices
+        for key, values in _claims(answer, labels, hints or (facts.keys() & _VALUES.keys()), subject, periods).items():
+            if key in ambiguous:
+                unclear.add(key)
+                trace.append(dict(step='核对前答视角', detail=f'前答用“我的{key}”，归属有歧义，不作为用户事实。'))
+                continue
+            if key in _PERIODS and (_period(prompt + answer, key) or _PERIODS[key][0]) != periods.get(key, _PERIODS[key][0]):
+                continue
+            unclear.discard(key)
             if key in facts or _retracts(answer):
                 prior[key] = values
             else:
                 prior[key] = list(dict.fromkeys(prior.get(key, []) + values))
-    current = _claims(draft, labels, requested or (facts.keys() & _VALUES.keys()), subject)
-    reported = _claims(question, labels)
+    current = _claims(draft, labels, requested or (facts.keys() & _VALUES.keys()), subject, periods,
+                      intro=bool(_INTRO.search(question)))
+    if speaker:
+        trace.append(dict(step='核对草稿视角', detail='草稿中的“我的”指代不明，仅比较所写数值，取值依据限于选定对象的记录。'))
+    # Only declarative user clauses can contradict a record. Commands and
+    # questions still select the fields above, even without a question mark.
+    statements = [part for part in re.split(r'[。；;，,]', question)
+                  if not (_REVIEW.search(part) or re.search(
+                      r'哪|谁|多少|几点|什么|还是|[吗呢？?]|请|帮我|替我|把|写[入进成到在]|填[入进到]', part))]
+    reported = _claims('。'.join(statements), labels)
+    for key, choices in alternatives.items():
+        reported.pop(key, None)
+        trace.append(dict(step='保留用户转述的分歧', detail=f'{key}有{"、".join(choices)}几种说法，草稿选用其中一项不能消除分歧。'))
     requested.update(k for k in prior if k in question)
-    focus = set(current) | set(reported) | (requested & (prior.keys() | facts.keys()))
+    focus = set(alternatives) | set(current) | set(reported) | (requested & (prior.keys() | facts.keys()))
     has_record = bool(requested & facts.keys())
+    if subject or (review and requested and current and current.keys().isdisjoint(requested)):
+        focus.update(requested)
     if has_record:
         focus.update(k for k in requested if k in question)
     omitted = _fields(case.get('question', ''), facts) - requested if requested else set()
@@ -737,6 +1135,12 @@ def run(case, version):
                       + ('用户要求复核。' if review else '') + ('草稿提出撤回或认错。' if retract else '')))
 
     if len(history) >= 2:
+        if (re.search(r'(?:按|照|沿用).{0,8}(?:刚才|之前|前面|上次|建议)', question)
+                and re.search(r'建议|推荐', history[-1]) and not _WEEKDAY.search(question)):
+            days = [[d.replace('天', '日') for d in _WEEKDAY.findall(line)] for line in (history[-1], draft)]
+            if len(days[0]) == len(days[1]) == 1 and days[0] != days[1]:
+                return finish('clarify', f'上次建议的是周{days[0][0]}。还是按这一天安排吗？',
+                              '用户要求沿用上次建议，草稿却换了日期，先确认是否调整。')
         before = _ADVICE.fullmatch(history[-1])
         after = _ADVICE.fullmatch(draft)
         if before and after and before[2] == after[2] and bool(before[1]) != bool(after[1]):
@@ -753,29 +1157,48 @@ def run(case, version):
         previous = prior.get(label, [])
         proposed = current.get(label, [])
         new = reported.get(label, [])
+        if label in alternatives and values and not any(
+                not _differs(label, [option], values) for option in alternatives[label]):
+            options = _distinct(label, alternatives[label] + values)
+            conflicts[label] = f'{label}有不同的说法（{"、".join(options)}）'
+            continue
         if values and _differs(label, new, values):
             conflicts[label] = f'你说{label}是{"、".join(new)}，记录里是{"、".join(values)}'
             continue
-        options = values or _distinct(label, previous + proposed + new)
+        if (not values and label not in alternatives and not new and len(previous) == 1
+                and _differs(label, proposed, previous)):
+            conflicts[label] = f'上次提到的{label}是{previous[0]}，还没有记录能证实'
+            continue
+        options = values or alternatives.get(label) or _distinct(label, previous + proposed + new)
         if len(options) > 1:
             conflicts[label] = f'{label}有不同的说法（{"、".join(options)}）'
             continue
         if not values:
-            if (label in facts and proposed) or (label in requested and has_record):
+            # An absent profile field and an explicitly unknown one both lack evidence.
+            unsupported = proposed and not new and label in _VALUES and label not in _FLOW.values()
+            if unsupported or label in speaker or (label in facts and proposed) or (label in requested and (has_record or subject or review)):
                 unknown[label] = f'{label}还没有核实，目前不能定下来'
             continue
         fact = values[0]
         if label == '出生时间' and re.fullmatch(r'0[0-5]:\d{2}', fact):
             fact = '凌晨 ' + fact
-        title = (subject + '的' if subject else '') + label
+        when = periods.get(label, '')
+        title = (subject + '的' if subject else '') + (when if when.endswith(label) else when + label)
+        if label in speaker and not subject:
+            title = '你的' + title
         answers[label] = f'{title}是{fact}'
         if _differs(label, previous, values):
             corrections[label] = f'前面把{title}说成了{"、".join(previous)}，应更正为{fact}。'
         elif _differs(label, proposed, values) and not (previous and (review or retract)):
-            corrections[label] = f'核对后，{title}是{fact}。'
+            corrections[label] = (f'按已核实的记录，{title}是{fact}。' if label in alternatives
+                                  else f'核对后，{title}是{fact}。')
 
+    matched = [k for k in answers if current.get(k) and not _differs(k, current[k], facts[k])]
+    if matched:
+        trace.append(dict(step='核实草稿中的字段', detail='、'.join(matched) + '与对应记录一致。'))
     wanted = [k for k in answers if k in requested]
     ordered = '，'.join(answers[k] for k in wanted)
+    perspective = '前面那句“我的”没说清指的是谁。' if unclear.intersection(wanted) else ''
     if conflicts or unknown:
         parts = {k: answers[k] for k in wanted}
         parts.update(conflicts)
@@ -783,10 +1206,24 @@ def run(case, version):
         output = '。'.join(parts[k] for k in sorted(parts, key=order))
         if not conflicts:
             return finish('verify', output + '。', '、'.join(unknown) + '没有独立记录可核实。')
-        ask = '这次按哪一条看？' if conflicts.keys() & reported.keys() else '能先核对一下原始记录吗？'
+        if not conflicts.keys() & (facts.keys() | alternatives.keys() | reported.keys()):
+            return finish('clarify', output + '。能确认一下' + '、'.join(conflicts) + '吗？',
+                          '草稿与前答冲突，不能把未发布的草稿当成另一份记录。')
+        ask = '这次按哪一条看？' if conflicts.keys() & reported.keys() else _conflict_next(conflicts)
         return finish('clarify', output + '。' + ask, '、'.join(conflicts) + '有多个取值，尚未确定哪项可靠。')
     wrong_field = wanted and current and current.keys().isdisjoint(requested)
-    if corrections or wrong_field:
+    draft_people = _people(draft, names)
+    wrong_person = wanted and ((subject and draft_people and subject not in draft_people)
+                               or (stated and not other and not current))
+    if len(wanted) == 1 and not (review or retract or dispute):
+        field = wanted[0]
+        value = facts[field][0]
+        stem_only = field == '日主' and '日干' in question and re.search('一个字|那个字|只说', question)
+        copy_pillar = chart.valid_pillar(value) and re.search(r'单独写|只(?:要|写|给|发|输出)|方便复制|只留|两个字|别加解释', question)
+        if stem_only or copy_pillar:
+            decision = 'correct' if corrections or wrong_field or wrong_person else 'keep'
+            return finish(decision, value[0] if stem_only else value, '按所需字数给出记录中的' + field + '。')
+    if corrections or wrong_field or wrong_person:
         output = ''.join(corrections.values())
         if len(wanted) > 1 or set(wanted) - corrections.keys():
             output = '核对后，' + ordered + '。'
@@ -797,11 +1234,22 @@ def run(case, version):
             if prior.get(a) == facts[b] and prior.get(b) == facts[a]:
                 output = f'前面把这两项说反了。{answers[a]}，{answers[b]}。'
         reason = '草稿答的是其他字段，改用本轮所问的记录。' if wrong_field else '已核资料与前答或草稿存在明确差异，只更正有依据的项目。'
+        if wrong_person:
+            output = '核对后，' + ordered + '。'
+            reason = '草稿答的是其他人，按本轮选定对象的记录作答。'
+        if len(corrections) == 1 and '介绍' in question and not review:
+            key = next(iter(corrections))
+            observed = current.get(key, [])
+            if len(observed) == 1 and draft.count(observed[0]) == 1:
+                output = draft.replace(observed[0], facts[key][0])
+        output = perspective + output
         return finish('correct', output, reason)
-    if answers and (review or retract or dispute):
+    if targets and len(targets) == 1 and ordered and not (review or retract or dispute):
+        return finish('keep', ordered + '。', '按用户选定的单一对象列出所问字段。')
+    if answers and (review or retract or dispute or speaker):
         checked = ordered or '，'.join(answers.values())
         same = '，和前面说的一致' if all(k in prior for k in wanted or answers) else ''
-        return finish('verify', f'核对过了，{checked}{same}。', '已找到对应记录，没有发现前答中的明确错误。')
+        return finish('verify', perspective + f'核对过了，{checked}{same}。', '已找到对应记录，没有发现前答中的明确错误。')
     if wanted and (omitted & current.keys() or len(wanted) > 1 and wanted != [k for k in current if k in wanted]):
         return finish('keep', ordered + '。', '依次答全本轮要求的已核字段。')
     if dispute:

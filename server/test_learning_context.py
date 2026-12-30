@@ -189,3 +189,249 @@ class SubjectTests(unittest.TestCase):
                 result = context.run(dict(question=q, history=pair), 1)
                 self.assertIn(topic, result['evidence']['topic'])
                 self.assertEqual(context.resolve_subject(q, pair)[0].topic, '双方关系')
+
+    def test_role_in_activity_topic_or_person(self):
+        for question, person in [
+            ('我准备收徒弟，想看自己的事业。', '本人'),
+            ('我想看一下我的同事关系。', '本人'),
+            ('子弟学校那边，我的事业运怎样？', '本人'),
+            ('我想看我同事的事业运。', '同事'),
+            ('先看我徒弟明年的学业运。', '徒弟'),
+            ('弟弟明年能出师吗？', '弟弟'),
+        ]:
+            with self.subTest(question=question):
+                self.assertEqual(context.resolve_subject(question, [])[0].person, person)
+        result = context.run(dict(question='他适合换工作吗？', history=history('我舅和我姨父准备转行。')), 1)
+        self.assertEqual(result['actual']['continuity'], 'clarify')
+        self.assertIn('姨父', result['output'])
+
+    def test_pair_direction_then_close_or_select_one(self):
+        earlier = history('看看我和阿莹的合盘。', '我最难适应她哪一点？')
+        for question, kind, action in [
+            ('倒过来看，她能接受我吗？', 'pair', 'continue'),
+            ('谁负责采购比较好？', 'pair', 'continue'),
+            ('不用再算了，我们自己商量。', 'none', 'end'),
+            ('只看我自己的收入。', 'self', 'switch'),
+            ('请听我说，我的工作太不顺了。', 'none', 'switch'),
+        ]:
+            with self.subTest(question=question):
+                owner, actual, _ = context.resolve_subject(question, earlier)
+                self.assertEqual((owner.kind, actual), (kind, action))
+
+    def test_pronoun_after_background(self):
+        earlier = history('我家老三适合读艺术吗？', '嗯，就是在城南读书的那个。')
+        result = context.run(dict(question='她以后有机会进剧团吗？', history=earlier), 1)
+        self.assertEqual(result['actual'], dict(subject='other', continuity='continue'))
+        self.assertIn('老三', result['output'])
+        self.assertIn('进剧团', result['output'])
+
+    def test_person_correction_keeps_goal_and_pair_roles(self):
+        earlier = history('我妹妹考研怎么样？')
+        for q, goal in [('说错了，要看的是姐姐。', '考研'), ('说错了，只看姐姐的财运。', '财运')]:
+            result = context.run(dict(question=q, history=earlier), 1)
+            self.assertEqual(result['evidence']['person'], '姐姐')
+            self.assertEqual(result['evidence']['topic'], goal)
+        pair = history('能看看我表弟和他未婚妻的合盘吗？')
+        result = context.run(dict(question='只看我表弟的学业。', history=pair), 1)
+        self.assertIn('表弟、未婚妻', result['trace'][1]['detail'])
+        self.assertEqual(result['evidence']['person'], '表弟')
+
+    def test_relative_titles_preserve_owner_across_lookup_and_followup(self):
+        for title in ('师姐', '师弟', '师妹', '师兄', '干妈', '后妈', '继母', '大嫂', '岳父', '外婆', '舅妈', '伯父'):
+            with self.subTest(title=title):
+                first = f'我{title}明年的事业运怎么样？'
+                for case in [dict(question=first), dict(question='那下个月呢？', history=history(first))]:
+                    result = context.run(case, 1)
+                    self.assertEqual(result['actual']['subject'], 'other')
+                    self.assertEqual(result['evidence']['person'], title)
+                    self.assertFalse(result['evidence']['profile_revision'])
+
+    def test_unresolved_possessive_does_not_inherit_self(self):
+        earlier = history('请看我这个月的财运。')
+        for question in ['替我班主任看看下个月的财运', '我球友明年的财运怎么样？', '想问我许教练的命盘。']:
+            with self.subTest(question=question):
+                self.assertTrue(context.non_owner(question, earlier))
+                self.assertEqual(context.resolve_subject(question, earlier)[1], 'clarify')
+
+    def test_activity_and_background_person_are_not_the_owner(self):
+        for q in [
+            '我去办画展的运势好不好？', '我卖手作的财运呢？', '我过生日的运势怎么样？',
+            '下周我跟哥哥去旅行，查查我的日运。', '我和小周合开网店，只看我个人的财运。',
+        ]:
+            with self.subTest(question=q):
+                self.assertEqual(context.resolve_subject(q, [])[0].kind, 'self')
+        for q in ['今日运动几小时？', '每日运费怎么算？', '周末的生日运行计划']:
+            self.assertIsNone(context._PERSONAL_OUTLOOK.search(q))
+
+    def test_finances_and_explicit_end(self):
+        earlier = history('我今年的事业怎么样？')
+        continuation = context.run(dict(question='那钱财方面呢？', history=earlier), 1)
+        self.assertIn('钱财', continuation['output'])
+        stopped = context.run(dict(question='我的事业就讲到这里，别往后推了。', history=earlier), 1)
+        self.assertEqual(stopped['actual']['continuity'], 'end')
+        self.assertFalse(stopped['evidence']['profile_revision'])
+        self.assertFalse(context.non_owner('今年的讲到这里，往后看看明年。', earlier))
+
+    def test_requester_does_not_own_a_named_reading(self):
+        earlier = history('先看我本月的事业运。')
+        for person, label in [('沈潇', '沈潇'), ('乔女士', '乔女士'), ('顾明远', '顾明远'),
+                              ('我太太', '太太'), ('我的太太', '太太'), ('我的室友', '室友')]:
+            for lead in ('请看看', '帮我看看', '我想知道', '麻烦你帮我算一下'):
+                q = f'{lead}{person}下个月的财运怎么样？'
+                with self.subTest(question=q):
+                    view = context.run(dict(question=q, history=earlier), 1)
+                    self.assertEqual(view['actual'], dict(subject='other', continuity='switch'))
+                    self.assertEqual(view['evidence']['person'], label)
+                    self.assertFalse(view['evidence']['profile_revision'])
+                    self.assertEqual(context.resolve_subject('再往后一个月呢？', history(q))[0].person, label)
+
+    def test_deictic_target_vs_omitted_owner(self):
+        earlier = history('先讲我的工作运。')
+        for text in ('帮忙算算这个人明年的运势。', '这位下个月的财运呢？', '他们谁的日柱是甲申？'):
+            self.assertEqual(context.resolve_subject(text, earlier)[1], 'clarify')
+        self.assertEqual(context.resolve_subject('那下个月呢？', earlier)[0].kind, 'self')
+        self.assertEqual(context.resolve_subject('下个月周晓宁的财运如何？', earlier)[0].person, '周晓宁')
+
+    def test_fact_author_and_owner_are_distinct(self):
+        for text in ('林先生问我的日柱是什么？', '我太太说核实我的日柱。', '这里的日柱是甲申。', '下面的月柱写错了。'):
+            self.assertIsNone(context.explicit_subject(text))
+        self.assertEqual(context.explicit_subject('我问的是黎女士的日柱。').person, '黎女士')
+
+    def test_dates_and_retrospective_phrases_are_not_subjects(self):
+        for q in ('我想回过头再查查上个月的事业运。', '只看我跨年后三月份的财运。',
+                  '过年之后的二月我的财运如何？', '想回顾一下这个月的工作运。'):
+            with self.subTest(question=q):
+                self.assertIsNone(context.explicit_subject(q))
+                self.assertEqual(context.resolve_subject(q, [])[0].kind, 'self')
+        for q, name in [('跨年之后的2月谢女士的运势如何？', '谢女士'),
+                        ('请回头看看杜玥上个月的财运。', '杜玥'),
+                        ('麻烦给我的客户余华看看明年的事业运。', '客户余华')]:
+            with self.subTest(question=q):
+                owner, _, _ = context.resolve_subject(q, [])
+                self.assertEqual((owner.kind, owner.person), ('other', name))
+
+    def test_events_supply_a_person_across_a_progress_update(self):
+        for person, history_first, question, topic in [
+            ('堂妹', '我堂妹刚去了外地。', '顺便看看她的感情。', '感情'),
+            ('小卓', '我闺蜜小卓准备辞职。', '那这姑娘的财运呢？', '财运'),
+            ('本人', '我最近一直上夜班。', '那再讲讲我的收入。', '收入'),
+        ]:
+            with self.subTest(question=question):
+                case = dict(question=question, history=history(history_first, '房子也租好了。'))
+                view = context.run(case, 1)
+                self.assertEqual(view['actual']['continuity'], 'continue')
+                self.assertEqual(view['evidence']['person'], person)
+                self.assertEqual(view['evidence']['topic'], topic)
+        self.assertTrue(context.non_owner('这姑娘的事业运如何？', history('我有两个女儿。')))
+
+    def test_task_change_vs_end(self):
+        earlier = history('请看我今年的工作。')
+        question = '不用谈我了，聊聊我堂姐的睡眠。'
+        owner, action, _ = context.resolve_subject(question, earlier)
+        self.assertEqual((owner.person, owner.topic, action), ('堂姐', '睡眠', 'switch'))
+        ended = context.run(dict(question='今天就结束这段对话吧。', history=earlier), 1)
+        self.assertEqual(ended['actual'], dict(subject='none', continuity='end'))
+        self.assertFalse(ended['evidence']['profile_revision'])
+
+    def test_ordinal_time_is_not_a_name(self):
+        for period in ('明年第二个月', '接下来三个月', '下个季度头一个月', '后年最后一个季度'):
+            question = f'我想知道{period}的事业运。'
+            self.assertIsNone(context.explicit_subject(question))
+            self.assertEqual(context.resolve_subject(question, [])[0].kind, 'self')
+        self.assertEqual(context.resolve_subject('请看看李一天明年的财运。', [])[0].person, '李一天')
+
+    def test_event_actor_not_possessive_pronoun(self):
+        for person in ('我太太', '我的前任', '我的表嫂', '我家小孩', '我的客户王强', '我的室友', '陈先生', '李晓'):
+            for event in ('准备开店', '最近在实习', '今年要转岗'):
+                earlier = history('先看看我本月财运。', person + event + '。')
+                with self.subTest(person=person, event=event):
+                    result = context.run(dict(question='那下个月的财运呢？', history=earlier), 1)
+                    self.assertEqual(result['actual']['subject'], 'other')
+                    self.assertFalse(result['evidence']['profile_revision'])
+        for report in ('我最近辞职了，姐姐也知道。', '我准备开店，妹妹帮我找店面。', '我自己最近在实习。', '我本人今年要转岗。'):
+            owner, action, _ = context.resolve_subject('那下个月的财运呢？', history(report))
+            self.assertEqual((owner.kind, action), ('self', 'continue'))
+
+    def test_explicit_selection_and_time_boundary(self):
+        earlier = history('请看我的事业。')
+        for period in ('月底', '年末', '明天早上', '上半月', '本年度'):
+            self.assertEqual(context.resolve_subject(f'那{period}的财运呢？', earlier)[0].kind, 'self')
+            self.assertTrue(context.non_owner(f'帮我看看宋女士{period}的财运。', earlier))
+        for question in ('这次只看我太太，下个月的财运呢？', '陈先生一个人下个月的事业运怎么样？'):
+            self.assertEqual(context.resolve_subject(question, earlier)[0].kind, 'other')
+
+    def test_conflicting_record_owner_requires_clarification(self):
+        earlier = history('前面看的是我本人的财运。')
+        for source in ('我丈夫', '李女士', '同事小杜', '她'):
+            case = dict(question=f'按{source}的生辰看看我下个月的财运。', history=earlier)
+            result = context.run(case, 1)
+            self.assertEqual(result['actual']['continuity'], 'clarify')
+            self.assertFalse(result['evidence']['profile_revision'])
+        self.assertEqual(context.resolve_subject('用我自己的生辰看看我下个月的财运。', earlier)[0].kind, 'self')
+
+    def test_stage_of_life_and_precision_are_not_people(self):
+        earlier = history('分析姐姐和妈妈的合盘。')
+        for stage in ('中年', '老年', '少年时期'):
+            result = context.run(dict(question=f'先只看她，{stage}的事业运如何？', history=earlier), 1)
+            self.assertEqual(result['actual']['continuity'], 'clarify')
+        self.assertIsNone(context.explicit_subject('给我一个准确的时辰。'))
+        self.assertEqual(context.resolve_subject('今天就聊这么多。', earlier)[1], 'end')
+        self.assertEqual(context.resolve_subject('打住，替我草拟一封辞职信。', earlier)[1], 'switch')
+
+    def test_reflexive_follows_the_named_owner(self):
+        for text in ('我想给自个儿查明天的日运。', '查查我自个儿明天的运势。', '明天我自个儿的财运呢？', '我竞标的运势如何？'):
+            self.assertEqual(context.resolve_subject(text, history('看看我妈的事业。'))[0].kind, 'self')
+        self.assertEqual(context.resolve_subject('请看看我姐姐自个儿明年的事业运。', [])[0].kind, 'other')
+
+    def test_solo_after_joint_reading(self):
+        prior = history('给我和爱人看看合盘。')
+        for q in ('这回只看我先生一个人的工作运呢？', '单看我的先生呢？', '改看我先生的出国机会呢？'):
+            result = context.run(dict(question=q, history=prior), 1)
+            self.assertEqual(result['actual'], dict(subject='other', continuity='switch'))
+            self.assertFalse(result['evidence']['profile_revision'])
+        self.assertEqual(context.resolve_subject('朋友让我换岗，只问我一个人的事业运。', prior)[0].kind, 'self')
+
+    def test_stop_or_new_request(self):
+        prior = history('给我爸和叔叔做个合盘。')
+        for q in ('双方就停在这里吧，谢谢。', '不用接着解读了。'):
+            self.assertEqual(context.resolve_subject(q, prior)[1], 'end')
+        self.assertEqual(context.resolve_subject('不看合盘了，他一个人的财运呢？', prior)[1], 'clarify')
+        self.assertEqual(context.resolve_subject('不看合盘了，改看我明年的事业运。', prior)[0].kind, 'self')
+
+    def test_owner_precedes_date_range_but_reporter_does_not(self):
+        for period in ('明年元旦到明年年底', '2028年1月1日至2028年12月31日', '下个月到年底'):
+            for who in ('我夫人', '周女士', '我同事'):
+                result = context.run(dict(question=f'查一下{who}从{period}的运气如何？'), 1)
+                self.assertEqual(result['actual']['subject'], 'other')
+                self.assertFalse(result['evidence']['profile_revision'])
+            for prefix in ('看看我', '我太太问我'):
+                self.assertEqual(context.resolve_subject(f'{prefix}从{period}的运气如何？', [])[0].kind, 'self')
+
+    def test_select_by_name_after_joint_reading(self):
+        owner, action, _ = context.resolve_subject('单看林晨呢？', history('帮我和林晨做个合盘。'))
+        self.assertEqual((owner.kind, owner.person, action), ('other', '林晨', 'switch'))
+
+    def test_preposition_object_and_reading_manner(self):
+        for role in ('制片人', '队员', '展商'):
+            q = f'麻烦替那位{role}看看下个月的出行运。'
+            owner = context.resolve_subject(q, history('看看我的事业运。'))[0]
+            self.assertEqual((owner.kind, owner.person), ('other', role))
+            self.assertTrue(context.non_owner(q.replace('出行运', '出行运势'), []))
+        for q in ('请帮我详细解读明年的运势。', '替我再看看今年的事业运。', '队员替我问，今年我的财运如何？'):
+            self.assertEqual(context.resolve_subject(q, [])[0].kind, 'self')
+        for q in ('帮我先生看明年的财运。', '给我的同学查今年的运势。'):
+            self.assertEqual(context.resolve_subject(q, [])[0].kind, 'other')
+
+    def test_switch_from_joint_to_solo_and_back_to_self(self):
+        pair = history('我和对象做个合盘吧。')
+        solo = '合作先放下，只说我对象独自做生意吧。'
+        self.assertEqual(context.resolve_subject(solo, pair)[0].kind, 'other')
+        self.assertEqual(context.resolve_subject('对象讲完了，换看我本人的发挥。', pair)[0].kind, 'self')
+        previous = history('替我嫂子看看调任的工作运。')
+        self.assertEqual(context.resolve_subject('再说说她调过去的收入吧。', previous)[0].person, '嫂子')
+
+    def test_solo_selection_keeps_specific_topic(self):
+        prior = history('帮我和丈夫做个合盘。')
+        for target in ('我个人', '我丈夫一个人'):
+            owner = context.resolve_subject(f'那只说{target}的理财习惯呢？', prior)[0]
+            self.assertEqual(owner.topic, '理财习惯')

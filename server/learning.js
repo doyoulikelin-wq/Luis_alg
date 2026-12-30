@@ -73,7 +73,7 @@ function validCase(c, axisMap) {
 }
 function validRounds(data) {
   const middle = new Set(data.rounds.slice(1,-1).map(r => r.id));
-  if (data.cases.some(c => Object.keys(c.versions || {}).some(id => !middle.has(id)))) return false;
+  if (data.cases.some(c => Object.keys(c.versions || {}).some(id => c.split === 'holdout' || !middle.has(id)))) return false;
   return data.rounds.every((round,i) => {
     const totals = new Map(data.axes.map(a => [a.id,{passed:0,total:0}]));
     for (const c of data.cases) {
@@ -107,7 +107,7 @@ function validReplay(data) {
   const fresh = data.cases.filter(c => c.split === replay.split);
   if (!fresh.length || data.cases.some(c => c.split !== replay.split && Object.hasOwn(c,'replay'))) return false;
   return fresh.every(c => {
-    if (!scored(c) || Object.keys(c.versions || {}).length || !isMap(c.replay) ||
+    if (!scored(c) || !isMap(c.replay) ||
         Object.keys(c.replay).length !== earlier.length) return false;
     const results = earlier.map(({id}) => c.replay[id]);
     const keys = Object.keys(fields[c.axis]);
@@ -116,6 +116,27 @@ function validReplay(data) {
       validCheck(c,results);
   });
 }
+const groupRoles = {base:'原问',variant:'换个说法',contrast:'对照'};
+function validGroups(data) {
+  if (!Object.hasOwn(data,'groups')) return true;
+  if (!Array.isArray(data.groups)) return false;
+  if (!data.groups.length) return true;
+  const available = new Map(data.cases.filter(c => c.split === 'holdout').map(c => [c.id,c]));
+  return data.groups.every(g => {
+    if (!named(g,'axis','family','reason',...Object.keys(groupRoles))) return false;
+    const expected = [];
+    for (const role of Object.keys(groupRoles)) {
+      const c = available.get(g[role]);
+      if (!c || c.axis !== g.axis || !scored(c)) return false;
+      available.delete(c.id);
+      const labels = fields[c.axis];
+      if (Object.keys(c.expect).length !== Object.keys(labels).length ||
+          !Object.keys(labels).every(k => string(c.expect[k]) && Object.hasOwn(labels[k],c.expect[k]))) return false;
+      expected.push(encode(c.expect));
+    }
+    return expected[0] === expected[1] && expected[0] !== expected[2];
+  }) && available.size === 0;
+}
 function validate(data) {
   if (!named(data,'runId','baseline','candidate','dataset') || data.schema !== 1 || !date(data.createdAt) ||
       (data.reviews != null && (!Array.isArray(data.reviews) || !data.reviews.every(v =>
@@ -123,7 +144,7 @@ function validate(data) {
       !strings(data.notes) || !Array.isArray(data.axes) || !data.axes.every(a => named(a,'id','name','agent') &&
         Object.hasOwn(fields,a.id) && string(a.change) && string(a.baseline) && string(a.metric)) || !unique(data.axes)) return false;
   const index = new Map(data.axes.map(a => [a.id,a]));
-  return Array.isArray(data.cases) && data.cases.every(c => validCase(c,index)) && unique(data.cases) &&
+  return Array.isArray(data.cases) && data.cases.every(c => validCase(c,index)) && unique(data.cases) && validGroups(data) &&
     Array.isArray(data.events) && data.events.every(e => named(e,'id','agent','stage','title') &&
       date(e.at) && duration(e.ms) && string(e.detail) && Object.hasOwn(statusNames,e.status) &&
       ['axis','caseId','parent'].every(k => e[k] == null || string(e[k]))) && unique(data.events) &&
@@ -237,7 +258,7 @@ async function verifyImport(data) {
   if (!window.crypto?.subtle) throw new Error('当前浏览器无法核对报告指纹，请在本机或 HTTPS 页面导入。');
   const rows = data.cases.filter(c => c.split !== 'probe');
   const manifest = rows.map(c => [c.id,c.split,c.inputHash,c.expect,...(Object.hasOwn(c,'check') ? [c.check] : [])]);
-  if (await digest(manifest) !== data.dataset) {
+  if (await digest(data.groups?.length ? [manifest,data.groups] : manifest) !== data.dataset) {
     throw new Error('题集指纹不一致，请核对题号、分组、顺序、输入指纹、预期和内容核对规则。');
   }
   if (Object.hasOwn(data,'sources') && (!isMap(data.sources) || await digest(data.sources) !== data.candidate)) {
@@ -248,6 +269,7 @@ async function verifyImport(data) {
   if (mismatch) throw new Error('题目 ' + mismatch.id + ' 的输入指纹不一致，请核对能力、问题、前文和补充资料。');
 }
 function openReport(data, live) {
+  $('variants')?.remove();
   probes = data.cases.filter(c => c.split === 'probe');
   report = probes.length ? {...data,cases:data.cases.filter(c => c.split !== 'probe')} : data;
   axes = new Map(data.axes.map(a => [a.id,a]));
@@ -463,6 +485,10 @@ function overview() {
   for (const a of report.axes) {
     const items = measured.filter(c => c.axis === a.id);
     const n = items.length;
+    if (!n && split === 'holdout') {
+      table.append(group('columns axis',el('span','',a.name),el('small','untested','本轮无新题')));
+      continue;
+    }
     const b = button('',() => showCases(a.id),'columns axis');
     const bars = group('bars'), counts = group('counts');
     const passed = ['before','after'].map(k => items.filter(c => c[k].pass).length);
@@ -502,7 +528,48 @@ function svg(tag,attrs,text) {
   if (text != null) node.textContent = text;
   return node;
 }
+function renderGroups(axis) {
+  const previous = $('variants');
+  if (previous && previous.dataset.axis === axis && split === 'holdout') return;
+  previous?.remove();
+  if (split !== 'holdout' || !report.groups?.length) return;
+  const groups = report.groups.filter(g => !axis || g.axis === axis);
+  if (!groups.length) return;
+  const cases = new Map(report.cases.map(c => [c.id,c]));
+  const last = report.rounds.length - 1;
+  const replay = report.replay && last > 1;
+  const prior = c => replay ? c.replay[report.rounds[last-1].id] : c.before;
+  const old = replay ? '第 ' + versionNo(last-1) + ' 版' : '基线';
+  const current = report.replay ? '第 ' + versionNo(last) + ' 版' : '改后';
+  let before = 0, after = 0;
+  const rows = groups.map(g => {
+    const items = Object.keys(groupRoles).map(role => cases.get(g[role]));
+    const hits = items.filter(c => prior(c).pass).length;
+    const now = items.filter(c => c.after.pass).length;
+    if (hits === 3) before++;
+    if (now === 3) after++;
+    const row = fold(axes.get(g.axis).name + ' · ' + g.family,el('p','muted',g.reason));
+    row.firstChild.append(el('span',now === 3 ? 'good' : 'bad','　' + hits + '/3 → ' + now + '/3'));
+    items.forEach((c,i) => {
+      const link = button('',() => showCases(c.axis,'',c),'variantCase');
+      link.append(group('between',el('b','',Object.values(groupRoles)[i] + ' · 预期 ' + decision(c.axis,c.expect)),
+        el('small','',(prior(c).pass ? '命中' : '未中') + ' → ' + (c.after.pass ? '命中' : '未中'))),
+        el('span','',questionLabel(c) + ' →'));
+      row.append(link);
+    });
+    return row;
+  });
+  const box = fold('换个说法还能答对吗？',el('p','muted','前两问意思相同，对照题应换个动作。三题动作都命中才算整组通过。'),...rows);
+  box.id = 'variants';
+  box.dataset.axis = axis;
+  const score = el('span','groupScore');
+  score.append(el('span','','整组通过'),el('span','',old + ' ' + before + '/' + groups.length),
+    el('span','','→ ' + current + ' ' + after + '/' + groups.length + ' 组'));
+  box.firstChild.append(score);
+  $('chart').after(box);
+}
 function renderChart() {
+  renderGroups($('ability').value);
   const chart = $('chart');
   const rounds = report.rounds;
   $('replay').hidden = !report.replay || Boolean(split && split !== report.replay.split);
@@ -642,7 +709,17 @@ function renderChart() {
     }
   }
   describe();
-
+  if (scroll.scrollWidth > scroll.clientWidth) {
+    // 首屏保留完整的数据列，避免边缘只露出半个百分比。
+    const columns = Math.floor(scroll.clientWidth / step);
+    const first = Math.min(rounds.length - columns,roundIndex - Math.floor(columns / 2));
+    const origin = left - step / 2;
+    const end = first < 0 ? origin + Math.floor((scroll.clientWidth - origin) / step) * step : columns * step;
+    scroll.style.maxWidth = end + 'px';
+    scroll.scrollLeft = Math.max(0,origin + first * step);
+    const labels = replay ? '命中数、题数、版本' : '命中数、实测数、轮次';
+    scroll.before(el('small','panHint','左右滑动查看各轮' + (compact ? ' · 图下依次为' + labels : '')));
+  }
 }
 
 const voteNames = {agree:'赞同',issue:'有问题'};

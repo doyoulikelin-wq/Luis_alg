@@ -17,7 +17,10 @@ class SubjectBoundary(unittest.TestCase):
         history = ['只看我妹妹今年的事业运。', '好，先说妹妹。']
         context, intent, tool = self.decide(history, '那明年呢？')
         self.assertEqual(context['actual'], dict(subject='other', continuity='continue'))
-        self.assertNotIn(intent['actual']['action'], ('personal', 'profile'))
+        # 问妹妹的运势属于单人解读，不能调用本人的命盘。
+        self.assertEqual(intent['actual']['action'], 'personal')
+        self.assertFalse(context['evidence']['profile_revision'])
+        self.assertEqual(tool['actual']['window'], 'none')
         self.assertEqual(tool['evidence']['tool'], 'none')
         self.assertNotIn('profile', tool['evidence'])
 

@@ -79,6 +79,7 @@ python3 -B learning_lab.py --previous /tmp/guigui-round-1/report.json \
 - `--extra` 接收以能力名分组的 JSON，各样本包含 `id`、`question`、交替的用户与助手发言 `history`、`context` 和 `expect`。可从试问导出，确认标注后再加入。
 - `--checks` 接收以题号索引的内容规则。每条带 `label`，并指定必含字串列表 `requires`、排除字串列表 `excludes` 或需严格相等的证据字段 `evidence`。策略只接收问题、历史和上下文。
 - `--holdout` 使用相同格式的独立文件，旁边的 `manifest.json` 需包含封存原始文件的 `sha256`。锁定策略后再打开独立题。相同能力的重复输入会被拒绝。查阅过的题用 `--reviewed` 按原始指纹复盘，与下一批盲测分别统计。
+- 要观察换说法后的表现，在封题时把同目录 `groups.json` 的原始 SHA-256 存为清单的 `groupsSha256`。分组为数组，每组含能力 `axis`、组名 `family`、变化说明 `reason` 和三个题号 `base`、`variant`、`contrast`。每道盲题只归一组，原问与同义问的预期相同，改变条件后预期不同。三个动作全部正确才算整组通过。盲测页能逐组打开原题，此项不增加总分，也不向策略提供分组。
 - 默认拒绝混用已变更的输入、预期或旧版动作。明确指定 `--common-only` 时，受影响的历史观察会列入 `excludedHistory`，本轮仍照常评估。回看各轮同题时只比较全程有结果的样本。
 - 每次用 `--previous` 接续，运行器都会把此前见过的输入指纹写入 `priorInputs`。即使某题中途移除或换了编号，仍会按已见题处理。旧格式存档只提供当时保留下来的输入。
 

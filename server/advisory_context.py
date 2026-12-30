@@ -378,10 +378,21 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
     if 'luck' in unavailable and neighboring_luck and facts.get('periods',{}).get('luck',{}).get('timeline'):
         facts['requested_other_luck'] = True
         unavailable.remove('luck')
-    if 'luck' in periods and re.search(r'起运|几岁.{0,12}(?:大运|交运)|第一步.{0,4}运|交运年龄',question):
+    if 'luck' in periods and re.search(r'起运|(?:几岁|多少岁).{0,12}(?:大运|交运|换运)|第一步.{0,4}运|交运年龄',question):
         timeline = facts.get('periods',{}).get('luck',{}).get('timeline')
         if timeline and timeline.get('first_starts_at'):
             facts['first_luck'] = {k:timeline[k] for k in ('direction','first_starts_at','timezone') if k in timeline}
+            if ('luck' not in unavailable and routes.get('chart_request') == 'self'
+                    and not routes.get('selected_chart') and re.search(r'几岁|多少岁|交运年龄', question)):
+                # A birthday and a transition need not fall in the same order
+                # every year. Reuse the checked local-age schedule at this instant.
+                schedule = luck_periods.luck_schedule(profile, now, expected_luck=flow['luck'])
+                if schedule and schedule['first_starts_at'] == timeline['first_starts_at']:
+                    facts['first_luck']['age_in_completed_years'] = schedule['first_age']
+                    for row in schedule['periods']:
+                        if row['starts_at'] == timeline['next']['starts_at']:
+                            timeline['next']['age_in_completed_years'] = row['start_age']
+                            break
         elif not profile or not all(profile.get(k) for k in ('year','month','day')):
             facts['first_luck'] = ('本次只给了干支，没有可换算的出生年月日。'
                                    '算起运岁月或区间还需公历或农历出生日期、出生时间范围、当地时区及排运性别，'

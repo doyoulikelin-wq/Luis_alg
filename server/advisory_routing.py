@@ -196,7 +196,8 @@ def active_task(question, route=None):
     import dao_context
 
     declined = feng_shui.declined_subject(parts[0], _READING_TOPICS)
-    if ((dao_context._DECLINE_PAIR.search(parts[0]) and _READING_TOPICS.search(parts[1]))
+    if ((dao_context._DECLINE_PAIR.search(parts[0])
+         and (_READING_TOPICS.search(parts[1]) or _BACK_TO_SELF.match(parts[1].strip())))
             or (declined and re.search(dao_context._PAIR_VERB + '|合婚', parts[1]))):
         return parts[1].strip()
     if not declined or declined == route or (declined == 'personal' and route == 'chat'):
@@ -608,8 +609,31 @@ def local_intent(question, nearby):
 
 
 _OTHER = rf'(?:{advisory_days._OTHER_SUBJECT.pattern}|对方|伴侣|家人|那个人)'
+_OTHER_OWNER = rf'(?:我的?)?(?:{_OTHER}|太太|先生|爱人|搭档)'
+_INDIVIDUAL_OTHER = re.compile(
+    rf'(?:^|[，,。；;])(?:那|现在|这次|请)?(?:只|单独)(?:看看?|分析|解读)(?:一下)?'
+    rf'{_OTHER_OWNER}(?:一个人)?的?[^，,。；;]*[。！？!?]*$')
+# Keep the subject next to the request verb. A person in an earlier
+# background clause must not take ownership of a later first-person request.
+_DATED_OTHER = re.compile(
+    rf'(?:^|[，,。；;])(?:(?:请|帮我|给我)?(?:查查?|看看?|算算?|分析|解读)(?:一?下)?)?'
+    rf'{_OTHER_OWNER}(?:从|自)?([^我，,。！？!?；;]{{1,14}})(?:到|至|[-–—])'
+    r'[^我，,。！？!?；;]{1,14}的?(?:运气|运势|财运|事业运|工作运|感情运)')
+# In a delegated reading the beneficiary is the noun before the reading
+# verb. Do not carry it across a clause boundary to a later request.
+_PROXY_READING = re.compile(
+    r'[替帮给]([^，,。；;！？!?]{1,16}?)(?:看|查|算|分析|解读)'
+    rf'[^，,。；;！？!?]*?(?:运|{_READING_TOPICS.pattern})[^，,。；;！？!?]*[。！？!?]*$')
+_END_READING = re.compile(
+    r'(?:(?:合盘|合婚|解读|分析)(?:就|先)?(?:停在这[儿里]?|到此为止|到这[儿里]?)'
+    r'|(?:不用|不要|不必|别)(?:接着|继续|再)(?:分析|解读|推演|看盘))'
+    r'[了吧]*(?:[，,。](?:够了|谢谢))?[。！!]*$')
 _DIRECTION = (r'(?:(?:应该|该|要|先|优先|重点|全力){0,3}(?:选(?:择)?|做|主攻|专攻|梭哈|押注|把精力先?放在))'
               r'(?:什么|哪一?个)(?:方向|方案|项目)?上?')
+_RELAYED_READING = re.compile(
+    r'(?:^|[，,。；;])\s*(?:请|我的?|我在复述|我在转述)?'
+    rf'(?:代问|(?:帮|替)(?:我的?)?{_OTHER}问|{_OTHER}(?:(?:托|让)我问|(?:发来|转来)?的?(?:语音|原话|留言)))'
+    r'(?:是|里问|如下)?[，,：:。\s]')
 _OTHER_READING = re.compile(
     rf'{_OTHER}的?(?:[{reading_context._STEMS}][{reading_context._BRANCHES}])?(?:大运|起运|交运|流[年月日时]|四柱)|'
     r'换(?:一?个|一?张|成|到|另一个)?(?:新|别的)?(?:人(?:看|来|算|的|[，。！？\s]|$)|命?盘|八字)|'
@@ -725,6 +749,15 @@ def reading_barrier(question):
     # A person in the background clause need not own the requested chart.
     # A quote or a relayed question still belongs to its original speaker.
     target = subject
+    if re.search(r'大运|交运|换运', subject):
+        if _RELAYED_READING.search(subject) or re.match(
+                r'(?:这|下面|以下)是(?!我(?:自己)?的|本人的)[^，。！？：:]{1,12}的(?:问题|原话|留言)[：:,，]', subject):
+            return 'other'
+        if '大运' in subject:
+            for recipient in _LUCK_RECIPIENT.finditer(subject):
+                name = recipient[1] or _AGES.sub('', recipient[2])
+                if name and not re.fullmatch(r'(?:我(?:自己)?|本人)(?:详细|未来|接下来)?', name):
+                    return 'other'
     if (not advisory_days._QUOTES.search(question)
             and not re.search(r'说|转述|代问|让我问|问[，,。！？!?]', subject)):
         target = re.split(r'[，,。；;！？!?\n]\s*(?=(?:帮我|给我|请|看看?|算算?|分析|解读|那){0,3}'
@@ -750,7 +783,7 @@ def reading_barrier(question):
 
 
 _GANZHI = re.compile(rf'[{reading_context._STEMS}][{reading_context._BRANCHES}]')
-_BIRTH_YEAR_REPLY = re.compile(r'我(?:是)?([12]\d{3}|\d{2})年(?:出生|生)的?[呀啊呢嘛吧。！!，,]*')
+_BIRTH_YEAR_REPLY = re.compile(r'我(?:(?:是)?([12]\d{3}|\d{2})年(?:出生|生)的?|出?生于([12]\d{3}|\d{2})年)[呀啊呢嘛吧。！!，,]*')
 
 
 def reading_bridge(text, focus):
@@ -829,8 +862,88 @@ def reading_anchor(question, prior, recent):
     return anchor
 
 
+_NEXT_QUOTE = re.compile(
+    r'(?:下一?[句条段]|接下来|下[面边]).{0,24}(?:原话|语音|代问|转写|转文字|转述|留言|的问题|问的)'
+    r'|转发.{0,16}(?:原话|问题|消息|留言)|把.{0,16}(?:原话|问题|消息|留言)(?:复制|转发|发|贴)(?:给)?你'
+    r'|(?:让我|托我)代问|(?:替|帮)(?!我问|我自己)[^，。！？]{1,8}?问(?!题)'
+    r'|(?:换|接下来).{0,10}自己来?问|(?:接下来|下面)让.{1,8}来?问')
+_AGE = r'(?:\d{1,3}|一?百|[一二三四五六七八九]?十[一二三四五六七八九]?|[零一二两三四五六七八九])'
+_AGES = re.compile(
+    rf'(?<![\d零一二两三四五六七八九十百])(?:从)?({_AGE})(?:(?:周?岁)?(?:到|至|[-~～—–])({_AGE}))?周?岁'
+    r'(之后|以后|起|开始|之前|以前|之间)?')
+# “给谁排” and “排谁的” both identify the recipient. The method and
+# ordering following the recipient do not form part of a name.
+_LUCK_RECIPIENT = re.compile(
+    r'(?:给|替|为)([^，。！？、,]{1,10}?)(?=按|重新|从头|排|列|整理|梳理)'
+    r'|(?:排|列|整理|梳理|把)(?:一下|一[张份]|出)?([^，。！？、,]{1,24}?)的大运')
+_SELF_SPEAKER = re.compile(
+    r'(?:^|[，,。；;])(?:接下来|下面|下一?[句条])?是?(?:我(?:接下来)?自己|我本人|本人)(?:来?问|的问题)[。！!\s]*$')
+_BACK_TO_SELF = re.compile(r'^(?:现在|这次)?(?:改问|换回|说回|问回|回到)(?:我自己|我本人|本人)[，,。；;]?')
+_WHEN_LUCK = r'(?:什么时候|啥时候|何时|几时|哪一?[年月日天]|几号|几月几号)'
+_WHICH_LUCK = r'(?:哪一?步|什么|啥|哪一?个|第几步)'
+_LUCK_PERIOD = rf'(?:{_WHICH_LUCK}大运|大运(?:是|走到?)?{_WHICH_LUCK})'
+_LUCK_CHANGE = rf'(?:(?:{_WHEN_LUCK}|几岁|多少岁)(?:会|要|才)?[交换]大?运|[交换]大?运(?:时间)?是?{_WHEN_LUCK})'
+_LUCK_BOUNDARY = rf'(?:下一?步)?(?:还有多久|到?{_WHEN_LUCK})(?:切换|换(?:下一?步|大?运)?|交运|结束|到期|开始)'
+_LUCK_QUESTION = re.compile(
+    r'(?:现在|目前|眼下|当前)?(?:我|本人)?的?(?:现在|目前|眼下|当前|正在)?'
+    r'(?:处于|处在|在|是)?(?:走着?|走到)?的?是?(?:这步|这一步|下一?[次回])?'
+    rf'(?:{_LUCK_PERIOD}(?:[呢啊呀，,？?。；;]*{_LUCK_BOUNDARY})?'
+    rf'|大运{_LUCK_BOUNDARY}|{_LUCK_CHANGE})')
+_DIRECT_PERIOD = re.compile(
+    rf'(?:请|麻烦你?)?(?:帮我|给我)(?:查查?|看看?|算算?|核对)(?:一?下)?'
+    rf'(?:现在|目前|眼下|当前|正在)(?:在|正)?走的?是?{_LUCK_PERIOD}[啊呢吗？?。]*')
+_LUCK_SOURCE = re.compile(
+    r'(?:按(?:照)?|照|用|根据)(?:我|本人)的?(?:存好|保存|已存|已保存)?的?(?:生辰|出生资料|资料|档案|八[字自]|命盘)')
+
+
+# “我” may be the beneficiary or a possessive. Only accept an entire
+# first-person phrase with an optional chart source and verb modifiers.
+_SELF_BENEFICIARY = re.compile(
+    rf'(?:我(?:自己|本人)?|本人|自己)(?:{_LUCK_SOURCE.pattern})?'
+    r'(?:再|先|重新|直接|顺便)?(?:(?:好好|仔细|详细|认真|简单|具体|大概|快速)地?)?')
+
+
+def _prior_luck_owner_excluded(previous):
+    """Resolve the omitted subject from the latest user task, not every mention of a person."""
+    import dao_context
+    import memory_events
+
+    source = re.sub(r'(?:不|没)授权你?', '不许', previous).replace('数据', '资料')
+    if dao_context._refused_source(source):
+        return True
+    if _SELF_SPEAKER.search(previous) or _BACK_TO_SELF.match(previous):
+        return False
+    subject = memory_events._THIRD.sub('他', previous)
+    return reading_barrier(previous) == 'other' or bool(re.search(
+        r'(?:聊|问|看)(?:我的?)?他(?=[，,。！？]|$)|(?:让|手机给)(?:我的?)?他'
+        r'|(?:我是|现在是)他|他(?:的?(?:出生|资料|问题)|发给我的问题)'
+        r'|(?:提?问|看)的人是(?!我自己|本人|我[。，,！!]|我$)|不问我自己', subject))
+
+
+def single_luck_request(question, routes):
+    """Only refine a proposed lifetime table after the normal owner/task checks."""
+    if (routes.get('reading_action') not in ('schedule', 'new') or routes.get('reading_focus') != ['luck']
+            or routes.get('chart_request') != 'self' or routes.get('route') != 'personal'):
+        return False
+    text = re.sub(r'\s+', '', question).rstrip('呢啊呀吗嘛，,？?。；;')
+    if birth := _BIRTH_YEAR_REPLY.match(text):
+        text = text[birth.end():]
+    if routes.get('direct_period') and _DIRECT_PERIOD.fullmatch(text):
+        return True
+    text = _BACK_TO_SELF.sub('', text)
+    # Do not search past an unknown speaker, quoted instruction or birth claim.
+    text = re.sub(r'^(?:请问?|麻烦你?|能否?|可以|我想知道)?(?:帮我|给我)?', '', text)
+    source = _LUCK_SOURCE.match(text)
+    if source:
+        text = text[source.end():].lstrip('，,')
+    text = re.sub(r'^(?:核实|核对|算算?|看看?|查查?)(?:一?下(?![次回]))?[，,]?', '', text)
+    return bool((source or re.search(r'我|本人', text)) and _LUCK_QUESTION.fullmatch(text))
+
+
 def reading_plan(question, routes, prior, previous_mode):
     """Accept only a scope/action. Get all pillars and period evidence locally."""
+    if single_luck_request(question, routes):
+        return dict(routes, reading_action='new'), None
     action = routes.get('reading_action')
     period = _period_intent(question)
     current = _CURRENT_OUTLOOK.fullmatch(question) or period == 'self'
@@ -936,6 +1049,29 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
     # Apply the account boundary before any early return to the ordinary writer.
     if not text_task and not test_chart:
         active = advisory_days.active_text(question)
+        # The final task overrides a stale personal proposal, including one
+        # returned as plain JSON when no tool was offered for a comparison.
+        if app and _END_READING.search(active):
+            return {'route':'chat', 'chart_request':'none'}, False, False
+        period = _DATED_OTHER.search(active) if app else None
+        proxy = _PROXY_READING.search(active) if app else None
+        if app and (_INDIVIDUAL_OTHER.search(active)
+                    or (proxy and not _SELF_BENEFICIARY.fullmatch(proxy[1]))
+                    or (period and (_YEAR_WORD.match(period[1]) or _MONTH_WORD.match(period[1])))):
+            return {'route':'chat', 'chart_request':'other'}, False, False
+        # A first-person question in an announced quotation belongs to its
+        # speaker. Only the immediately preceding user can announce this turn.
+        if (app and routes.get('reading_action') in ('new', 'schedule') and not _BACK_TO_SELF.match(question)
+                and re.search(r'大运|交运|换运', question)):
+            previous = next((r['content'] for r in reversed(nearby) if r['role'] == 'user'), '')
+            if _NEXT_QUOTE.search(previous) and not _SELF_SPEAKER.search(previous):
+                return {'route':'chat', 'chart_request':'other'}, factual, text_task
+            # A direct request can omit the subject after ordinary conversation.
+            # Preserve a previously named chart owner until the speaker changes.
+            if _DIRECT_PERIOD.fullmatch(question):
+                if previous and _prior_luck_owner_excluded(previous):
+                    return {'route':'chat', 'chart_request':'other'}, factual, text_task
+                routes = dict(routes, direct_period=True)
         if (advisory_days.accessory_for_other(active)
                 or (advisory_days.OTHER_PERSON.search(active) and
                     (route == 'chat' or advisory_days.other_date_mentioned(question)))):

@@ -180,9 +180,32 @@ def compare(rows):
     return dict(fixed=fixed, regressions=lost, errors=errors, failed=failed)
 
 
-def fingerprint_rows(rows):
-    return digest([[r['id'], r['split'], r['inputHash'], r['expect']] +
-                   ([r['check']] if 'check' in r else []) for r in rows])
+def fingerprint_rows(rows, groups=None):
+    items = [[r['id'], r['split'], r['inputHash'], r['expect']] +
+             ([r['check']] if 'check' in r else []) for r in rows]
+    if groups is None or groups == []:
+        return digest(items)
+    # Each family tests two equivalent requests and a counterexample independently.
+    # Freeze the assignment with the questions, never expose it to the policies.
+    pool = {row['id']: row for row in rows if row['split'] == 'holdout'}
+    if not isinstance(groups, list):
+        raise ValueError('请提供独立题的变式分组。')
+    for group in groups:
+        if not isinstance(group, dict) or not all(
+                isinstance(group.get(k), str) and group[k].strip()
+                for k in ('axis', 'family', 'base', 'variant', 'contrast', 'reason')):
+            raise ValueError('每组需要能力、名称、三个题号和对照说明。')
+        answers = []
+        for key in ('base', 'variant', 'contrast'):
+            row = pool.pop(group[key], None)
+            if not row or row['axis'] != group['axis']:
+                raise ValueError('每道独立题须且只能在所属能力中归组一次。')
+            answers.append(row['expect'])
+        if not answers[0] == answers[1] != answers[2]:
+            raise ValueError('同义变式须与原问同判，对照问须改变预期。')
+    if pool:
+        raise ValueError('仍有独立题未归组。')
+    return digest([items, groups])
 
 
 def check_record(report):
@@ -199,7 +222,8 @@ def check_record(report):
     if any(row['split'] == 'holdout' and row['inputHash'] in exposed for row in rows):
         raise ValueError('已见输入不能在后续轮次再次计入盲测。')
     if (report.get('schema') != 1 or report.get('baseline') != BASE or len(rounds) < 2
-            or report['dataset'] != fingerprint_rows(rows) or not rows or report['summary'] != compare(rows)
+            or report['dataset'] != fingerprint_rows(rows, report.get('groups'))
+            or not rows or report['summary'] != compare(rows)
             or len({r['id'] for r in rows}) != len(rows) or len({r['inputHash'] for r in rows}) != len(rows)
             or rounds[0]['version'] != report['baseline'] or rounds[-1]['version'] != report['candidate']
             or digest(report['sources']) != report['candidate']
@@ -216,6 +240,8 @@ def check_record(report):
             raise ValueError('同题复测的版本或题集与报告不一致。')
         datetime.fromisoformat(replay['at'].replace('Z', '+00:00'))
     for row in rows:
+        if row['split'] == 'holdout' and row.get('versions'):
+            raise ValueError('本轮独立题的旧版复测不能计入历史实测。')
         if (specimen(row['axis'], row, row['split'])['inputHash'] != row['inputHash']
                 or set(row.get('versions', {})) - history):
             raise ValueError('实验输入或轮次不一致。')
@@ -285,10 +311,14 @@ def verified_feedback(feedback, report):
     return verified
 
 
-def run(pack=None, *, probe=False, previous=None, feedback=None, common_only=False, checks=None):
+def run(pack=None, *, probe=False, previous=None, feedback=None, common_only=False, checks=None,
+        groups=None, baseline_policies=None):
     start = time.perf_counter()
     created = stamp()
     policies = {key: importlib.import_module('learning_' + key) for key in AXES}
+    # A replay can bind the old adapters to their original service dependencies.
+    # Scoring and the exact input contract stay here for both versions.
+    baseline = policies if baseline_policies is None else baseline_policies
     rows = load_cases(pack or {}, policies, probe=probe)
     exposed = set()
     if previous is not None:
@@ -305,13 +335,13 @@ def run(pack=None, *, probe=False, previous=None, feedback=None, common_only=Fal
                 if 'check' in row:
                     raise ValueError('同一个样本只允许指定一次内容核对。')
                 row['check'] = check_rule(checks[row['id']])
-    axes = [dict(id=key, name=name, agent='H' + str(101+i), baseline=policies[key].BASELINE,
+    axes = [dict(id=key, name=name, agent='H' + str(101+i), baseline=baseline[key].BASELINE,
                  change=policies[key].CHANGE, metric=policies[key].METRIC)
             for i, (key, (name, _)) in enumerate(AXES.items())]
     # Include the executable policy text, not the generated score, in the version identity.
     source = {key: hashlib.sha256(Path(p.__file__).read_bytes()).hexdigest() for key, p in policies.items()}
     fingerprint = digest(source)
-    dataset = fingerprint_rows(rows)
+    dataset = fingerprint_rows(rows, groups)
     events, rounds, omitted = [], [], []
     recent = verified_feedback(feedback, previous) if feedback is not None and previous else []
     applicable = {(r['id'], r['inputHash']) for r in rows}
@@ -339,6 +369,7 @@ def run(pack=None, *, probe=False, previous=None, feedback=None, common_only=Fal
         event('H100', 'review', '独立题转入复盘',
               f'此前已开封 {released} 题，只计入复盘题，新一批盲测另行统计。', parent=parent)
     for version, key, title in [(0, 'before', '回放基线'), (1, 'after', '运行候选')]:
+        runners = baseline if version == 0 else policies
         batch = 'base' if version == 0 else 'candidate'
         start_batch = time.perf_counter()
         anchor = event('H100', batch, title, '固定相同输入，按七项能力分别执行。', parent=parent)
@@ -349,7 +380,7 @@ def run(pack=None, *, probe=False, previous=None, feedback=None, common_only=Fal
                 continue
             at, tick = stamp(), time.perf_counter()
             for row in selected:
-                row[key] = execute(policies[axis['id']], row, version)
+                row[key] = execute(runners[axis['id']], row, version)
                 if 'check' in row:
                     row[key]['contentPass'] = content_check(row['check'], row[key])
             hits = sum(r[key]['pass'] is True for r in selected)
@@ -373,6 +404,18 @@ def run(pack=None, *, probe=False, previous=None, feedback=None, common_only=Fal
     gate = event('H100', 'compare', '逐题复核',
                  f"改善 {len(diff['fixed'])} 题，回退 {len(diff['regressions'])} 题，候选未过 {len(diff['failed'])} 题。",
                  parent=parent, status='review' if diff['failed'] else 'ok')
+    if groups:
+        index = {row['id']: row for row in rows}
+
+        def full_hits(key):
+            return sum(all(index[g[field]][key]['pass'] for field in ('base', 'variant', 'contrast'))
+                       for g in groups)
+
+        hits = full_hits('after')
+        event('H100', 'check', '同义变式与反例一起核对',
+              f"原问、换个说法和改变条件后的对照问，三个动作都对才算通过。共 {len(groups)} 组，"
+              f"改前通过 {full_hits('before')} 组，本轮通过 {hits} 组。分组结果不重复计分。",
+              parent=gate, status='ok' if hits == len(groups) else 'review')
     for axis in axes:
         scored = [r for r in rows if r['axis'] == axis['id'] and r['expect']]
         if not scored:
@@ -434,10 +477,13 @@ def run(pack=None, *, probe=False, previous=None, feedback=None, common_only=Fal
     events.sort(key=lambda e: e['at'])
     event('H100', 'finish', '封存本次回放', '全部结果保留，含错误与回退。', parent=parent,
           status='review' if needs_review else 'ok')
-    return dict(schema=1, runId=run_id, createdAt=created, baseline=BASE, candidate=fingerprint,
-                dataset=dataset, sources=source, priorInputs=sorted(exposed), axes=axes,
-                cases=rows, events=events, rounds=rounds,
-                notes=notes, reviews=reviews, excludedHistory=omitted, summary=diff, durationMs=elapsed(start))
+    report = dict(schema=1, runId=run_id, createdAt=created, baseline=BASE, candidate=fingerprint,
+                  dataset=dataset, sources=source, priorInputs=sorted(exposed), axes=axes,
+                  cases=rows, events=events, rounds=rounds,
+                  notes=notes, reviews=reviews, excludedHistory=omitted, summary=diff, durationMs=elapsed(start))
+    if groups:
+        report['groups'] = groups
+    return report
 
 
 def snapshot(report):
@@ -456,12 +502,22 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding='utf-8'))
 
 
-def read_holdout(path, manifest):
+def read_holdout(path, manifest, *, with_groups=False):
     data = Path(path).read_bytes()
     seal = read_json(manifest)
     if hashlib.sha256(data).hexdigest() != seal['sha256']:
         raise ValueError('独立题集与事先封存的指纹不同。')
-    return json.loads(data)
+    if not with_groups:
+        return json.loads(data)
+    groups = None
+    if 'groupsSha256' in seal:
+        raw = Path(manifest).with_name('groups.json').read_bytes()
+        if hashlib.sha256(raw).hexdigest() != seal['groupsSha256']:
+            raise ValueError('变式分组与事先封存的指纹不同。')
+        groups = json.loads(raw)
+        if not groups:
+            raise ValueError('封存的分组不能为空。')
+    return json.loads(data), groups
 
 
 def main():
@@ -497,14 +553,16 @@ def main():
         report = read_json(args.report)
         check_record(report)
     else:
-        inputs = {}
+        inputs, groups = {}, None
         if args.holdout:
-            inputs['holdout'] = read_holdout(args.holdout, args.holdout.with_name('manifest.json'))
+            inputs['holdout'], groups = read_holdout(args.holdout, args.holdout.with_name('manifest.json'),
+                                                     with_groups=True)
         if args.extra:
             inputs['feedback'] = read_json(args.extra)
         if args.reviewed:
             inputs['reviewed'] = read_holdout(args.reviewed, args.reviewed.with_name('manifest.json'))
-        report = run(inputs, common_only=args.common_only, checks=read_json(args.checks) if args.checks else None,
+        report = run(inputs, common_only=args.common_only, groups=groups,
+                     checks=read_json(args.checks) if args.checks else None,
                      previous=read_json(args.previous) if args.previous else None,
                      feedback=read_json(args.feedback) if args.feedback else None)
     if args.out:

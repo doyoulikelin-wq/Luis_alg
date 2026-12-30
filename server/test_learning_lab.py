@@ -55,6 +55,18 @@ class LearningLab(unittest.TestCase):
         self.assertEqual({key: row[key] for key in data}, data)
         self.assertEqual(raw, sample('hidden', check=rule, **data))
 
+    def test_archived_baseline_keeps_service_changes_out_of_old_results(self):
+        original = lab.run()
+        archived = {axis: copy.copy(sys.modules['learning_' + axis]) for axis in lab.AXES}
+        self.intent.run = lambda case, version: result('pair')
+        with self.assertRaisesRegex(ValueError, '基线已变'):
+            lab.run(previous=original)
+        trial = lab.run(previous=original, baseline_policies=archived)
+        row, = trial['cases']
+        self.assertEqual(row['before']['actual'], {'action': 'chat'})
+        self.assertEqual(row['after']['actual'], {'action': 'pair'})
+        self.assertEqual(row['versions']['r1'], original['cases'][0]['after'])
+
     def test_nested_evidence_order_survives_report_round_trip(self):
         calls = []
 
@@ -229,6 +241,44 @@ class LearningLab(unittest.TestCase):
             with self.subTest(other=other), self.assertRaises(ValueError):
                 lab.run({'holdout': {'intent': [other]}})
 
+    def test_families_require_all_three_questions_and_hide_their_roles(self):
+        batch = {'intent': [sample('base'), sample('another'), sample('counter', expect={'action': 'pair'})]}
+        group = dict(axis='intent', family='对象', reason='换说法，再换当事人',
+                     base='base', variant='another', contrast='counter')
+        seen = []
+
+        def decide(case, version):
+            seen.append(set(case))
+            return result('pair' if version and case['question'].endswith('counter') else 'chat')
+
+        self.intent.run = decide
+        with tempfile.TemporaryDirectory() as root:
+            questions, groups, manifest = (Path(root) / name for name in ('data.json', 'groups.json', 'manifest.json'))
+            questions.write_text(lab.encode(batch))
+            groups.write_text(lab.encode([group]))
+            manifest.write_text(lab.encode(dict(sha256=lab.digest(batch), groupsSha256=lab.digest([group]))))
+            args = ['learning_lab.py', '--holdout', str(questions)]
+            with patch.object(sys, 'argv', args), contextlib.redirect_stdout(io.StringIO()) as out:
+                lab.main()
+            groups.write_text(lab.encode([group | {'reason': '更改分组说明'}]))
+            with self.assertRaisesRegex(ValueError, '变式分组'):
+                lab.read_holdout(questions, manifest, with_groups=True)
+        report = json.loads(out.getvalue())
+        lab.check_record(report)
+        self.assertEqual(report['groups'], [group])
+        self.assertEqual(seen, [{'question', 'history', 'context'}] * 8)
+        self.assertTrue(any('改前通过 0 组，本轮通过 1 组' in e['detail'] for e in report['events']))
+        report['groups'][0]['reason'] = '事后改变说明'
+        with self.assertRaises(ValueError):
+            lab.check_record(report)
+        for wrong in (dict(axis='tools'), dict(base='a'), dict(contrast='another'),
+                      dict(contrast='base', base='counter')):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                lab.run({'holdout': batch}, groups=[group | wrong])
+        batch['intent'].append(sample('unmatched'))
+        with self.assertRaisesRegex(ValueError, '未归组'):
+            lab.run({'holdout': batch}, groups=[group])
+
     def test_exposed_holdout_cannot_be_renamed_or_counted_as_fresh(self):
         original = sample('seen')
         sealed = {'intent': [original]}
@@ -309,13 +359,18 @@ class LearningLab(unittest.TestCase):
         self.assertIs(new['replay']['r1']['pass'], False)
         self.assertIs(new['after']['pass'], True)
 
-        for change in ('score', 'version', 'dev'):
+        for change in ('score', 'version', 'dev', 'history', 'history_only'):
             altered = copy.deepcopy(saved)
             dev, new = altered['cases']
             if change == 'score':
                 new['replay']['r1']['pass'] = True
             elif change == 'version':
                 altered['replay']['versions']['r1'] = report['candidate']
+            elif change in ('history', 'history_only'):
+                new['versions'] = new['replay']
+                altered['rounds'][1]['counts'] = lab.counts(altered['cases'], 'r1')
+                if change == 'history_only':
+                    del new['replay'], altered['replay']
             else:
                 dev['replay'] = {'r1': dev['versions']['r1']}
             with self.subTest(change=change), self.assertRaises(ValueError):

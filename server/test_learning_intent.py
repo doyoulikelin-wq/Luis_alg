@@ -12,11 +12,11 @@ class IntentTest(unittest.TestCase):
     def test_reported_birth_record_and_actual_subject(self):
         report = '爸爸说我的出生时间在上午，'
         other = learning_intent.run(dict(question=report + '我想问姐姐明年的运势，特别是工作。'), 1)
-        self.assertEqual(other['actual']['action'], 'chat')
+        self.assertEqual(other['actual']['action'], 'personal')
         self.assertIn('姐姐', other['trace'][-1]['detail'])
         self.assertIn('姐姐明年的运势', other['output'])
-        self.assertIn('还缺', other['output'])
-        self.assertIn('出生日期', other['output'])
+        self.assertIn('不代入你的生辰', other['output'])
+        self.assertNotIn('还缺', other['output'])
         self.assertEqual(action(report + '我想问我自己明年的运势。'), 'personal')
         self.assertEqual(action(report + '明年我的运势如何？'), 'personal')
         self.assertEqual(action('姐姐说“我想问明年的事业运”，我只是转述。'), 'chat')
@@ -91,7 +91,7 @@ class IntentTest(unittest.TestCase):
         self.assertEqual(action('她跟我合伙，如何沟通？只说现实建议。', history), 'chat')
         self.assertEqual(action('不看个人的财运，只合一合我俩的八字。'), 'pair')
         self.assertEqual(action('帮她看看什么时候能遇到正缘。'), 'clarify')
-        self.assertEqual(action('我妹妹让我替她问一下事业运。'), 'chat')
+        self.assertEqual(action('我妹妹让我替她问一下事业运。'), 'personal')
 
     def test_edit_field_and_untouched_field(self):
         result = learning_intent.run(dict(question='出生时间填成了凌晨两点，请换成上午八点，生日不要动。'), 1)
@@ -130,9 +130,102 @@ class IntentTest(unittest.TestCase):
         self.assertEqual(action('那她的工作运呢？', history), 'clarify')
         self.assertEqual(action('请比较两人的合盘。', history), 'pair')
         self.assertEqual(action('帮我翻译“她今年运势如何？”', history), 'chat')
-        self.assertEqual(action('那她的工作运呢？', history + ['我只看妹妹的。', '好。']), 'chat')
+        self.assertEqual(action('那她的工作运呢？', history + ['我只看妹妹的。', '好。']), 'personal')
 
     def test_lost_subject_or_explicit_restart(self):
         history = ['我妹妹想问今年收入。', '可以。'] + ['外面天气不错。', '是啊。'] * 7
         self.assertEqual(action('回到之前的事业运，那下个月呢？', history), 'clarify')
         self.assertEqual(action('只看我自己的财运，我明年怎么样？', history), 'personal')
+
+    def test_period_inherits_the_request_and_its_owner(self):
+        for person, expected in [('我', 'personal'), ('我姐姐', 'personal')]:
+            earlier = [f'看看{person}今年的工作运。', '先聊今年。']
+            self.assertEqual(action('那明年呢？', earlier), expected)
+        self.assertEqual(action('那明年呢？', ['今年休几天年假？', '我来算。']), 'chat')
+
+    def test_request_survives_a_detail_but_not_a_stop(self):
+        earlier = ['从我的命盘看看什么时间适合独立执业？', '做什么行业？', '我指做翻译。', '好。']
+        self.assertEqual(action('那我年底出去做，是个好时机吗？', earlier), 'personal')
+        self.assertEqual(action('那我年底出去做，是个好时机吗？', earlier + ['先不看了。', '好。']), 'chat')
+        self.assertEqual(action('我年底出去做，如何准备？', earlier), 'chat')
+
+    def test_task_subject_and_question_form(self):
+        self.assertEqual(action('我今年贵人运强不强啊'), 'personal')
+        self.assertEqual(action('我姐姐今年贵人运强不强啊'), 'personal')
+        self.assertEqual(action('我明年带徒弟，按我的八字看工作。'), 'personal')
+        self.assertEqual(action('书上说的“失令”，是不是只看月份？'), 'theory')
+        self.assertEqual(action('请把我的资料里的出生地改成绍兴，已经问过爸爸了。'), 'profile')
+        self.assertEqual(action('请把我爸爸的出生地改成绍兴。'), 'chat')
+
+    def test_title_and_personal_activity_are_distinct(self):
+        for title in ('师兄', '师姐', '干爸', '继母', '岳母', '外公'):
+            self.assertEqual(action(f'请看看我{title}下个月的财运如何？'), 'personal')
+        self.assertEqual(action('请看看我自己下个月的财运如何？'), 'personal')
+
+    def test_third_party_request_does_not_use_the_account(self):
+        for question, expected, people in [
+            ('帮忙看看我哥财运如何，别动我的命盘。', 'personal', '哥哥'),
+            ('姐姐托我问她和姐夫的命盘合不合？', 'pair', '姐姐和姐夫'),
+            ('我妹妹托我问她的桃花运。', 'personal', '妹妹'),
+        ]:
+            with self.subTest(question=question):
+                result = learning_intent.run(dict(question=question), 1)
+                self.assertEqual(result['actual']['action'], expected)
+                self.assertIn(people, result['output'])
+                self.assertIn('不代入你的生辰', result['output'])
+                self.assertIn('不读取本人', result['trace'][-1]['detail'])
+        for q in ['哥哥财运不顺，怎么鼓励他？', '妹妹问我今年桃花运如何，我只是转述。',
+                  '帮我把姐姐的事业运问题翻译成英语。', '请替哥哥更正出生地。']:
+            self.assertEqual(action(q), 'chat')
+
+    def test_term_and_topic_are_distinct(self):
+        result = learning_intent.run(dict(question='合婚中的六合用白话怎么讲？'), 1)
+        self.assertEqual(result['actual']['action'], 'theory')
+        self.assertIn('「六合」', result['output'])
+
+    def test_named_and_ambiguous_reading_subject(self):
+        previous = ['先看看我自己的工作运。', '好。']
+        for q in ('我想了解陈女士下个月的事业运。', '请看看陈女士下个月的事业运。'):
+            result = learning_intent.run(dict(question=q, history=previous), 1)
+            self.assertEqual(result['actual']['action'], 'personal')
+            self.assertIn('陈女士', result['output'])
+            self.assertIn('不代入你的生辰', result['output'])
+        self.assertEqual(action('帮我看这位下个月的财运。', previous), 'clarify')
+        self.assertEqual(action('陈女士问我今年运势如何，我只是转述。'), 'chat')
+
+    def test_look_up_or_use_a_birth_record(self):
+        self.assertEqual(action('我档案里登记的出生时刻是几点几分？'), 'profile')
+        for text in ('结合个人档案的生日谈谈我的职业方向。', '用我资料里的生辰看看我事业如何？'):
+            self.assertEqual(action(text), 'personal')
+        result = learning_intent.run(dict(question='我生在厦门，档案里填成福州了，帮我改下。'), 1)
+        self.assertIn('出生地', result['output'])
+
+    def test_comparison_and_pair_reading_are_distinct(self):
+        terms = ['刚才聊的是正财和偏财。', '明白。']
+        result = learning_intent.run(dict(question='这两个词的区别是什么？', history=terms), 1)
+        self.assertEqual(result['actual']['action'], 'theory')
+        self.assertIn('正财和偏财', result['output'])
+        self.assertEqual(action('把我和鼓手的八字合着看，分析矛盾。'), 'pair')
+        self.assertEqual(action('把妹妹和小唐的八字合着看。'), 'pair')
+        self.assertEqual(action('合盘这个词是什么含义？'), 'theory')
+
+    def test_quoted_question_is_material_only_for_writing(self):
+        quote = '“正财和偏财是什么意思？”'
+        self.assertEqual(action('请替我润色这句' + quote), 'chat')
+        self.assertEqual(action(quote + '麻烦给我解释一下。'), 'theory')
+
+    def test_requested_operation_on_birth_fields(self):
+        self.assertEqual(action('我在这里登记的出生城市，具体是哪座？'), 'profile')
+        self.assertEqual(action('排日柱为何需要出生地？'), 'theory')
+        self.assertEqual(action('把兄弟俩的命盘放在一起解读，能不能合伙？'), 'pair')
+        self.assertEqual(action('我家门口的水景对纳气有帮助吗？'), 'feng_shui')
+
+    def test_selected_calendar_and_calendar_concept(self):
+        self.assertEqual(action('我填生日时选的是公历还是农历？'), 'profile')
+        self.assertEqual(action('能说说阴历和阳历的区别吗？'), 'theory')
+        self.assertEqual(action('麻烦解释一下天乙贵人这个词。'), 'theory')
+
+    def test_beneficiary_in_a_specialized_outlook(self):
+        result = learning_intent.run(dict(question='替那位队员看下个月的出行运。'), 1)
+        self.assertEqual(result['actual']['action'], 'personal')
+        self.assertIn('队员', result['output'])

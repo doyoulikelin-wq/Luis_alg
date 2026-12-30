@@ -1,12 +1,13 @@
 """The model selects an operation. Only the App reader resolves personal facts."""
 import json
 import re
-from datetime import datetime
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
 
 import luck_periods
 import streaming
 from advisory_profile import birth_notice, missing_birth_fields
-from advisory_routing import _BIRTH_YEAR_REPLY, _READING_FOCUSES, _SCOPES
+from advisory_routing import _AGES, _BIRTH_YEAR_REPLY, _READING_FOCUSES, _SCOPES, single_luck_request
 
 
 _NAME = 'request_reading'
@@ -117,7 +118,6 @@ def route(message):
                 reading_focus=list(dict.fromkeys(focus)))
 
 
-_AGES = re.compile(r'(?<!\d)(\d{1,3})(?:周?岁)?(?:到|至|[-~～—–])(\d{1,3})周?岁')
 _STATUS = re.compile(
     r'(?:你|系统|这里|这边).{0,10}(?:有|存|保存|看得到|看到|看不到|查到|查不到|知道|记得|读取)了?我'
     r'的?(?:出生|生辰|八字|个人)?(?:信息|资料|档案|生辰|八字)(?:吗|嘛|么|呀|啊|吧|呢|了|[，,。！？?!]|$)'
@@ -125,10 +125,24 @@ _STATUS = re.compile(
     r'|我的?(?:生辰资料|八字|出生信息|档案).{0,5}你.{0,8}(?:有|存了|保存了|看得到)[了吗嘛么啊呀？?。]*$')
 
 
+def _age_value(value):
+    # The range matcher admits decimal ages and Chinese numerals through 百.
+    if value.isdecimal():
+        return int(value)
+    if value.endswith('百'):
+        return 100
+    units = '零一二三四五六七八九'
+    tens, sep, ones = value.replace('两', '二').partition('十')
+    if not sep:
+        return units.index(tens)
+    return 10 * units.index(tens or '一') + units.index(ones or '零')
+
+
 def _claimed_year(text, nearby):
     # Only the user's latest first-person correction matters. Never infer
     # a date from a previous answer or silently update the account.
     import dao_context
+    import memory_events
     for question in [text, *(r['content'] for r in reversed(nearby) if r['role'] == 'user')]:
         if (dao_context._STOP.search(question) or dao_context._refused_source(question)
                 or re.search(r'沿用|按原来|按档案|以档案为准|按已保存', question)):
@@ -136,7 +150,10 @@ def _claimed_year(text, nearby):
         if re.search(r'翻译|转述|假设|[“「"]', question):
             continue
         if match := _BIRTH_YEAR_REPLY.search(question):
-            return match[1]
+            lead = question[:match.start()]
+            if memory_events._THIRD.search(lead) and re.search(r'说|原话|复述|代问', lead):
+                continue
+            return match[1] or match[2]
     return None
 
 
@@ -148,7 +165,9 @@ def lookup(question, routes, prior, profile, clock, nearby):
                                        or any(re.search(r'大运|起运|出生|生辰', row['content'])
                                               for row in nearby[-6:] if row['role'] == 'user'))
     year = _BIRTH_YEAR_REPLY.fullmatch(text) if luck else None
-    ages = _AGES.search(text.replace('一百岁', '100岁').replace('零岁', '0岁'))
+    age_text = re.sub(r'^(?:我|本人)(?:今年|现在|已经)[^，,。]{1,8}岁了?[，,。]', '', text)
+    age_text = re.sub(r'按(?:照)?周岁', '', age_text)
+    ages = _AGES.search(age_text)
     schedule = routes.get('reading_action') == 'schedule'
     # A passing reference to a table, an age or a calendar year is not a
     # request for the account's lifetime timeline.
@@ -158,7 +177,8 @@ def lookup(question, routes, prior, profile, clock, nearby):
     table = (owner and listing and ('大运' in text or (luck and (schedule or ages)))
              and (schedule or ages or '表' in text or re.search(r'各步|每一?步|完整|一生|全部', text))
              and not re.search(r'[12]\d{3}年?(?:到|至|[-~～—–])[12]\d{3}年', text))
-    if not (table or status or year):
+    single = single_luck_request(text, routes)
+    if not (table or status or year or (single and profile)):
         return None
     if re.search(r'只讲|只解释|假如|假设|举例|翻译|转述|只要概念|不(?:要|用|想|必)(?:再)?(?:给我)?(?:看|列|排|算)|[“「"]', text):
         return None
@@ -168,13 +188,34 @@ def lookup(question, routes, prior, profile, clock, nearby):
     claimed = _claimed_year(text, nearby)
     if claimed and not str(luck_periods.birth_date(profile).year).endswith(claimed):
         return '你说的年份和档案里的公历出生年份不同。你想沿用原资料，还是先在设置里更正？', False
+    if single:
+        return None  # The ordinary reading path verifies the observation and its transition.
     if year:
         return '对，和你档案里的出生年份一致。', False
     confirmed = '你的生辰资料已经存好了，不用再填。'
     if not (table or luck):
         return confirmed, False
     if table:
-        lo, hi = map(int, ages.groups()) if ages else (0, 100)
+        lo, hi = 0, 100
+        if '岁' in age_text:
+            if not ages or '岁' in age_text[:ages.start()] + age_text[ages.end():]:
+                return '你想从几岁排到几岁？', False
+            start, end, side = ages.groups()
+            lo = _age_value(start)
+            if end:
+                hi = _age_value(end)
+            elif side in ('之前', '以前'):
+                lo, hi = 0, lo - 1
+            elif not side:
+                hi = lo
+        elif re.search(r'(?:未来|接下来)的?大运', text):
+            # Clip at the last completed birthday, not today's instant: the
+            # current age can include two different ten-year periods.
+            local = clock.astimezone(ZoneInfo(profile['birth_timezone']))
+            birth = datetime.combine(luck_periods.birth_date(profile),
+                                     time(profile['hour'], profile['minute'], tzinfo=local.tzinfo))
+            years = local.year - birth.year
+            lo = years - int(local < luck_periods.shift_months(birth, years * 12))
         if hi < lo:
             return '起始年龄比结束年龄大了。你想从几岁排到几岁？', False
         result = luck_periods.luck_schedule(profile, clock, lo, hi)
