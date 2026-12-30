@@ -239,7 +239,7 @@ def practical_task(question, *, meal, prior=None):
                                   r'选[啥哪]|挑(?:两|几|一)|推荐|教我|(?:帮|替|给).{1,8}(?:订|买|挑|选)', question):
         return False
     return not (light_dialogue._READING.search(question) or light_dialogue._READING_CUE.search(question)
-                or (not meal and _METHOD.search(question))
+                or ((method := _METHOD.search(question)) and (not meal or re.search(rf'{_OWNER}盘', method[0])))
                 or _READING_TOPICS.search(question) or _OUTLOOK_TOPIC.search(question)
                 or re.search(_LIFE_TOPIC, question) or light_dialogue.life_choice(question)
                 or re.search(r'交运|起运|换运|算一?算|测一?测|吉凶|出生|择日|生肖|推演|缘分|生日(?:是|在|几|哪)', question))
@@ -372,9 +372,14 @@ _SELF_TOPIC_REQUEST = re.compile(
 _OWNER = r'(?:我(?:自己|本人|个人|一个人)?|本人|自己)的?'
 # A method explicitly requested by the speaker, not a chart mentioned in a story.
 _CHOICE = r'(?:该|应不应|应该|能不能|要不要|适不适合|适合|能否|是否)'
+_ENTERED_CHART = re.compile(r'(?:填|存|登记|保存|录入)(?:过|好)?的(?:八字|命?盘|四柱|生辰)')
 _METHOD = re.compile(
     r'(?:^|[，,。！？!?；;\n])\s*(?:那(?:么)?|请你?|麻烦你?|能不能|能否|可以|帮我|我想|想|还是|再|只|就|这次|现在)*'
-    rf'(?:(?:按(?:照)?|从|用|结合|根据)(?:{_OWNER})?(?:八字|命盘|四柱|命理|生辰|盘(?=[上里]?看))|按(?:照)?我(?:自己)?的命(?!令|名)'
+    rf'(?:(?:照|拿|用|按(?:照)?|根据|结合){_OWNER}(?:{_ENTERED_CHART.pattern}|八字|命?盘|四柱|生辰)'
+    # A person may have entered someone else's birth details. Require a
+    # first-person decision too, not just the person who typed the record.
+    rf'(?=(?:来)?(?:看+|算+|查+|分析|解读)[，,]?(?:我自己|我本人|本人|我{_CHOICE}|[^，,。！？!?]+适合我(?=[吗呢么呀，,。！？!?]|$)))'
+    rf'|(?:按(?:照)?|从|用|结合|根据)(?:{_OWNER})?(?:八字|命盘|四柱|命理|生辰|盘(?=[上里]?看))|按(?:照)?我(?:自己)?的命(?!令|名)'
     r'|(?:我的?)?(?:八字|命盘)(?:里|上)?看)'
     rf'|(?:^|[，,。；;])(?:不过|但|继续|还是|这次)*(?:只|单独|仅)(?:看|查|用){_OWNER}(?:命?盘|八字|四柱)(?=[，,。！？；;]|$)')
 
@@ -873,6 +878,9 @@ def _unresolved_recipient(text):
                 return True
         else:
             after = re.sub(r'^(?:(?:应该)?是|[改换][成为])', '', clause)
+        # Remove the demonstrative before bounding the owner slot so that
+        # a name preceding a numbered month remains visible in full.
+        after = re.sub(rf'[这那]一?个(?={_MONTH_WORD.pattern})', '', after)
         obj = re.match(rf'([^的]{{0,8}}(?:的[^的]{{1,8}})?)的(?:运[气势程]|财运|{_LIFE_TOPIC}运|日主|四柱|命盘|八字)', after)
         if not obj:
             continue
@@ -1114,6 +1122,8 @@ def reading_barrier(question, recent=(), *, guest=None):
     if advisory_days._OUTLOOK_MENTION.search(question) and not advisory_days.day_request(question):
         return 'ordinary'
     subject = _reading_people(_RELATION_TOPIC.sub(r'\1', question))
+    if (entered := _ENTERED_CHART.search(subject)) and re.search(_OTHER_OWNER, subject[entered.end():]):
+        return 'other'
     # A person in the background clause need not own the requested chart.
     # A quote or a relayed question still belongs to its original speaker.
     target = subject

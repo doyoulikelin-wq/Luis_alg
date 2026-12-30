@@ -269,3 +269,19 @@ class FactTests(unittest.TestCase):
         self.assertEqual(self.facts(*history, '把我不吃葱那条抹掉，现在不吃的是蒜。'),
                          [history[0], '我现在不吃的是蒜'])
         self.assertEqual(self.facts(*history, '把忌口停用。', '我现在不吃葱。'), ['我现在不吃葱'])
+
+    def test_keep_and_release_clauses_in_either_order(self):
+        src = '我不吃芹菜，也不吃南瓜。'
+        for release in ('芹菜我现在能吃了，把这一条取消', '不必再帮我避开芹菜', '芹菜那条撤销'):
+            for keep in ('南瓜照旧', '南瓜的记录不变', '南瓜还是不吃', '忌口只保留南瓜'):
+                for parts in ((release, keep), (keep, release)):
+                    edit = '，'.join(parts)
+                    self.assertEqual(self.facts(src, edit), ['我不吃南瓜'], edit)
+        self.assertEqual(self.facts(src, '芹菜不变，取消南瓜那条。'), ['我不吃芹菜'])
+
+    def test_protected_and_temporary_restrictions_are_not_lifted(self):
+        facts = ['我不吃芹菜', '我不吃南瓜']
+        for cmd in ('今晚不用避开芹菜，南瓜照旧', '不用再避开芹菜，记录别动', '不是不用避开芹菜，南瓜照旧',
+                    '芹菜那条别删，南瓜不变', '不用帮我爸避开芹菜', '转述“不必再避开芹菜”',
+                    '不必再避开洋葱，南瓜照旧', '这回只提南瓜，芹菜先别提，记录别动'):
+            self.assertEqual(self.facts(*facts, cmd), facts, cmd)

@@ -6,6 +6,7 @@ from itertools import islice
 import advisory_days
 import classics_search
 import dao_context
+import dietary_preferences
 import feng_shui
 import position_verifier
 import reading_context
@@ -316,10 +317,13 @@ def answer_instructions(data):
     renli = data.get('answer_mode') == 'renli' and data['route'] == 'chat'
     system = _renli_instructions(data) if renli else PERSONA + (PROFESSIONAL if professional else '')
     if data.get('dietary_preferences'):
-        system += ('\ndietary_preferences 是本人说过的饮食偏好，只用于选择合适的菜品和食材。'
-                   '先按本轮要求选好合适的食物，回答只写用到的食材、做法或理由。'
-                   '用户本轮没提的忌口名称不要出现在回复中，连“不放、避开、换掉”的备注也省去。'
-                   '本人明确询问自己的偏好或变更记录时，直接回答所问的内容。')
+        if dietary_preferences.preference_recall(data['question']):
+            system += ('\n本人正在询问自己的饮食偏好。根据 dietary_preferences 直接说出所问的配料、口味或变化。'
+                       '问题限定某一项时，只说该项，不列其他偏好。缺少对应记录时不要猜。')
+        else:
+            system += ('\ndietary_preferences 是本人说过的饮食偏好，只用于选择合适的菜品和食材。'
+                       '先按本轮要求选好合适的食物，回答只写用到的食材、做法或理由。'
+                       '用户本轮没提的忌口名称不要出现在回复中，连“不放、避开、换掉”的备注也省去。')
     if data['route'] == 'chat' and not renli and not language:
         system += ('\n日常问题直接给可执行的简短回答，先检查用户的限制和必要条件。'
                    '数量、用具和步骤要前后一致。避免引入未说明的特殊材质，盛过食物的用具仍要洗，别让生熟食混用。')

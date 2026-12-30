@@ -72,6 +72,8 @@ _INVALID = re.compile(r'药(?!$)|(?<!山)药|胶囊|抗生素|激素|处方|补�
                       r'不|什么|怎么|哪|啥|吗|谁|画的饼|因为|时候|但是|如果|的话|还是|就会|需要|请|帮|别|想|说|了')
 _UNSAFE_ITEM = re.compile(r'营养片|止血|消炎|感冒|输液|止咳|口服|糖浆|疫苗|保健|镇痛|抗过敏|中成|抗菌|回头草|身份证|电话|住址|密码|隐私|账号|资料|验证码|银行卡|姓名|地址|病历|证件')
 _REASSIGN = re.compile(r'(?:习惯|忌口|口味|偏好)(?:其实|本来)?是([^。！？，,]{1,8})的(?:[。！？，,]|$)')
+_RELEASE = re.compile(r'(?<!不是)(?:别|不用|无需|不必|不需要|不再需要)(?:再|替我|帮我|为我){0,3}(?:避开|忌口|忌掉)'
+                      r'|(?:现在|如今|目前)?我(?:现在|如今|目前|已经)*(?:能|可以)[吃喝]了')
 _REVOKE = re.compile(r'删|移除|清除|清空|忘[掉记]|忘了刚才|作废|撤销|撤回|取消|失效|'
                      r'(?:别|不要|不再|禁止|不用|不允许|不许|不准|永久停)(?!(?:再|老|总|主动)*提)[^，,。；;]{0,12}(?:用|保存|记住|参考|考虑|保留|当[成作])')
 _DENY = re.compile(r'不是我|我(?:从来|并|根本)?没(?:有)?说过?|^你记错|这(?:句话|条|个说法)?不对|'
@@ -283,6 +285,33 @@ _RECALL_FOOD = re.compile(r'记得|记不记得|想得起来|回忆|回想|说�
 _NO_RECALL = re.compile(r'(?:别|不必|不要|不用|不许|无需|不准|禁止)(?:再|去|帮我|替我|继续)*(?:回忆|回想|调取|翻查)')
 _INGREDIENT_QUERY = re.compile(r'[吃喝点买]([一-龥]{1,7}?)(?:' + _HABIT + r'){0,3}(?:不[要用]?|别|只)[加放配蘸沾].{0,3}(?:哪|什么|啥)')
 _DINING_DETAIL = re.compile(r'爱[吃喝蘸]|喜欢|习惯|讲究|加[糖奶冰]|去掉|不[放加碰沾蘸用]|避开|忌口|口味')
+_ASK_DETAIL = re.compile(r'哪|什么|啥|几分|多少|怎么|怎样|如何|来着|[吗么][？?]?$')
+_PAIR_DETAIL = re.compile(r'不(?:想|要|用|能|爱|喜欢)?[加放配蘸沾撒]|'
+                          r'(?:配[菜料]|调味[料品]|浇头|小料).{0,8}我(?:平时|从来)?不[吃喝碰用]')
+_LEVEL_QUERY = re.compile(r'几分糖|甜度|糖度|辣度|冰量')
+_SILENT_CHOICE = re.compile(r'(?:别|不用|不必|无需|不要|禁止)(?:再|特意|主动|跟我|对我)*(?:复述|重复|列出|提|说|讲|告诉我)'
+                            r'|(?:推荐|建议|帮我[选挑点]|替我[选挑点]|搭配|选[个一两]|挑[个一两])')
+
+
+def _pair_recall(text):
+    # The dish, an omitted ingredient and a question may span clauses.
+    # Resolve the actual dish against stored keys, never a guessed menu.
+    if not _ASK_DETAIL.search(text):
+        return False
+    recall = _RECALL_FOOD.search(text)
+    if (recall or '我' in text) and (scope := _INGREDIENT_QUERY.search(text)):
+        return bool(recall or _ingredient(scope[1], culinary_context=True))
+    return bool(recall and (_PAIR_DETAIL.search(text) or _LEVEL_QUERY.search(text)))
+
+
+def preference_recall(text):
+    """Only an explicit question permits naming an otherwise silent preference."""
+    if _SILENT_CHOICE.search(text) or _NO_RECALL.search(text):
+        return False
+    if _pair_recall(text) or re.search(r'我(?:喜欢|爱|不(?:爱|喜欢|能)?)的?[吃喝碰](?:哪|什么|啥)', text):
+        return True
+    return bool((_PREFERENCE.search(text) or _DINING_DETAIL.search(text))
+                and _ASK_DETAIL.search(text) and not _CHOICE.search(text))
 
 
 def _food_topic(text):
@@ -314,7 +343,7 @@ def meal_request(question):
     text = questions._QUOTE.sub('', question)
     if _NON_MEAL.search(text) or _MEDICINE.search(text):
         return False
-    if _RECALL_FOOD.search(text) and (scope := _INGREDIENT_QUERY.search(text)) and _ingredient(scope[1]):
+    if _pair_recall(text):
         return True
     if (_PREFERENCE.search(text) and not _CANCEL_CHOICE.search(text)
             and re.search(r'记得|记不记得|回忆|说过|提过|什么|哪些|哪种|啥|[？?]', text)):
@@ -385,6 +414,13 @@ _EXCLUDE_DINER = re.compile(r'(?:不用|不必|无需|不要|别)(?:管|考虑|�
 
 
 def diner(text):
+    # A declined topping is not a declined meal. Do not transfer another
+    # person's request or reported speech to the account owner.
+    if _pair_recall(text) and '我' in text:
+        if (_OTHER.search(text) or _FOR_ANOTHER.search(text) or _INDIRECT.search(text)
+                or re.search(r'代问|替人问|帮人问', text)):
+            return 'other'
+        return 'self'
     who = None
     for part in re.split(r'[，,。；;！？!?\n]', questions._QUOTE.sub('', text)):
         # A declined diner cannot overrule the selected one.
@@ -433,20 +469,27 @@ _POINTER = re.compile(r'(?:请|把|将|帮我|以前|之前|刚才|我|说的|�
                       r'[这那]一?[条句项](?:记录|记忆|偏好|忌口)?(?:都|也)?(?:删掉?|删除|忘掉|抹掉|停用|作废|别再存)?[了吧]*')
 
 
-_PRESERVE = re.compile(r'(?<!别)(?<!不要)(?<!别再)(?<!不再)(?:保留|留着|继续记)|别动')
+_PRESERVE = re.compile(r'(?<!别)(?<!不要)(?<!别再)(?<!不再)(?:保留|留着|继续记|照旧|不变|只留)|别动'
+                       r'|(?:还是|仍然|依旧)不[吃喝碰]')
 _NEW_FACT = re.compile(r'(?:请?记住)?(?:我?(?:现在|如今|目前)|我不[吃喝])')
 
 
 def _statements(text):
-    for sentence in re.split(r'[。！!；;\n]|[，,](?=(?:现在|如今|目前)我)', text):
+    for sentence in re.split(r'[。！!；;\n]|[，,](?=(?:现在|如今|目前)我(?!(?:能|可以)[吃喝]了))', text):
         # Separate a preserved target or a fresh declaration from a deletion.
         if (re.search('[，,]', sentence) and not questions._QUOTE.search(sentence) and not _REPORTED_REQUEST.match(sentence)
-                and (_REVOKE.search(sentence) or _REMOVE.search(sentence))):
-            parts = re.split('[，,]', sentence)
-            if _KEEP.search(sentence) or _PRESERVE.search(sentence) or any(_NEW_FACT.match(p) for p in parts[1:]):
+                and (_REVOKE.search(sentence) or _REMOVE.search(sentence) or _RELEASE.search(sentence))):
+            # A deletion can refer back to the previous clause. Keep those
+            # together, excluding any explicitly retained items.
+            if re.search(r'(?:^|[，,])(?:原有?|所有|全部)?(?:记录|记忆|档案)(?:都)?(?:别动|不变|照旧)', sentence):
+                continue
+            parts = [p for p in re.split('[，,]', sentence) if not (_KEEP.search(p) or _PRESERVE.search(p))]
+            if not parts:
+                continue
+            sentence = '，'.join(parts)
+            if any(_NEW_FACT.match(p) and not _RELEASE.search(p) for p in parts[1:]):
                 for part in parts:
-                    if not (_KEEP.search(part) or _PRESERVE.search(part)):
-                        yield re.sub(r'^(现在|如今|目前)(?=不[吃喝])', r'我\1', part)
+                    yield re.sub(r'^(现在|如今|目前)(?=不[吃喝])', r'我\1', part)
                 continue
         yield sentence
 
@@ -483,8 +526,6 @@ class DietaryMemory:
             # A temperature qualifies the beverage, not the weather or meal.
             wanted = '冰冷凉' if temperature[1] in '冰冷凉' else temperature[1]
             return any(m[1] in wanted for m in _SERVED.finditer(question))
-        if scoped and _RECALL_FOOD.search(question) and (scope := _INGREDIENT_QUERY.search(question)):
-            return base.endswith(scope[1])
         return (not scoped or base in question
                 or base == '饮品' and _BEVERAGE.search(question)
                 or base == '咖啡' and re.search(r'拿铁|美式', question)
@@ -495,15 +536,24 @@ class DietaryMemory:
 
     @property
     def active(self):
-        return {k: v for k, v in self._facts.items() if self._matches(k, self.question)}
+        if not _pair_recall(self.question):
+            return {k: v for k, v in self._facts.items() if self._matches(k, self.question)}
+        scope = _INGREDIENT_QUERY.search(self.question)
+        return {k: v for k, v in self._facts.items() if ':' in k
+                and (k.partition(':')[0].endswith(scope[1]) if scope else k.partition(':')[0] in self.question)}
 
     def preferences(self, prior_text=''):
         """Only the latest eligible local user turn can supply an omitted dish."""
         if not self.allowed:
             return []
         question = self.question
-        if _RECALL_FOOD.search(question) and _INGREDIENT_QUERY.search(question):
-            return [value for key, value in self.active.items() if ':' in key]
+        if _pair_recall(question):
+            if level := _LEVEL_QUERY.search(question):
+                field = level[0].rstrip('度量')[-1]
+                fields = ('甜', '糖') if field in '甜糖' else (field,)
+                return [v for k, v in self.active.items() if k.partition(':')[2] in fields]
+            negative = _PAIR_DETAIL.search(question)
+            return [v for v in self.active.values() if not negative or '不' in v]
         if (prior_text and not _food_topic(question.replace('口味', '')) and allows(prior_text)
                 and not _INDIRECT.search(prior_text) and not _NONFACT.search(prior_text)
                 and not _OTHER.search(prior_text) and not suppress_history(prior_text)):
@@ -571,6 +621,10 @@ class DietaryMemory:
                 self.revoke(sentence, previous)
                 continue
             if _KEEP.search(request) or (_SILENT.search(request) and not _REVOKE.search(request)):
+                continue
+            if _RELEASE.search(request) and not _REVOKE.search(request):
+                if not (_OTHER.search(request) or _ONE_TURN.search(request)):
+                    self._drop({k for k in self._restrictions() if k in request})
                 continue
             if _REVOKE.search(request) or _REMOVE.search(request):
                 if not _OTHER.search(request) and (not _ONE_TURN.search(request)

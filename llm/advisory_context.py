@@ -111,7 +111,7 @@ def outlook_period(text):
     return text
 
 
-MONTH_RANGE = re.compile(r'月初(?:一直)?[看算]?[到至~～—-](?:(?:上上?|下下?|这)个?|本|[一二三四五六七八九十0-9]{1,2})?月[底末]')
+MONTH_RANGE = re.compile(r'月(?:份)?的?(?:全月|一?整个?(?:公历|自然)?月)|月初(?:一直)?[看算]?[到至~～—-](?:(?:上上?|下下?|这)个?|本|[一二三四五六七八九十0-9]{1,2})?月[底末]')
 _CIVIL_RANGE = re.compile(
     r'(?<!\d)([12]\d{3})年(1[0-2]|0?[1-9])月0?1[日号](?:至|到|[~～—-])'
     r'(?:([12]\d{3})年)?(?:(1[0-2]|0?[1-9])月)?(\d{1,2})[日号]')
@@ -202,13 +202,26 @@ _MONTH_MOVE = re.compile(
     r'(?:(?:(?:再)?(?:往[前后]|向[前后]|顺延|推迟|提前)(?:再)?[挪移推延]?|再过)的?(?:那一?|[一1])'
     r'|(?:之[前后]|以[前后]|[前后]面)(?:紧挨着|紧接着)?的?那一?)'
     r'个(?:自然|公历)?月(?!内|里|以来|之内|时间)')
+# A narrated event can separate the date from the following month.
+# Bind a single named month, without skipping over another date.
+_FOLLOWING_MONTH = re.compile(
+    r'([^，,。；;！？!?\n]*)[，,。；;]\s*(?:紧接着|紧随其后)的?那一?个(?:自然|公历)?月(?!内|里|以来|之内|时间)')
 _MONTH_NUMBERS = '一 二 三 四 五 六 七 八 九 十 十一 十二'.split()
 DECLINED_YEAR = re.compile(r'^(?:先)?(?:别|不要|不用)(?!忘|漏|只|光)[^，,。；;]{0,3}(?:一?整年|全年)的?$')
 _YEAR_OFFSETS = {'前年':-2,'去年':-1,'今年':0,'本年':0,'明年':1,'后年':2}
 
 
+def _month_step(text, end):
+    if move := _MONTH_MOVE.match(text, end):
+        return -1 if '前' in move[0] else 1
+    if follow := _FOLLOWING_MONTH.match(text, end):
+        if not (_MONTH_WORD.search(follow[1]) or _YEAR_WORD.search(follow[1]) or _RELATIVE_DAY.search(follow[1])):
+            return 1
+    return 0
+
+
 def adjacent_month(text):
-    return any(_MONTH_MOVE.match(text, m.end()) for m in _MONTH_WORD.finditer(text))
+    return any(_month_step(text, m.end()) for m in _MONTH_WORD.finditer(text))
 
 
 def calendar_targets(question, recent, focuses, now):
@@ -259,8 +272,7 @@ def calendar_targets(question, recent, focuses, now):
                 offset = word.count('下')-word.count('上')
                 year, zero_based_month = divmod(now.year*12 + now.month-1 + offset,12)
                 month = zero_based_month + 1
-            if move := _MONTH_MOVE.match(question, m.end()):
-                offset = -1 if '前' in move[0] else 1
+            if offset := _month_step(question, m.end()):
                 year, zero_based_month = divmod(year * 12 + month - 1 + offset, 12)
                 month = zero_based_month + 1
             months.append((year,month))

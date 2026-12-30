@@ -222,6 +222,40 @@ class EventTests(unittest.TestCase):
             self.assertNotIn('糖', str((self.recent, self.data)))
             self.assertNotIn('珍珠', str((self.recent, self.data)))
 
+    def test_dish_recall_across_clauses_and_silent_selection(self):
+        thread, _ = self.send('我吃河粉从来不放洋葱。')
+        self.send('我吃馄饨一向不加紫菜。', thread=thread)
+        self.send('我不吃香菜。', thread=thread)
+        for dest in (thread, None):
+            for q in ('还记得吃河粉时，有一种配料我不吃，是哪种？',
+                      '我之前提过河粉里最不想加什么来着？'):
+                self.send(q, thread=dest)
+                self.assertEqual(self.data.get('dietary_preferences'), ['我吃河粉从来不放洋葱'])
+                self.assertIn('直接说出所问', self.system)
+                self.assertNotIn('忌口名称不要出现', self.system)
+        self.send('晚饭吃河粉，按我的口味挑两样配菜，别复述我的忌口。')
+        self.assertIn('洋葱', str(self.data.get('dietary_preferences')))
+        self.assertIn('忌口名称不要出现', self.system)
+        self.assertNotIn('直接说出所问', self.system)
+        self.send('你还记得我不吃什么吗？')
+        self.assertIn('直接说出所问', self.system)
+        self.send('你还记得我不吃什么吗？别复述，按我的口味推荐晚饭。')
+        self.assertIn('忌口名称不要出现', self.system)
+        self.assertNotIn('直接说出所问', self.system)
+
+    def test_pair_recall_rejects_other_diners_and_unrelated_scopes(self):
+        self.send('我吃河粉从来不放洋葱。')
+        self.send('我喝奶茶只要三分糖。')
+        self.send('我喝奶茶不加珍珠。')
+        self.send('你还记得我喝奶茶一般几分糖吗？只说这一项。')
+        self.assertEqual(self.data.get('dietary_preferences'), ['我喝奶茶只要三分糖'])
+        for q in ('代问，我吃河粉不放什么来着？', '我之前说过拌面里不想放什么来着？', '我朋友问，河粉里我不想加什么来着，你记得吗？',
+                  '你还记得我同事河粉里不想加什么吗？', '转述“你还记得我吃河粉不放什么吗？”',
+                  '别回忆我说过河粉不放什么。'):
+            self.send(q, purpose='recall')
+            self.assertNotIn('dietary_preferences', self.data, q)
+            self.assertNotIn('洋葱', str((self.recent, self.data)), q)
+
     def test_loan_cannot_leak_or_replace_owner_preferences(self):
         self.send('我不吃韭菜。')
         self.app.tomorrow()

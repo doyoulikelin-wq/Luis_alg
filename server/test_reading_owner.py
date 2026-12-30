@@ -140,6 +140,27 @@ class ReadingOwnerTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(routing.local_intent(text, []))
 
+    def test_business_decision_uses_the_explicit_actor_even_in_food_context(self):
+        self.turns.route = dict(route='chat', chart_request='other')
+        self.turns.ask('我的材料已填好，想看看我舅舅适不适合开餐馆。')
+        self.turns.route = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['chart'])
+        for q in ('先不管我舅了，换成我，照我自己的盘看，开面馆适合我吗？',
+                  '拿我填过的生辰算算，我自己开餐馆怎么样？'):
+            self.check_turn(q, True)
+            self.assertTrue(self.turns.routed[-1]['reading_tools'])
+        for q in ('我不做了，还是接着看我舅舅，他的八字适合开面馆吗？',
+                  '拿我填过的生辰算算，我舅舅适合开餐馆吗？'):
+            self.check_turn(q, False)
+            self.assertFalse(self.turns.routed[-1].get('reading_tools'))
+        self.assertTrue(routing.practical_task('照我的盘看，帮我挑一份煎饺。', meal=True))
+
+    def test_numbered_month_does_not_swallow_the_chart_owner(self):
+        self.turns.route = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['month'])
+        self.check_turn('帮我看这个十二月整月的事业运。', True)
+        for person in ('林可', '我姐姐'):
+            self.check_turn(f'帮我看{person}这个十二月整月的事业运。', False)
+            self.assertFalse(self.turns.routed[-1].get('reading_tools'))
+
     def test_choosing_a_meal_does_not_authorize_a_chart(self):
         self.turns.route = dict(route='personal', chart_request='self', reading_action='new', reading_focus=[])
         for q in ('我的早餐怎么搭配好？', '按照我喜欢吃的选两道菜。',
