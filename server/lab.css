@@ -24,6 +24,11 @@ button:focus-visible,a:focus-visible,select:focus-visible,textarea:focus-visible
 .topbar{height:58px;display:flex;align-items:center;justify-content:space-between;padding:0 clamp(14px,3vw,48px);gap:8px;background:#fbfcf9;border-bottom:1px solid var(--line)}
 .brand,.actions,.work-title,.panel-header,.panel-header>div,.composer-footer,.dialog-head,.dialog-actions,.chart-row,.comment-toolbar,.message-head,.row-head{display:flex;align-items:center}
 .brand,.actions{gap:10px}
+#learning-link:not([hidden]){display:flex;align-items:center;color:var(--brand);font-size:14px;white-space:nowrap;text-decoration:none}
+#learning-link:hover{text-decoration:underline;text-underline-offset:4px}
+@media(max-width:960px){.signed-in .topbar #main-nav{gap:clamp(7px,2vw,14px);margin-left:0;overflow-x:auto;min-width:0}.signed-in #account-tools #account-name{max-width:16vw;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}}
+@media(max-width:720px){.signed-in #account-tools #account-name{max-width:24vw}}
+@media(max-width:370px){.signed-in #main-nav #learning-link,.signed-in #main-nav button{font-size:13px}}
 .brand{font-size:13px;color:var(--muted)}
 .brand strong{font-size:18px;color:var(--ink);font-weight:650}
 .brand-divider{height:16px;border-left:1px solid var(--line)}

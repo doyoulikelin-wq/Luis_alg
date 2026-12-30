@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>癸癸 · 学习实验室</title>
+  <link rel="stylesheet" href="learning.css">
+  <script defer src="learning.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap between">
+      <div class="row brand">
+        <span class="seal" aria-hidden="true">癸</span>
+        <h1>癸癸<span>学习实验室</span></h1>
+        <small id="mode"></small>
+      </div>
+      <div class="row actions">
+        <a href="./" id="back" hidden>返回调试台</a>
+        <button id="import">导入报告</button>
+        <input type="file" id="file" accept=".json,application/json" hidden>
+        <button id="download" disabled>下载报告</button>
+        <button id="export" disabled>导出反馈</button>
+        <button id="restore" hidden>回到实验</button>
+        <button id="exportProbes" hidden>导出试问</button>
+        <button id="try" hidden>试一题</button>
+        <button id="rerun" class="primary" hidden>重跑公开题</button>
+      </div>
+    </div>
+  </header>
+  <div class="wrap">
+    <div id="loading" role="status" hidden></div>
+    <div id="error" role="alert" hidden></div>
+    <noscript>请开启 JavaScript 后查看实验报告。</noscript>
+    <main hidden>
+      <div class="between tabs">
+        <nav aria-label="实验室">
+          <button id="overview">学习进展</button>
+          <button id="compare">同题对照</button>
+          <button id="answers" hidden>回答对照</button>
+          <button id="trace">Agent Trace</button>
+        </nav>
+        <div id="splits" class="switch" role="group" aria-label="题集"></div>
+      </div>
+      <p id="reviewedNote" hidden>此前已开封的盲测题已用于反馈，现单列复盘。</p>
+      <p id="pending" hidden></p>
+      <section id="dashboard">
+        <div class="row byline">
+          <span id="stamp"></span><button id="about" class="text">版本与范围</button>
+        </div>
+        <button id="holdoutScore" class="panel" hidden></button>
+        <div id="scores" class="panel"></div>
+        <div id="auditSummary" class="row" hidden></div>
+        <div class="between criteria">
+          <small>动作命中只核对预期字段，回答质量另评。</small>
+          <div id="sampleSummary" class="row" hidden>
+            <button id="samples" class="text"></button>
+            <div id="verdicts" class="row"></div>
+          </div>
+        </div>
+        <section id="checks" class="panel between" hidden></section>
+        <div class="charts">
+          <section class="panel">
+            <div class="between heading">
+              <h2>各项能力</h2>
+              <div class="row legend"><span>改前</span><span>改后</span></div>
+            </div>
+            <div id="abilities"></div>
+          </section>
+          <section class="panel trend">
+            <div class="between heading">
+              <h2>学习曲线</h2>
+              <select id="ability" aria-label="学习曲线的能力范围"></select>
+            </div>
+            <div id="curveMode" class="switch" role="group" aria-label="学习曲线的计分范围" hidden>
+              <button id="common">各轮同题</button>
+              <button id="observed">各轮实测</button>
+              <button id="replay" hidden>六版复测</button>
+            </div>
+            <div id="chart"></div>
+          </section>
+        </div>
+        <section class="panel recent">
+          <div class="between heading"><h2>Agent Trace</h2><button id="allEvents" class="text">全部事件 →</button></div>
+          <div id="recent"></div>
+        </section>
+      </section>
+      <section id="cases" hidden>
+        <aside class="panel">
+          <div class="filters">
+            <input type="search" id="search" placeholder="搜题号、问题、回答或备注" aria-label="搜索案例">
+            <div class="row">
+              <select id="axis" aria-label="筛选能力"></select>
+              <select id="outcome" aria-label="筛选结果"></select>
+            </div>
+            <div class="between"><span id="found" aria-live="polite"></span><button id="clear" class="text">清空筛选</button></div>
+          </div>
+          <div id="list"></div>
+        </aside>
+        <article class="panel" id="detail"></article>
+      </section>
+      <section id="reader" hidden aria-labelledby="readerTitle">
+        <div class="between readerIntro">
+          <div class="row"><h2 id="readerTitle">回答对照</h2><small id="answerTotal"></small></div>
+          <div class="row">
+            <small id="answerStamp" class="row"></small>
+            <button id="answerInfo" class="text">版本详情</button>
+          </div>
+        </div>
+        <table id="answerVerdicts" hidden>
+          <caption>双评结果（组） · 点数字查看原文和意见</caption>
+        </table>
+        <div class="between readerBar">
+          <small>文字盲评单列，不计入动作命中率。</small>
+          <div class="row">
+            <select id="answerSplit" aria-label="按题集筛选回答原文" hidden></select>
+            <select id="answerJump" aria-label="跳到题目"></select>
+            <button id="top" class="text">回到顶部 ↑</button>
+          </div>
+        </div>
+        <div id="answerList"></div>
+      </section>
+      <section class="panel" id="timeline" hidden>
+        <section id="journey" hidden aria-labelledby="journeyTitle">
+          <div class="between">
+            <div class="row"><h2 id="journeyTitle">学习过程</h2><small id="journeyCount"></small></div>
+            <div class="row">
+              <button id="toSessions" class="text">会话时间轴 ↓</button>
+              <button id="toEvents" class="text">全部事件 ↓</button>
+            </div>
+          </div>
+          <ol id="milestones"></ol>
+        </section>
+        <details id="sessions" hidden open>
+          <summary>会话时间轴 <span id="sessionCount"></span></summary>
+          <div class="between sessionCaption">
+            <small id="sessionDate"></small>
+            <div class="row legend"><span>协作</span><span>再次协作</span><span>返工</span><span>验收</span></div>
+          </div>
+          <div id="lanes"></div>
+          <div id="sessionDetail" aria-live="polite"></div>
+        </details>
+        <div class="heading">
+          <div class="between"><h2>Agent Trace</h2><span id="eventCount" aria-live="polite"></span></div>
+          <div class="row eventFilters">
+            <select id="eventAxis" aria-label="按能力查看事件"></select>
+            <select id="agent" aria-label="筛选 Agent"></select>
+            <select id="stage" aria-label="筛选阶段"></select>
+            <select id="status" aria-label="筛选状态"></select>
+            <input id="eventSearch" type="search" aria-label="搜索事件" placeholder="搜题号、事件或依据">
+            <button id="reset" class="text">清空筛选</button>
+          </div>
+        </div>
+        <div id="events"></div>
+      </section>
+      <footer id="foot"></footer>
+    </main>
+  </div>
+  <dialog id="info" aria-labelledby="infoTitle">
+    <div class="between"><h2 id="infoTitle">版本与范围</h2><button class="close">关闭</button></div>
+    <div id="metadata"></div>
+  </dialog>
+  <dialog id="probe" aria-labelledby="probeTitle">
+    <div class="between"><h2 id="probeTitle">试一题</h2><button class="close">关闭</button></div>
+    <form id="editor">
+      <p>仅用合成内容。两版使用相同输入，试问单列，不影响报告。填写预期后可导出试问题集。</p>
+      <label>能力<select id="probeAxis"></select></label>
+      <label>本轮问题<textarea id="question" required rows="3"></textarea></label>
+      <div class="between">历史对话<button id="addTurn" type="button" class="text">＋ 添加一句</button></div>
+      <small id="roleHint" hidden>从用户开始交替发言。移除一句后，后面的发言者会重新排列。</small>
+      <div id="history"></div>
+      <label>补充信息（JSON 对象）<small id="hint"></small><textarea id="context" rows="3" spellcheck="false"></textarea></label>
+      <fieldset><legend>预期结果（留空仅看表现）</legend><div class="row" id="expected"></div></fieldset>
+      <p id="probeError" role="alert" hidden></p>
+      <button type="submit" id="submit" class="primary">运行同题对照</button>
+    </form>
+  </dialog>
+</body>
+</html>

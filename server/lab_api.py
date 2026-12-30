@@ -13,6 +13,7 @@ import dao_voice
 import identity
 import lab_birth
 import lab_store
+import learning_http
 import materials
 import material_works
 import material_preview
@@ -23,6 +24,7 @@ ROOT = '/guiguillm'
 API = ROOT + '/api/'
 COOKIE = '__Secure-guigui_lab'
 ASSETS = {
+    **{ROOT + '/' + path: value for path, value in learning_http.ASSETS.items()},
     ROOT: ('lab.html', 'text/html'),
     ROOT + '/': ('lab.html', 'text/html'),
     ROOT + '/dao.js': ('dao.js', 'text/javascript'),
@@ -362,6 +364,13 @@ def route(handler, con, parts, *, rate, auth_capacity, model_capacity):
         return Response(encoded({'ok': True}), headers={'Set-Cookie': cookie('', 0)})
     if not token:
         raise Fault(401, 'session_required', '请登录模型调试后台。')
+    if path in ('learning', 'learning/probe'):
+        admin = identity.require_admin(con, token, scope='lab')
+        if verb == 'POST':
+            rate(('learning', admin), limit=30)
+        result = learning_http.route(path, verb, handler.body)
+        identity.require_admin(con, token, scope='lab')
+        return result
     if path.startswith('admin/'):
         return admin_route(con, token, verb, path, parts.query)
 

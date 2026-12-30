@@ -25,6 +25,9 @@ code=(
     dao_voice.py dao_yang.py lundao_pair.py dao.css dao.js dao_voice.js lab_api.py lab_store.py
     lab.html lab.css lab.js materials.py material_preview.py material_works.py materials.css materials.js
     reading_tools.py
+    learning.html learning.css learning.js learning_http.py learning_lab.py
+    learning_intent.py learning_context.py learning_tools.py learning_consistency.py
+    learning_memory.py learning_voice.py learning_care.py
 )
 data=(classics.json solar_terms.json lunar_months.json shape_knowledge.json birth-regions.json
       birth-world.json Birthplace-LICENSE.txt material_works.json)
@@ -57,7 +60,7 @@ restart_and_check() {
     systemctl restart guigui.service
     for attempt in {1..20}; do if curl -fsS --max-time 2 http://127.0.0.1:8080/guigui/api/v1/health >/dev/null 2>&1; then break; fi; sleep .5; done
     curl -fsS --max-time 5 http://127.0.0.1:8080/guigui/api/v1/health >/dev/null
-    for lab_path in /guiguillm/ /guiguillm/lab.js /guiguillm/lab.css /guiguillm/dao.css /guiguillm/dao.js /guiguillm/dao_voice.js /guiguillm/materials.js /guiguillm/materials.css; do
+    for lab_path in /guiguillm/ /guiguillm/lab.js /guiguillm/lab.css /guiguillm/learning /guiguillm/learning.js /guiguillm/learning.css /guiguillm/dao.css /guiguillm/dao.js /guiguillm/dao_voice.js /guiguillm/materials.js /guiguillm/materials.css; do
         curl -fsS --max-time 5 "http://127.0.0.1:8080$lab_path" >/dev/null
     done
 }

@@ -136,6 +136,7 @@ async function startUser(user) {
   state.scope = admin() && initial.get('scope') !== 'self' ? 'all' : 'self';
   $('account-name').textContent = user.username;
   $('auth-screen').hidden = $('startup').hidden = true;
+  $('learning-link').hidden = !admin();
   $('account-tools').hidden = $('main-nav').hidden = false; document.body.classList.add('signed-in');
   state.initialSession = initial.get('session');
   setPane('chat');
