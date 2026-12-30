@@ -280,6 +280,24 @@ def recent_answers(con, thread):
         (thread, _RECENT_TURNS)).fetchall()
 
 
+def speaker_history(con, thread, recent):
+    """Replay completed requests in order only for a thread with a device handover."""
+    if len(recent) < _RECENT_TURNS:
+        for row in reversed(recent):
+            if row['question']:
+                yield row['question']
+        return
+    # A translated line can look like a handover. Keep the instructions
+    # before it, even if they fall outside the six visible exchanges.
+    if con.execute("""SELECT 1 FROM messages WHERE conversation=? AND role='user'
+                      AND (instr(content,'手机') OR instr(content,'机主') OR instr(content,'号主') OR instr(content,'账号'))
+                      LIMIT 1""", (thread,)).fetchone():
+        for (text,) in con.execute("""SELECT u.content FROM messages u
+                JOIN messages a ON a.conversation=u.conversation AND a.client_id=u.client_id AND a.role='assistant'
+                WHERE u.conversation=? AND u.role='user' ORDER BY u.rowid""", (thread,)):
+            yield text
+
+
 def translation_requests(con, thread, recent):
     """Only completed requests in this conversation can establish a standing instruction."""
     for row in recent:
@@ -380,7 +398,10 @@ def memory(con, account, thread, question, current_id, *, recall=None, on_visibl
     if total <= 48000:
         rows = con.execute(owned + ' ORDER BY m.rowid', (account, current_id))
         if recall is not None:
-            rows = visible(list(rows))
+            rows = list(rows)
+            if recall.meal_context(rows, clean):
+                recall.scan_diet(rows, clean)
+            rows = visible(rows)
         return {'archive': [{'role': r['role'], 'content': clean(r), 'at': r['created_at'],
                              'thread': r['conversation'], 'is_current': r['conversation']==thread}
                             for r in rows]}
@@ -391,7 +412,16 @@ def memory(con, account, thread, question, current_id, *, recall=None, on_visibl
     best = []
     # Stream the entire archive. Only the best matching turns are kept in memory,
     # so account age does not increase per-request memory usage.
-    for row in con.execute(owned, (account, current_id)):
+    if recall is not None and (diet := recall.meal_context(recent, clean)):
+        # For meals, lexical neighbours cannot establish ownership or consent.
+        # Scan only user turns in order and keep local continuity separately.
+        if diet.allowed and not diet.done:
+            recall.scan_diet(con.execute(owned + " AND m.role='user' ORDER BY m.rowid",
+                                         (account, current_id)), clean)
+        rows = ()
+    else:
+        rows = con.execute(owned, (account, current_id))
+    for row in rows:
         if row['id'] in skip:
             continue
         overlap = query & grams(row['content'])
@@ -412,6 +442,11 @@ def memory(con, account, thread, question, current_id, *, recall=None, on_visibl
                 selected[neighbor['seq']] = neighbor
     for row in con.execute(owned + ' AND m.conversation<>? ORDER BY m.rowid DESC LIMIT 6',
                            (account, current_id, thread)):
+        selected[row['seq']] = row
+
+    if recall and recall.film_source and recall.film_source[0] not in skip:
+        # This exact owner statement can have zero lexical overlap with the request.
+        row = con.execute(owned + ' AND m.id=?', (account, current_id, recall.film_source[0])).fetchone()
         selected[row['seq']] = row
 
     def excerpt(row, limit):

@@ -338,8 +338,12 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
             def companion(today):
                 state = impressions.context(con, acct, question)
                 return impression_insight.for_reply(recall.preferences(con, acct, state), today)
-            reading_state = {}
-            eligible = (route.kind == 'chat' and not missing and not route.translation and not route.ordinary
+            # Use the untrimmed local turns before relevance filtering. A
+            # missing handover in the writer's context cannot change the speaker.
+            guest = route.kind == 'chat' and advisory_routing.different_speaker(
+                question, db.speaker_history(con, thread, recent))
+            reading_state = {'guest': guest}
+            eligible = (route.kind == 'chat' and not guest and not missing and not route.translation and not route.ordinary
                         and not (images or route.image_chart or recall.veto)
                         and not (dao_context._PAIR.search(question) or dao_context._GROUP.search(question))
                         and not advisory_days.OTHER_PERSON.search(question)
@@ -355,8 +359,11 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
             def lookup(terms):
                 # Expanded retrieval terms cannot restore a reading withheld on the original question.
                 bind = eligible and not recall.reset and terms == question
-                return db.memory(con, acct, thread, terms, uid, recall=recall,
-                                 on_visible=bind_prior if bind else None)
+                context = db.memory(con, acct, thread, terms, uid, recall=recall,
+                                    on_visible=bind_prior if bind else None)
+                if terms == question and route.kind == 'chat' and recall.meal_topic():
+                    reading_state['meal_topic'] = True
+                return context
 
             options={'username':account['username'], 'lookup': lookup,
                      'companion': companion,
@@ -365,6 +372,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
             if route.kind == 'chat':
                 options['same_pair_profile'] = same_pair_profile
                 options['reading_state'] = reading_state
+                # Only the chat writer needs these, after generate() looks up the archive.
+                options['dietary_preferences'] = recall.meal_preferences
             if not missing and 'daily_fortune' in body and body.get('profile_revision') == revision:
                 options['daily_fortune'] = current_daily_fortune(
                     body['daily_fortune'], body.get('observation_context'), advisory.instant(started_at))

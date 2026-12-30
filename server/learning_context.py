@@ -23,7 +23,7 @@ BASELINE = ('本机内存库重放 App 最近六轮，调用 server._prior_readi
             '旧版根据文字模拟历史模式和模型提议。以传递本人上文或复用双盘为承接。旧版仅标记他人时记为换人。'
             '只测上下文，不运行回答模型或合盘算核。')
 CHANGE = ('先从可见对话确认用户在问谁、问什么。仅确认看本人时才取本人合成档案。'
-          '插话后找回原问题，遇到终止、指代不清或档案换版就停止沿用。')
+          '只沿用仍有效的对象和话题。上一位讲完后按当前选择切换，拒用和代问仍隔离本人档案。')
 METRIC = '查盘对象和承接动作两项都对才通过。代问不能带入本人档案，换一个代问对象也算换人。'
 
 
@@ -326,17 +326,17 @@ _CLOSE = re.compile(r'(?:八字|资料|命?盘|生辰|分析|解读)(?:都|也|�
                     r'|(?:收起|收好|合上|关闭|关掉|停止|结束).{0,10}(?:八字|命?盘|资料|分析|解读)'
                     r'|(?:别|不用|不想|不必|不)(?:再|继续)*(?:看盘|合盘|解读|分析)了?[吧啦]?$'
                     r'|(?:别|不用|不必|不要|不想|不)(?:再|继续|往[下后]|向后)+(?:看|算|说|讲|聊|推)(?:下去)?了?[吧啦]?$'
-                    r'|(?:聊|讲|说|算|看|分析|解读|先|就)到这[里儿]?了?[吧啦]?$|停在这[里儿]?[吧啦]?$|到此为止$'
+                    r'|(?:聊|讲|说|写|算|看|分析|解读|先|就)到这[里儿]?(?:就?(?:好|行|收工|结束|够))?了?[吧啦]?$|停在这[里儿]?[吧啦]?$|到此为止$'
                     r'|(?:不用|不必|不要|别)(?:接着|继续|再)(?:分析|解读|看|算)(?:下去)?了?[吧啦]?$')
 _BREAK = re.compile(r'接(?:个|一下|完)?电话|等我一下|稍等|(?:等[会下]|待会|回来|稍后).{0,5}(?:继续|接着|再[说聊])|插(?:一)?句')
-_SET_ASIDE = re.compile(r'(?:先|暂时)?(?:搁一搁|搁下|放放|放一放|放下|放到一边|暂停|先停)(?:吧|了)?$')
+_SET_ASIDE = re.compile(r'(?:先|暂时)?(?:搁一搁|搁下|放放|放一[放下]|放下|放到一边|暂停|先停)(?:吧|了)?$')
 _REPHRASE = re.compile(r'(?:改[成为写]|换[成个种]|换一种|写成|润色).{0,10}(?:说法|表述|措辞|表达|语气|文案|口吻|版本|写法|风格)')
 _SHIFT = re.compile(r'(?:(?:往|向)[前后][推移挪延]|提前|推迟|延后|推后|再[推延挪])(?:个|上)?[半一二两三四五六七八九十几\d]+(?:个?月|年|周|天)')
 _DETAIL = re.compile(r'钱财|财务习惯|理财(?:倾向|习惯)?|进账|管钱|婚缘|创业运|学习运|人际关系|同事关系|家庭关系|亲子关系|合作关系|考[运研编公证]|公考|升学|调[岗动任]|调到[一-龥]{2,3}?(?=的|[，吗呢]|$)|外派|搬家|出差|签约|做生意|[早中晚]年运(?:势)?')
 _DECISION = re.compile(r'(?:适不适合|是否适合|能不能|该不该|要不要)([一-龥]{2,10}?)(?:呢|吗|吧)?$')
 _PARTNER = re.compile(r'我[跟和与]' + _NAME + r'(?=的?(?:合盘|合婚|合作|合伙|配对|相处|结婚|在一起|关系))')
 _VIEW = re.compile(r'我在(?:[他她]|对方)(?:眼里|心里|看来)|(?:[他她]|对方)(?:眼里|心里)的我')
-_WITH_ME = re.compile(r'我(?:想|要)?[和跟与](?:我的?)?(' + _REFERENCE.pattern + r')|(' + _REFERENCE.pattern + r')[和跟与]我(?!的?(?:' + _REFERENCE.pattern + '))')
+_WITH_ME = re.compile(r'我(?:想|要)?[和跟与](?:我的?)?(' + _REFERENCE.pattern + r')|(' + _REFERENCE.pattern + r')(?:决定|打算|准备|计划|想要?)?[和跟与]我(?!的?(?:' + _REFERENCE.pattern + '))')
 _REDIRECT = re.compile(r'(?:改[问回成为]|换[回成]|转问|轮到|只看|单看|帮|替|给|查|看看)(?:我的?)?('
                        + _REFERENCE.pattern + r'|我(?:自己|本人|的))')
 _ASSET = r'(?:出生(?:年月日?|时间|地|日期)?|生辰|时辰|生日|命?盘|八字|档案|资料)'
@@ -362,6 +362,11 @@ def _pair_target(cue, text):
     return cue
 
 
+def _pronoun_conflict(pronoun, name):
+    return ((pronoun == '他' and name.endswith(('她', '姐', '妹', '姨', '姑', '妈', '女友', '女儿', '妻子', '老婆')))
+            or (pronoun == '她' and name.endswith(('他', '哥', '弟', '舅', '叔', '爸', '男友', '儿子', '丈夫', '老公'))))
+
+
 def _resolve(cue, last, question, prior=''):
     """Keep identity separate from topic and never transfer an account reading to another person."""
     if last and any(_SET_ASIDE.search(part) for part in re.split('[，,；;。]', question)[:-1]):
@@ -372,7 +377,8 @@ def _resolve(cue, last, question, prior=''):
     if (last and last.kind in ('self', 'other') and not cue.topic and cue.kind in ('self', 'other')
             and (re.search(r'(?:说|写|打|叫|认|弄)错|更正|纠正', question) or _CORRECTION.search(question))):
         cue = replace(cue, topic=last.topic)
-    if memory_events._CUT.search(question) or _NEW_PERSON.search(question):
+    if memory_events._CUT.search(question) or (
+            _NEW_PERSON.search(question) and not (last and cue.person == last.person and _TITLED_OWNER.search(question))):
         last = None
     if last and last.kind == 'unselected' and '、' in last.person and re.search(r'[他她](?:俩|们)', question):
         if cue.kind == 'pair' or re.search(r'谁更|比较|对照', question):
@@ -414,16 +420,31 @@ def _resolve(cue, last, question, prior=''):
         if (_DIRECTION.search(plain) or _VIEW.search(question)
                 or (re.search('我.+对方|对方.+我', plain) and re.search('哪一点|哪方面|最难|反过来|换个角度', plain))):
             return replace(last, topic='双方关系'), 'continue'
-    if last and last.kind == 'pair' and cue.kind in ('follow', 'reading'):
+    if last and last.kind == 'pair' and cue.kind in ('follow', 'reading', 'aside'):
+        if '、' in last.person:
+            named = [name for name in last.person.split('、') if name in question]
+            if len(named) == 1 and re.search('单独|单看|只看|只问|先看', question):
+                return Request('other', named[0], cue.topic), 'switch'
         # A bare name is sufficient when the user already named it as one side of this pair.
         chosen = re.fullmatch(r'(?:那)?(?:只|单独|单)(?:看|问|算)([一-龥]{2,4}?)(?:呢|吧)?[？。?]?', question)
         if chosen and not _FACT_TOPIC.search(chosen[1]) and re.search(
                 rf'(?:[和跟与]{chosen[1]}(?=做|的|合|看|[，。])|{chosen[1]}[和跟与])', prior):
             return Request('other', chosen[1]), 'switch'
-        if pronoun := re.search(r'[他她](?!们|人|俩)', question):
+        if cue.kind != 'aside' and (pronoun := re.search(r'[他她](?!们|人|俩)', question)):
             cue = replace(cue, kind='other', person=pronoun[0])
+    if cue.kind == 'aside' and last and last.kind == 'pair':
+        if choice := re.search(r'(?:从|听|问|看)([他她])(?!俩|们)', question):
+            cue = Request('other', choice[1], cue.topic)
     if cue.kind == 'aside':
-        return Request('none'), 'switch'
+        # A comparative follow-up can leave the active topic implicit.
+        actor = re.match(r'^(那|如果|假如)?([我他她])(?!们|俩)', question)
+        if (last and last.topic and actor and not _REFERENCE.search(question[actor.end():])
+                and (actor[1] or last.topic in question or re.search('[本当]地|[那这][边样]|的话|呢', question))
+                and not _STOP.search(question) and _COMPARISON.search(question)
+                and ((actor[2] == '我' and last.kind == 'self') or (actor[2] != '我' and last.kind == 'other'))):
+            cue = Request(last.kind, '本人' if actor[2] == '我' else actor[2])
+        else:
+            return Request('none'), 'switch'
     if cue.kind in ('follow', 'reading'):
         if last:
             return replace(last, topic=cue.topic or last.topic), 'continue'
@@ -440,10 +461,11 @@ def _resolve(cue, last, question, prior=''):
             return replace(last, topic=cue.topic or last.topic), 'continue'
         return cue, 'switch'
     if cue.kind in ('other', 'pair') and cue.person in _PRONOUN:
+        if last and last.kind == 'pair' and '、' in last.person:
+            return Request('unselected', last.person), 'clarify'
         if not last or last.kind not in ('other', 'pair') or '、' in last.person or not last.person:
             return Request('none'), 'clarify'
-        if ((cue.person == '他' and last.person.endswith(('她', '姐', '妹', '姨', '姑', '妈', '女友', '女儿', '妻子', '老婆')))
-                or (cue.person == '她' and last.person.endswith(('他', '哥', '弟', '舅', '叔', '爸', '男友', '儿子', '丈夫', '老公')))):
+        if _pronoun_conflict(cue.person, last.person):
             return Request('none'), 'clarify'
         cue = replace(cue, person=last.person or cue.person)
     if last and last.kind == cue.kind:
@@ -453,12 +475,16 @@ def _resolve(cue, last, question, prior=''):
             return replace(cue, topic=cue.topic or last.topic), 'continue'
         if cue.kind == 'pair' and not cue.person:
             cue = replace(cue, person=last.person)
+        if cue.kind == 'other' and not _NEW_PERSON.search(question):
+            short, full = sorted((cue.person, last.person), key=len)
+            if len(short) >= 2 and full.endswith(short) and re.fullmatch(_ROLE_PREFIX, full[:-len(short)]):
+                return Request('other', full, cue.topic or last.topic), 'continue'
         if last.person == cue.person:
             return replace(cue, topic=cue.topic or last.topic), 'continue'
     return cue, 'switch'
 
 
-_FIELD = re.compile(r'出生(?:地|城市|日期|时间|时分|时辰|时区)?|生日|生辰|时辰|时区|性别|档案|资料|经度|历法')
+_FIELD = re.compile(r'出生(?:地|城市|日期|时间|时分|时辰|时区)?|生日|生辰|时辰|时区|性别|档案|资料|经度|历法|闰月')
 _ENTRY = r'(?:在(?:资料|档案|设置|你?[这那][儿里])[里中上]?)?(?:代?填|录入|登记|保存|留下?)'
 _ENTERED = re.compile(r'我(?:刚才|以前|之前|当时|上次|刚|曾经|自己|亲自|已经)*' + _ENTRY)
 _FOR_OTHER = re.compile(r'(?<!没)(?<!没有)(?<!不是)(?<!不)(?:替|给|帮|为)我?的?(?P<who>'
@@ -503,26 +529,27 @@ _TOPIC_ROLE = re.compile(r'(?:同事|同学|朋友|家人|亲戚|搭档|合伙�
                          r'|(?:什么样|怎样|哪种|哪类)的(?:搭档|朋友|同事|合伙人)')
 # 仅移除明确的活动或非人物名词。未识别的称谓不能按末字截断后改成本人。
 _NON_SUBJECT = re.compile(r'(?:带|收|教|招)(?:了|几个?|两名|一名)?[男女]?徒弟|子弟(?:学校|兵|班)?')
+_COMPARISON = re.compile(r'(?:会|能)(?:更|比较)?(?:好|顺利?|容易)(?:一?点|一?些)?吗[？?]?$')
 _EVALUATE = re.compile(r'适合|合适|机会|有戏|能否|是否|能.{1,10}[吗么]|会不会|可不可以|怎么样|如何|([一-龥])不\1')
 _PERSONAL_OUTLOOK = re.compile(r'运势|(?:[财学官婚考日月年]|子女|贵人|桃花|事业|工作|学习|感情|生日|迁移|面试|创业|生意|健康|学业|考试|姻缘)运(?!动|行|费|输|营|单|货|算)')
 _LISTEN = re.compile(r'(?:只|就|先|想|陪|听我).{0,5}(?:倾诉|吐槽|说说话|说会儿|发泄|抱怨|安慰|抱抱|聊聊)|听我(?:说|讲)|陪陪?我|安慰我')
 
 
-_ACTIVITY_PREFIX = re.compile(r'^(?:正在?|还在|打算|准备|计划|刚刚?|想要?)?(?:卖|买|办|做|开|租|过|去|谈|考|接|跑|签|投标|竞标|招标|竞聘|创业|上班|学习|搬家|出差)')
+_ACTIVITY_PREFIX = re.compile(r'^(?:正在?|还在|打算|准备|计划|刚刚?|想要?)?(?:带|卖|买|办|做|开|租|过|去|谈|考|接|跑|签|筹|攒|挣|练|投标|竞标|招标|竞聘|创业|上班|学习|搬家|出差)')
 _SELF_FOCUS = re.compile(r'(?:只|仅|单独|单|改|再|请|帮我)?(?:查查?|看看?|算算?|问问?|说说?|聊聊?)我(?:自己|本人|个人|的|[今明后]年)')
 
 
 # Separate the requester in “帮我” from the person whose reading or fact is wanted.
 _REQUEST_LEAD = re.compile(
-    r'^(?:我(?:说|问|指)的是|那(?!位|个人)|这[次回]|还是|现在|就|改|先|再|请|麻烦|你(?=帮|替|给|看|查|核|算|只|还是|单独)|能否|可以|可不可以|能不能|帮忙|帮我(?!的)|'
-    r'(?:回过?头|回顾|往回|往前|回溯)(?:再|一下)?|替我(?=看|查|问|算|核|分析|解读)|我替|给我(?!的)|我只想|我想|想知道|知道|了解|想问|单独|单|只|'
+    r'^(?:我(?:说|问|指)的是|那(?!位|个人)|这[次回]|还是|照旧|现在|就|改|先|再|请|麻烦|你(?=帮|替|给|看|查|核|算|只|还是|单独)|能否|可以|可不可以|能不能|帮忙|帮我(?!的)|'
+    r'(?:回过?头|回顾|往回|往前|回溯)(?:再|一下)?|替我(?=看|查|问|算|核|分析|解读)|我替|给我(?!的)|我只想|我想|想知道|知道|了解|想问|想听|接着|继续|讲讲?|单独|单|只|'
     r'(?:看看?|算算?|问问?|查查?)(?:下(?![个周月年]))?|核对|核实|确认|复核|分析|解读|说说|一下|一看|一算|一问|换成|改问)+')
 _FACT_TOPIC = re.compile(
     r'(?:[年月日时]柱|日[主元干]|起运|出生(?:地|时间|日期|时辰)?|生辰|八字|命盘|四柱|生日|时辰|'
     + _PERSONAL_OUTLOOK.pattern + '|' + _TOPIC.pattern + r')')
 _TARGET_PERIOD = re.compile(
     r'(?:(?:跨完?年|过完?年|元旦|春节|年初|年底|节假?日)(?:[之以]?[前后])?的?(?:[一二三四五六七八九十\d]+月(?:份)?)?|'
-    r'(?:往|向)[前后]整?[一两二三四五六七八九十0-9]+(?:个?月|年|天)|今明两天|现在|新年|(?:[早幼童少青中老晚暮]|中老|青少)年(?:时[期代])?|[前后]半生|退休(?:以|之)?后|[年月周][初中末底前后]|[上下]半月|[本今明]年度|早上|上午|中午|下午|傍晚|晚上|夜里|[上本这下]个?(?:月|星期|礼拜|周|季度)|[今明后去]年|[今明后昨]天|[本今明]日|[上下]半年|'
+    r'近[年月]|(?:往|向)[前后]整?[一两二三四五六七八九十0-9]+(?:个?月|年|天)|今明两天|现在|新年|(?:[早幼童少青中老晚暮]|中老|青少)年(?:时[期代])?|[前后]半生|退休(?:以|之)?后|[年月周][初中末底前后]|[上下]半月|[本今明]年度|早上|上午|中午|下午|傍晚|晚上|夜里|[上本这下]个?(?:月|星期|礼拜|周|季度)|[今明后去]年|[今明后昨]天|[本今明]日|[上下]半年|'
     r'(?:整整?|头|第|最后|最初|前|后)?[一二两三四五六七八九十0-9]+个?(?:月|季度|星期|周|天)|新的一岁|整个月|[这那]几[天年月周]|这段时间|明儿|今儿|近期|最近|未来|接下来|[一二三四五六七八九十\d]+[年月日号])')
 _INDEFINITE = re.compile(r'(?:这|那|另|另外|其中)一?(?:个人|位|名人?)|[他她]们(?:中)?谁|谁|[他她]俩(?:中)?谁')
 _TITLE = re.compile(r'[一-龥]{1,4}(?:先生|女士|老师|教授|医生|经理|师傅|总|姐|哥)')
@@ -537,7 +564,7 @@ _MANNER = re.compile(r'([替帮给为]我(?:本人|自己)?)(?:再|重新|好好
 # Identify the beneficiary by its position between a preposition and a reading verb.
 # A speaker before “替我问” is the messenger, not the beneficiary.
 _BENEFICIARY = re.compile(
-    r'^(?:请|麻烦|你|再|先|我想|我|帮我)*(?:替|代|帮(?!忙)|给|为)'
+    r'^(?:请|麻烦|你|再|先|我想|我要|我|帮我)*(?:替|代|帮(?!忙)|给|为)'
     r'(?P<classifier>[一-龥]{0,4}?[这那]一?[位名个])?(?P<owner>[一-龥]{1,10}?)(?:看看?|算算?|查查?|问问?|分析|解读)(?:一下)?')
 _OUTLOOK_NOUN = re.compile(r'(?<=的)[一-龥]{1,4}?运(?:气|势|程)?(?=如何|咋样|怎么样|[呢吗吧。？！!?]|$)')
 
@@ -645,20 +672,29 @@ _JOINT_GOAL = re.compile(r'相处|磨合|分工|争执|合租|拆伙|散伙|复�
 _JOINT_CHART = re.compile(r'合(?:个|一?下)?盘|合(?:着|起来|在一起)看|放(?:在)?一(?:起|块儿?)(?:看|算|分析|解读)|配起来|[两二]份(?:命盘|八字)|两人的?八字')
 _ROLE_PAIR = re.compile(r'(?:我[和跟与]([一-龥]{2,4}?)|([一-龥]{2,4}?)[和跟与]我)(?=的|合伙|合作|合开|总|两|有|还|一起|怎么|打算|准备|适合|[，。！？]|$)')
 _DEICTIC = re.compile(r'[这那](?:个|位)?(?:姑娘|小伙子?|女生|男生|女孩|男孩)')
+_NAMED_DUO = re.compile(
+    r'(?:(?:[，。]|^|同事|朋友|学员|同学|队员|选手|搭档|替|给|看|问|帮)' + _NAME + r'|([阿小老][一-龥]))'
+    r'[与和跟及、]' + _NAME + r'(?=总是|平常|常常?|经常|搭档|两人|一起|合作|合伙|[，。])')
 _EVENT_OWNER = re.compile(r'^(?:我(?:的|家)?)?(' + _REFERENCE.pattern + r')(?P<nick>[小阿老][一-龥])?'
                           r'(?=想|要|打算|准备|计划|刚|被|正在|已经|[今明去]年|[上下]个?月|最近|前几天|上周|这次)')
 _TOPIC_CHANGE = re.compile(r'睡眠|睡不[着好]|读书|上学|夜校|实习|钱财|理财|财务|晋升|转岗|借调|辞职|开店|夜班|散伙|拆伙|作息|复合|合租|磨合|争执|相处模式|夫妻关系|姐妹关系|兄弟关系|(?<=[看问聊说])钱(?![一-龥])')
 
 
 def reading_from_profile(text):
-    basis = re.search(r'(?:按|用|拿|从|结合|根据).{0,12}(?:档案|资料|生辰|生日|八字|命盘).{0,10}(?:解读|分析|看|判断|推断|谈谈|说说)', text)
+    basis = re.search(r'(?:按|用|拿|从|结合|根据).{0,12}(?:档案|资料|生辰|生日|八字|命盘).{0,10}(?:解读|分析|看|判断|推断|谈谈|说说|查)', text)
     if basis:
-        return re.search(r'我(?:自己)?的?(性格|特点|职业|事业|工作|感情|财运|婚姻|健康|学业|运势)', text[basis.end():])
+        return re.search(r'我(?:自己)?(?:' + _TARGET_PERIOD.pattern + r')?的?(性格|特点|职业|事业|工作|感情|财运|婚姻|健康|学业|运势)', text[basis.end():])
 
 
 def _current_topic(text):
+    if topic := re.search(r'[早中晚]年(?:的?(?:生活|日子))?|往后的?(?:生活|日子)', text):
+        return topic[0]
     if topic := re.search(r'(?:退休|毕业|婚|离职)(?:以|之)?后(?:的)?(?:生活|发展|工作|打算)', text):
         return topic[0].replace('的', '')
+    if '时机' in text:
+        return '时机'
+    if re.search(r'合财|一起管钱', text):
+        return '管钱'
     if re.search('挣钱|赚钱', text):
         return '收入'
     if re.search('存钱|攒下?钱', text):
@@ -710,24 +746,43 @@ def _joint_request(text, cue):
     if not (_JOINT_CHART.search(text) or _JOINT_GOAL.search(text) or cue.kind == 'pair'):
         return
     known = _WITH_ME.search(text)
-    if known:
-        partner = known[1] or known[2]
-        if partner not in _PRONOUN and _JOINT_GOAL.search(text):
-            return Request('pair', _ROLE.get(partner, partner), _current_topic(text) or '双方关系')
-    if named := _ROLE_PAIR.search(text):
+    topic = _current_topic(text) or cue.topic or '双方关系'
+    if known and (known[1] or known[2]) in _PRONOUN:
+        pronoun = known[1] or known[2]
+        people = _known_people(text[:known.start()])
+        if len(people) > 1 or (people and _pronoun_conflict(pronoun, people[0])):
+            return Request('clarify')
+        return Request('pair', people[0] if people else pronoun, topic)
+    if not known and (duo := _NAMED_DUO.search(text)):
+        people = [duo[1] or duo[2], duo[3]]
+        if not any(re.search(r'[我你他她的]|还是|问题|关系', name) for name in people):
+            return Request('pair', '、'.join(people), topic)
+    if named := known or _ROLE_PAIR.search(text):
         partner = named[1] or named[2]
-        if known and not _REFERENCE.search(partner):
-            partner = known[1] or known[2]
-        elif nick := re.search(r'[阿小][一-龥]$', partner):
+        if known and known[1] and (nick := re.match(r'[阿小][一-龥]|老[一-龥](?=的|[今明去后]年|一起|合|[，。；！？]|$)', text[known.end():])):
             partner = nick[0]
-        if not re.search('我|他|她|看|算|说|问|和|跟|与|的', partner):
-            return Request('pair', _ROLE.get(partner, partner), _current_topic(text) or cue.topic or '双方关系')
-    if re.search(r'我们?(?:两人|两个|俩)', text):
-        return Request('pair', '', _current_topic(text) or cue.topic or '双方关系')
+        if partner not in _PRONOUN and not re.search('我|他|她|看|算|说|问|和|跟|与|的', partner):
+            return Request('pair', _ROLE.get(partner, partner), topic)
+    if re.search(r'我们?(?:两人|两个|俩)', text) or (re.search(r'[他她]们?俩', text) and not _known_people(text)):
+        return Request('pair', '', topic)
+
+
+def withdrawn_field(clause):
+    """只移除撤回的单项查档请求，拒绝使用档案的约束仍须保留。"""
+    if not _FIELD.search(clause) or re.search(r'档案|资料|生辰|不许|不准|禁止|授权', clause):
+        return False
+    return bool(re.search(r'(?:不(?:用|必|要)?|别)(?:再)?(?:查|核对|读|看)了?$|^(?:我)?(?:不是|没让你)(?:要|让你)?(?:查|核对|读|看)', clause))
 
 
 def entered_field_question(text):
     """The stored field and its question word may be in separate clauses."""
+    # 询问已经提交的选项和询问填写步骤不同，字段可在前一个分句。
+    if (re.search(r'我|本人', text) and not _STOP.search(text)
+            and re.search(r'(?:当时|以前|之前|上次|原来)(?:是)?(?:怎么|如何|怎样)(?:填|选|勾|录|登记).{0,2}的'
+                          r'|(?:有没(?:有)?|是否)(?:勾|选)|(?:勾选?|选|填)了没', text)):
+        fields = [f for f in _FIELD.findall(text) if f not in ('档案', '资料', '生辰')]
+        if fields:
+            return fields[-1]
     entered = _ENTERED.match(text)
     if not entered:
         return None
@@ -763,7 +818,7 @@ def _solo_target(clause):
         if (owner := _ROLE_NOUN.match(role)) and role[owner.end():].startswith('的'):
             topic = _DETAIL.search(role, owner.end()) or _FACT_TOPIC.search(role, owner.end())
             return Request('other', owner[0], topic[0] if topic else '')
-    selected = re.match(r'(?:听听?|说说?)?(.{1,8}?)(?:(?:一个人|一人|个人|单独)(?=的|[今明后年呢]|$)|独自)', core)
+    selected = re.match(r'(?:听听?|说说?)?(.{1,8}?)(?:(?:一个人|一人|个人|单独)(?=的|[今明后年呢吧]|$)|独自)', core)
     if not selected or _STOP.search(clause):
         return
     who = selected[1]
@@ -780,24 +835,53 @@ def _solo_target(clause):
     return _subject_noun(who, title)
 
 
+def excluded_person(clause):
+    return re.search(r'(?:不|别|不用)(?:加上?|带上?|算上|包括|加入)', clause) and _REFERENCE.search(clause)
+
+
+# A role plus a name disambiguates two people with the same name. A role on its
+# own, or a person merely cited in the setup, is not a new selection.
+_ROLE_PREFIX = r'(?:教练|学生|学员|队员|老师|经理|医生|选手|队长|导师|师傅|助理|同学|同事)'
+_TITLED_OWNER = re.compile(
+    r'(?:看+|问+|算+|查+|换(?:成|到)|轮到|还是|选)(?:一下)?(?:[一-龥]{0,4}?)'
+    r'(' + _ROLE_PREFIX +
+    r'(?![的想要还问看说给帮换叫]|[今明去后]年|自己|本人|一个|个人|如何|怎么|能否|打算|准备|应该)'
+    r'[一-龥]{2,3}?)(?=的|[今明去后]年|[，。；！？]|$)')
+_TURN_SELF = re.compile(r'^(?:接下来|下面|这次|这回|现在)?(?:(?:轮到|换到|换成|换回|对象还是|人还是|仍然是)我(?:自己|本人|个人)?'
+                        r'|(?:改|只|单独)?(?:问|看|算|说|讲)(?:我自己|我本人|本人))了?$')
+_MINE_ONLY = re.compile(r'(?:只|单独|单|仅)(?:按|用|看|查|算|读)我(?:自己|本人)?的(?:命?盘|八字|生辰)|(?:看|问|算|查)我(?:单独|独自)')
+
+
 def _candidate_request(question, cue, submitted_for=None):
     """Refine the shared proposal from user text only. Keep the legacy replay frozen."""
     text = advisory_days._QUOTES.sub('', feng_shui.active_request(question))
     cleaned = _TOPIC_ROLE.sub('', _MANNER.sub(r'\1', _SELF_ALIAS.sub('自己', text)))
     cleaned = _NON_SUBJECT.sub('', cleaned)
+    # 小字在活动的宾语里不构成独立人名，避免截出半个名词。
+    cleaned = re.sub(r'(?<=[开买卖做接带])小(?=[一-龥])|小(?=生意|买卖|项目|公司|店|事|目标)', '', cleaned)
     if cleaned != text:
         cue = _request(cleaned)
         if (topic := _DETAIL.search(text)) and topic[0].endswith('关系') and _OWN.search(cleaned) and not _REFERENCE.search(cleaned):
             cue = Request('self', '本人', topic[0])
         text = cleaned
     parts = re.split(r'[，,。；;！？!?\n]\s*', text.rstrip('。！？!? '))
-    if (len(parts) > 1 and _REPORTER.search(parts[0]) and not _REFERENCE.search('，'.join(parts[1:]))
+    included = [p for p in parts if not excluded_person(p) and not withdrawn_field(p)]
+    if (len(included) > 1 and _REPORTER.search(included[0]) and not _REFERENCE.search('，'.join(included[1:]))
             and re.search('核对|再查|复核|核实', text)):
-        cue = _request('，'.join(parts[1:]))
-        parts = parts[1:]
+        included = included[1:]
+    if not included:
+        return Request('end')
+    if included != parts:
+        parts = included
         text = '，'.join(parts)
-    if (_CLOSE.search(parts[-1]) or (len(parts) > 1 and _CLOSE.search(parts[-2])
-            and re.fullmatch(r'(?:好|够|行|可以)了|谢谢', parts[-1]))):
+        cue = _request(text)
+    final = parts[-1]
+    if len(parts) > 1 and re.fullmatch(r'(?:好|够|行|可以)了|谢谢你?|辛苦了', final):
+        final = parts[-2]
+    if re.fullmatch(r'(?:还是|算了|先|今天)*(?:不|别|不用)(?:再|继续)?(?:聊|算|讲|看|说|分析|解读)了[吧啦]?', final):
+        return Request('end')
+    if _CLOSE.search(final.removesuffix('就好').removesuffix('就行')) or re.fullmatch(
+            r'(?:我们|咱们)?(?:下[次回]|改天)再[说聊谈看算][了吧]?', final):
         return Request('end')
     if writing_request(question) or re.search(r'(?:只是?|仅)(?:在)?(?:复述|转述|转达|引用)', parts[-1]):
         return Request('task')
@@ -815,7 +899,14 @@ def _candidate_request(question, cue, submitted_for=None):
             return Request('other', _ROLE.get(person[0], person[0]), topic)
     if cue.kind in ('task', 'theory'):
         return cue
-    if cue.kind == 'self' and not cue.topic and re.search(r'[那这][份张组]', text) and not re.search('问|看|算|查', text):
+    selected_self = any(_TURN_SELF.fullmatch(part) for part in parts[:-1])
+    # 重新选定本人后，保留这次询问的活动，不从已讲完的人物继承主题。
+    if (len(parts) > 1 and (selected_self or _CLOSE.search(parts[-2]) or _PAUSE.fullmatch(parts[-2]))
+            and not (_REFERENCE.search(final) or _STOP.search(final) or _PAIR.search(final) or explicit_subject(final))
+            and (goal := re.fullmatch(r'(?:接着|继续|再)?(?:看+|问+|算+)?我(?:自己|本人)?(.{2,14}的运[势气程])(?:如何|怎么样|呢|吗)?', final))):
+        return Request('self', '本人', goal[1])
+    if (cue.kind == 'self' and not cue.topic and not selected_self
+            and re.search(r'[那这][份张组]', text) and not re.search('问|看|算|查', text)):
         return Request('aside')
     if _LISTEN.search(parts[-1]) or (_LISTEN.search(text) and not re.search('看|问|算|查|分析|八字|命盘', parts[-1])):
         return Request('task')
@@ -823,6 +914,24 @@ def _candidate_request(question, cue, submitted_for=None):
         return Request('end')
     if _PAUSE.fullmatch(parts[-1].removeprefix('还是')):
         return Request('end')
+    # Keep an explicit selection independent of changes to the proposed activity.
+    if not _STOP.search(final) and not _JOINT_CHART.search(final):
+        if not _REFERENCE.search(final) and (_MINE_ONLY.search(final) or selected_self):
+            if selected_self and (other := explicit_subject(final)):
+                return other
+            if activity := re.search(r'(?:我|讲讲|说说|看看)((?:单独|独立|独自).{1,8}的(?:运势|前景|发展))$', final):
+                return Request('self', '本人', activity[1])
+            if aim := re.fullmatch(r'我(?:想|要|去|打算|准备)(.{2,10}?)(?:有戏|有机会|能成)吗', final):
+                return Request('self', '本人', aim[1] + '的机会')
+            topic = _DETAIL.search(final) or _FACT_TOPIC.search(final) or re.search('前景|发展|机会', final)
+            return Request('self', '本人', topic[0] if topic else _current_topic(final))
+        target = parts[-2] if len(parts) > 1 and re.match('^[他她]', final) else final
+        if not _STOP.search(target) and (selected := _TITLED_OWNER.search(target)):
+            detail = _OUTLOOK_NOUN.search(target) or _FACT_TOPIC.search(final)
+            return Request('other', selected[1], detail[0] if detail else _current_topic(final) or cue.topic)
+        if basis := re.match(r'^(?:我(?:想|要|打算)?|请)(?:按|从|用)(?:命?盘|八字)(?:看+|算+|分析)', final):
+            if not _REFERENCE.search(final):
+                return explicit_subject(final[basis.end():]) or Request('self', '本人', cue.topic)
     if _NEW_PERSON.search(parts[-1]) and _request(parts[-1]).kind == 'clarify':
         return Request('clarify')
     if _BREAK.search(text) and not (_TOPIC.search(parts[-1]) or routing.mentions_period(parts[-1])):
@@ -844,7 +953,11 @@ def _candidate_request(question, cue, submitted_for=None):
     if (not _STOP.search(final) and re.search(r'(?:只|就)?(?:查|看|算)我的(?:就[好行]|吧)?$', final)
             and (topic := re.search(r'流[年月日时]', text)) and not _REFERENCE.search(text)):
         return Request('self', '本人', topic[0])
-    if cue.kind == 'end' and len(parts) > 1 and not _STOP.search(parts[-1]):
+    if (len(parts) > 1 and re.search('教我|怎么|如何|怎样', final)
+            and not (_FACT_TOPIC.search(final) or _REFERENCE.search(final) or _JOINT_CHART.search(text))
+            and any(_CLOSE.search(p) or _STOP.search(p) for p in parts[:-1])):
+        return Request('task')
+    if cue.kind == 'end' and len(parts) > 1 and not _STOP.search(final):
         if _STOP.search(parts[-2]) and (re.search(r'(?:改|单独|只|换)(?:看|算|问|查)', final)
                 or (_FACT_TOPIC.search(final) and re.search('呢|如何|怎样|怎么样', final))):
             return _candidate_request(final, _request(final), submitted_for)
@@ -860,14 +973,16 @@ def _candidate_request(question, cue, submitted_for=None):
         return Request('theory')
     if re.search(r'怎么(?:答|回)|如何回复|替我回复', text) and advisory_days._QUOTES.search(question):
         return Request('task')
-    if cue.kind == 'other' and cue.person.startswith('小') and re.search(r'小(?:生意|买卖|项目|公司|店|事|目标)', text):
-        return _request(re.sub(r'小(?=生意|买卖|项目|公司|店|事|目标)', '', text))
     # Discard the closed topic before resolving the new request.
     cut = next((i for i in reversed(range(len(parts) - 1)) if _CLOSE.search(parts[i]) or _SET_ASIDE.search(parts[i])), None)
     if cut is not None:
         parts = parts[cut + 1:]
         text = '，'.join(parts)
         cue = _request(text)
+        if (_COMPARISON.search(parts[-1]) and not _REFERENCE.search(text)
+                and (activity := re.fullmatch(r'我也?(?:正在|在|准备|打算)([一-龥]{2,8})', parts[0]))
+                and _ACTIVITY_PREFIX.match(activity[1]) and not _STOP.search(text)):
+            return Request('self', '本人', activity[1])
         if (not (_FIELD.search(text) or _TOPIC.search(text) or _PERSONAL_OUTLOOK.search(text)
                  or _EVALUATE.search(text) or re.search('看|算|问|查|换|改|呢', text))) or re.search(r'其他事|别的事|另一件事', text):
             return Request('end')
@@ -880,6 +995,27 @@ def _candidate_request(question, cue, submitted_for=None):
         return Request('clarify')
     if _DEICTIC.search(final) and not _REFERENCE.search(_DEICTIC.sub('', final)):
         return Request('other', '她' if re.search('姑娘|女生|女孩', final) else '他', cue.topic)
+    # 先指定对象，再以代词或省略主语提出请求。
+    if len(active) > 1 and not (_PAIR.search(affirmative) or _JOINT_CHART.search(affirmative)):
+        selection = re.fullmatch(r'(?:再|现在|那)?(?:还是|轮到|换成|改成)(?:我?的?)?(' + _REFERENCE.pattern +
+                                 r')?([小阿老][一-龥])了?', active[-2])
+        if selection and not any(n not in _GENERIC for n in _known_people(final)):
+            role = selection[1] or next(iter(_known_people(final)), '')
+            return Request('other', role + selection[2], _current_topic(final) or cue.topic)
+        # “继续说我姐姐，……”中的“我”修饰亲属称谓。
+        resumed = re.fullmatch(r'(?:还|还是|继续|接着|回头)(?:说说?|讲讲?|问问?|看看?|聊聊?)(?:我(?:的)?)?(' + _REFERENCE.pattern + ')', active[-2])
+        if resumed and not _REFERENCE.search(final) and not _OWN.search(final):
+            return Request('other', _ROLE.get(resumed[1], resumed[1]), _current_topic(final) or cue.topic)
+        if solo := _solo_target(active[-2]):
+            if not _known_people(final) and not re.search('[我他她]', final):
+                return replace(solo, topic=_current_topic(final) or cue.topic or solo.topic)
+    if not (_REFERENCE.search(final) or _STOP.search(final) or _FIELD.search(text) or _MY_ASSET.search(text)):
+        if scope := re.search(r'(?:看+|算+|查+)(我在?)?' + _TARGET_PERIOD.pattern +
+                              r'(?:一?整|全)?[个天日年月周]*的([一-龥]{1,5}?运(?:气|势)?)(?:如何|怎么样|呢|吗)?$', final):
+            if scope[1] or re.search(r'[帮替给]我(?:看|算|查)', final):
+                return Request('self', '本人', scope[2])
+            if re.search('照旧|仍然|继续|接着|还是', final):
+                return Request('follow', topic=scope[2])
     if (cue.kind != 'pair' and not _PEOPLE.search(final) and (target := explicit_subject(final))
             and not (_CORRECTION.search(text) and not _REDIRECT.search(final))):
         return target
@@ -891,6 +1027,14 @@ def _candidate_request(question, cue, submitted_for=None):
         if selected and not _PAIR.search(active[-2]) and (topic := _PERSONAL_OUTLOOK.search(final)):
             if person := _subject_noun(selected[1], topic[0]):
                 return person
+    # “帮我”本身只指定请求人。时段直接修饰运程、且未另指他人时才用本人档案。
+    if not _REFERENCE.search(affirmative) and re.match(r'^(?:请|麻烦)?[给替帮]我(?:看看?|查查?|算算?)(?:一下|下)?', final):
+        if goal := re.search(r'流[年月日时]|[一-龥]{2}(?:前景|走势)', final):
+            core = _REQUEST_LEAD.sub('', final[:goal.start()]).rstrip('的')
+            if not core or _TARGET_PERIOD.fullmatch(core) or (core.startswith('从') and _TARGET_PERIOD.search(core)):
+                return Request('self', '本人', goal[0])
+            if named := _subject_noun(core, goal[0]):
+                return named
     # A third party's record and a requested reading of self do not share an owner.
     source = re.search(r'(?:根据|参考|用|拿|按|结合)([^，。；？！]{1,12}?)的(?:档案|资料|生辰|出生信息|八字|命盘)', text)
     if source and not _JOINT_CHART.search(text) and re.search(
@@ -901,7 +1045,8 @@ def _candidate_request(question, cue, submitted_for=None):
     if not _REFERENCE.search(final) and (goal := reading_from_profile(final)):
         return Request('self', '本人', goal[1])
     if len(active) > 1 and not (_REFERENCE.search(final) or _PAIR.search(final) or dao_context._PAIR.search(final)):
-        explicit_self = _SELF_FOCUS.search(final) and not re.search(r'我的[一-龥]{2,5}的', final)
+        explicit_self = (_SELF_FOCUS.search(final) or re.search(r'(?:看看?|查查?|问问?|算算?)我(?:' + _TARGET_PERIOD.pattern + r')的?|我想[看查问]自己', final))
+        explicit_self = explicit_self and not re.search(r'我的[一-龥]{2,5}的', final)
         shared_event = re.search(r'我[跟和与].+', active[0]) and re.search(r'帮我(?:看看?|查查?|算算?)', final)
         focus = _TOPIC.search(final) or _DETAIL.search(final) or _PERSONAL_OUTLOOK.search(final) or re.search('时机|命盘|八字', final)
         if focus and (explicit_self or shared_event):
@@ -930,8 +1075,8 @@ def _candidate_request(question, cue, submitted_for=None):
     if assigned := _ASSIGNED.search(affirmative):
         return Request('other', _ROLE.get(assigned[1], assigned[1]), cue.topic or '出生资料')
     for clause in reversed(active):
-        if re.search(r'(?:我(?:自己|本人)?|本人)的?(?:档案|资料|设置)(?:里|中|上)?', clause) and not _REFERENCE.search(clause):
-            if field := _FIELD.search(clause):
+        if re.search(r'(?:我(?:自己|本人)?|本人)的?(?:档案|资料|设置|账号)(?:里|中|上)?', clause) and not _REFERENCE.search(clause):
+            if field := _FIELD.search(clause) or re.search('历法|[阴阳公农]历', clause):
                 return Request('self', '本人', field[0])
         if _REFERENCE.search(clause) and not re.search(r'问过|确认过|核实过|打听过', clause):
             break
@@ -1001,6 +1146,17 @@ def _candidate_request(question, cue, submitted_for=None):
         if (cue.kind == 'follow' and re.search(r'刚刚|刚才|之前|前面', text)
                 or together and re.search(r'在|住|做|是|都|已经', affirmative[together.end():])):
             return Request('aside')
+    if (cue.kind == 'aside' and re.search(r'吗|呢|如何|咋样|怎么样|[？?]', text)
+            and re.search(r'运气|对我(?:如何|怎么样|怎样)|顺(?:利)?[吗么]', text)):
+        cue = Request('reading', topic=_current_topic(final) or ('运气' if '运气' in text else ''))
+        if person := _REFERENCE.search(affirmative):
+            return replace(cue, kind='other', person=_ROLE.get(person[0], person[0]))
+        if _OWN.search(text):
+            return replace(cue, kind='self', person='本人')
+    if (cue.kind == 'aside' and not _REFERENCE.search(affirmative)
+            and re.match(r'(?:请)?(?:按|用|根据|结合)我(?:自己|本人|一个?人)?的(?:命?盘|八字|生辰)(?:来)?(?:看看?|算算?|分析|解读)', final)
+            and _EVALUATE.search(final)):
+        return Request('self', '本人', _current_topic(final))
     if cue.kind == 'aside' and timing_question(text):
         cue = Request('follow')
     if cue.kind in ('aside', 'follow', 'reading') and _EVALUATE.search(affirmative):
@@ -1017,6 +1173,12 @@ def _candidate_request(question, cue, submitted_for=None):
         return Request('unselected', '、'.join(refs))
     if len(refs) == 1:
         ref = refs[0]
+        # 顿号可能并列的是动作，先核对转问者与后面的代词。
+        if cue.kind == 'clarify' and (relay := re.match(r'(?:我的?)?(' + _REFERENCE.pattern + r')(?:想知道|想问问?)([他她])', affirmative)):
+            if (relay[1] not in _PRONOUN and not _pronoun_conflict(relay[2], ref)
+                    and not re.search('我|本人|咱|谁', affirmative[relay.end():])
+                    and _REFERENCE.findall(affirmative) == list(relay.groups())):
+                return Request('other', ref, _current_topic(final))
         if cue.kind in ('other', 'pair'):
             cue = replace(cue, person=ref)
         elif cue.kind in ('reading', 'self', 'follow', 'aside') and re.search(_RELATION, affirmative) and (
@@ -1122,7 +1284,7 @@ def _candidate(question, history, turns, changed, cue, trace):
         last = None
         trace.append(dict(step='核对档案', detail='合成档案的出生时分已修改，原解读不再沿用。'))
     cue = _candidate_request(question, cue, submitted_for)
-    if cue.kind == 'self' and (actor := _stated_person(question)) and actor.kind in ('other', 'clarify'):
+    if cue.kind == 'self' and not _MINE_ONLY.search(question) and (actor := _stated_person(question)) and actor.kind in ('other', 'clarify'):
         cue = actor
     if cue.kind in ('self', 'reading', 'follow') and dao_context.pair_excludes_account(
             question, [dict(role='user', content=q) for q in history[::2]]):
@@ -1181,6 +1343,12 @@ def _reading_text(owner, action, question):
     decision = _DECISION.search(question.rstrip('。！？!? '))
     if decision and decision[1] == owner.topic:
         return f'{verb}{who}{decision[0].rstrip("吗呢吧")}。'
+    if not owner.topic and (condition := re.search(r'(?:要是|如果|假如)([^，。！？?]{2,15}?)(?:呢|吗|如何|怎么样)[。！？?]?$', question)):
+        return f'{verb}{who}，这次考虑「{condition[1]}」这个选择。'
+    if owner.kind == 'self' and owner.topic.endswith(('的机会', '的运势', '的运气', '的运程', '的前景', '的发展')):
+        return f'{"接着" if action == "continue" else "这次"}看你{owner.topic}。'
+    if owner.topic.startswith('往后的'):
+        return f'{verb}{who}{owner.topic}过得怎么样。'
     if owner.topic in ('上学', '读书', '晋升', '实习', '夜校', '转岗', '借调'):
         return f'{verb}{who}{owner.topic}的事。'
     if owner.topic:

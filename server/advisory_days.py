@@ -8,7 +8,7 @@ import chart_questions
 import reading_context
 import shape_context
 import shape_knowledge
-from advisory_context import instant, outlook_period
+from advisory_context import DAILY_DETAIL, activity_outlook, calendar_request, civil_lookup, instant, outlook_period
 from almanac import DAYS
 from dao_feedback import _count
 from luck_periods import BRANCHES, shift_months
@@ -118,6 +118,7 @@ def other_date_mentioned(question):
 
 
 def dates_for(text, today, prior=None):
+    text = calendar_request(text)
     span = _SPAN.search(text)
     point = _POINT.search(text)
     if span:
@@ -286,13 +287,21 @@ def _resolve(text, clock, prior, classified=False):
                    dated_origin=text != original and other_date_mentioned(original))
 
 
-def resolve(question, recent, clock, *, classified=False):
+def resolve(question, recent, clock, *, classified=False, personal_window=False):
     """Only the user's uninterrupted thread can supply a missing date, never a model claim."""
     from advisory_routing import outlook_task
 
-    text = active_text(question)
-    if not text:
+    text = calendar_request(active_text(question))
+    if personal_window:
+        text = activity_outlook(text)
+    if not text or (personal_window and civil_lookup(text)):
         return None
+    reference = (personal_window and re.search(r'(?:这|那)一?[天日]|当天', text)
+                 and re.search(r'请|帮我|[查算看]|如何|怎么|[吗？?]', text)
+                 and len(list(_DATE.finditer(text))) == 1)
+    explicit_day = personal_window and (reference or re.search(r'一整天|全天|整日', text))
+    if reference or (personal_window and DAILY_DETAIL.search(text)):
+        classified = True
     prior = None
     for row in recent:
         if row['role'] != 'user':
@@ -313,6 +322,7 @@ def resolve(question, recent, clock, *, classified=False):
         return '请核对公历日期，支持 1901 至 2100 年，每次可看 1 至 31 天。指定时刻时，请一次只选一个时点。'
     # Leave today's verified observation, home card and live hour on their normal path.
     if (result and result.dates == (clock.date(),) and not result.dated_origin and not result.hour
+            and not explicit_day
             and result.clock.tzinfo == clock.tzinfo
             and not re.search(r'黄历|建除|日值|值神|[0-9][日号]|[0-9][/.-][0-9]', text)):
         return None

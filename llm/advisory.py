@@ -43,7 +43,7 @@ from advisory_context import (
     BIRTH_DATE, _FOLLOW, calendar_context, calendar_targets, civil_period, instant, local_memory,
     month_progress, observation_label, observation_zone, other_observation_day, period_text, term_window,
 )
-from advisory_response import EmptyModelAnswer, _SETUP_PATH, dedupe
+from advisory_response import InvalidJSONAnswer, _SETUP_PATH, dedupe
 from advisory_routing import (
     _BIRTH_REQUEST, _EXPLANATORY, _GX_BASIS, _GX_DETAIL, _GX_SCORE, _PERSONAL_RESULT, _SCOPES,
     direct_reading_question, personal_focus, ranking_request, reading_period, reading_scope,
@@ -155,16 +155,16 @@ def _json_request(system, payload, purpose, classifier, *, repair):
         if finish != 'stop':
             raise ValueError('incomplete model output')
         content = message['content']
-        if purpose == 'answer' and isinstance(content, str) and not content.strip():
-            fault = EmptyModelAnswer(502, 'model_response', '模型未返回完整答复，请重试。')
         result = json.loads(content)
         if not isinstance(result, dict):
             raise ValueError('expected JSON object')
         if classifier:
             reading_tools.validate_route(result, photo=classifier == 'photo', reading=reading)
         return result
-    except (KeyError, IndexError, AttributeError, TypeError, ValueError):
+    except (KeyError, IndexError, AttributeError, TypeError, ValueError) as error:
         usage_meter.record_issue(call, issue, finish)
+        if purpose == 'answer' and finish == 'stop' and isinstance(error, json.JSONDecodeError):
+            fault = InvalidJSONAnswer(502, 'model_response', '模型未返回完整答复，请重试。')
         fault.model_issue = issue
         raise fault from None
 
@@ -793,7 +793,8 @@ class _PersonalReading:
 
 def answer(question, memory, profile, native, lookup=None, observation_context=None, on_delta=None, on_progress=None,
            *, username=None, daily_fortune=None, missing_birth=(), test_chart=None, on_reading=None, calendar_zone=None,
-           on_mode=None, previous_mode=None, ordinary=False, companion=None, same_pair_profile=None, reading_state=None):
+           on_mode=None, previous_mode=None, ordinary=False, companion=None, same_pair_profile=None, reading_state=None,
+           dietary_preferences=None):
     def mark_reading():
         if on_mode and (on_progress or on_reading):
             on_mode('tianji')
@@ -811,6 +812,16 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     calendar_now = {'at':clock.isoformat(), 'timezone':clock.tzinfo.key, 'date':clock.date().isoformat(),
                     'timezone_basis':'device_observation' if device_zone else 'beijing_fallback'}
     original_question = question
+    guest = bool(reading_state and reading_state.get('guest'))
+    if guest:
+        # Only the conversation since the handover belongs to this speaker.
+        # Omitted turns must not reopen the owner's older context.
+        start = next((i for i in range(len(recent)-1, -1, -1) if recent[i]['role'] == 'user'
+                      and advisory_routing.speaker_change(recent[i]['content']) == 'guest'), len(recent))
+        recent = [] if advisory_routing.speaker_change(question) else recent[start:]
+        memory = {'current_thread': recent}
+        companion = dietary_preferences = daily_fortune = None
+        profile = native = username = None
     nearby = advisory_routing.task_window(question, recent, 12)
     card_time = instant(daily_fortune['observed_at']) if daily_fortune else None
     question, resumed, acknowledgement = advisory_routing.resume_question(question, recent, previous_mode=previous_mode)
@@ -828,19 +839,27 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     app = bool(on_mode and on_reading)
     excluded = dao_context.pair_excludes_account(question, nearby)
     active = feng_shui.active_request(question)
-    barrier = advisory_routing.reading_barrier(active) if app and not test_chart else None
-    if barrier == 'other' and reading_state and not ordinary:
-        start = advisory_routing.visible_reading(reading_state.get('prior'), recent)
-        if start is not None:
-            # Do not give the other person's writer the previous account reading.
-            nearby = recent[start + 2:]
-            memory = {'current_thread': nearby}
+    barrier = (advisory_routing.reading_barrier(active, nearby, guest=(reading_state or {}).get('guest'))
+               if app and not test_chart else None)
+    paused = app and not test_chart and advisory_routing.pauses_reading(active)
+    if paused:
+        ordinary = True
+    if paused or barrier == 'other':
+        # A switch can deliberately suppress prior binding. Limit the router
+        # and the writer even when the preceding profile lookup had no anchor.
+        start = advisory_routing.visible_reading((reading_state or {}).get('prior'), recent)
+        nearby = advisory_routing.other_reading_window(nearby, recent[start] if start is not None else None)
+        memory = {'current_thread': nearby}
     allow_tool = app and not (test_chart or ordinary or barrier or excluded or
                               advisory_routing.ordinary_request(active) or advisory_routing.ongoing_translation(
                                   question, (r['content'] for r in reversed(nearby) if r['role'] == 'user')))
     prior = None
     if allow_tool and reading_state and not (resumed or missing_birth):
         prior = advisory_routing.reading_anchor(question, reading_state.get('prior'), recent)
+    practical = app and not (test_chart or resumed) and advisory_routing.practical_task(
+        active, meal=bool(reading_state and reading_state.get('meal_topic')), prior=prior)
+    if practical:
+        allow_tool, prior = False, None
     routes, factual, text_task = advisory_routing.classify(
         question, nearby, profile, calendar_now, daily_fortune, card_time, resumed=resumed,
         test_chart=test_chart, missing_birth=missing_birth, model_json=model_json, catalog=CLASSICS,
@@ -849,9 +868,9 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     )
 
     withheld_chat_profile = False
-    if not text_task and (excluded or (barrier == 'other' and routes.get('route') == 'profile')):
+    if not text_task and (excluded or barrier == 'other'):
         # A data restriction alone does not ask for a third-party reading.
-        withheld_chat_profile = routes.get('route') == 'chat' and not routes.get('chart_request')
+        withheld_chat_profile = excluded and routes.get('route') == 'chat' and not routes.get('chart_request')
         routes = dict(routes, chart_request='other')
         # Keep the existing whole-question terminology fallback while excluding the profile.
         if withheld_chat_profile and advisory_routing._TERM_QUESTION.fullmatch(question.strip()):
@@ -859,7 +878,8 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
 
     def recalled_memory():
         terms = routes.get('memory_terms')
-        if lookup and barrier != 'other' and 'archive' not in memory and isinstance(terms, list):
+        if (lookup and not paused and barrier != 'other' and not excluded and routes.get('chart_request') != 'other'
+                and 'archive' not in memory and isinstance(terms, list)):
             expanded = [term for term in terms[:6] if isinstance(term, str) and 1 < len(term) <= 16]
             if expanded:
                 return local_memory(lookup(question + ' ' + ' '.join(expanded)), clock.tzinfo)
@@ -869,7 +889,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
             if on_mode and not text_task else question)
     if task != question:
         ordinary = advisory_routing.ordinary_request(task)
-    if on_mode and advisory_routing.everyday_basis(task, previous_mode):
+    if practical or (on_mode and advisory_routing.everyday_basis(task, previous_mode)):
         ordinary = True
     if ordinary and not text_task and (natal_request := dao_context.pasted_natal_request(question)):
         ordinary = advisory_routing.ordinary_request(natal_request)
@@ -898,8 +918,8 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
             routes = {'route':'theory'}
         elif allow_tool and routes.get('chart_request') != 'other':
             routes, continuation = advisory_routing.reading_plan(task, routes, prior, previous_mode)
-    personal_tool = allow_tool and routes.get('route') == 'personal' and routes.get('chart_request') == 'self' and (
-        continuation or routes.get('reading_action') == 'new')
+    personal_lookup = allow_tool and routes.get('route') == 'personal' and routes.get('chart_request') == 'self'
+    personal_tool = personal_lookup and (continuation or routes.get('reading_action') == 'new')
     pair_topic = None
     if on_mode and on_reading and not (test_chart or text_task or ordinary or resumed
                                       or dao_context._GROUP.search(question)):
@@ -929,7 +949,8 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         if not text_task:
             memory = recalled_memory()
         return _chat_answer(question, memory, profile, calendar_now, routes, missing_birth, text_task,
-                            on_delta, on_progress, renli=True, companion=companion, guidance=guidance)
+                            on_delta, on_progress, renli=True, companion=companion, guidance=guidance,
+                            dietary_preferences=dietary_preferences)
     # A dated lookup is independent of the homepage card, live GX sample and
     # the classifier's estimate of which calendar layers are available.
     if (not text_task and routes.get('chart_request') != 'other' and not routes.get('delivery_language')
@@ -939,7 +960,8 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         if not text:
             focus = routes.get('reading_focus')
             classified = routes.get('route') == 'personal' and isinstance(focus, list) and 'day' in focus
-            dated = advisory_days.resolve(task, nearby, day_clock, classified=classified)
+            dated = advisory_days.resolve(task, nearby, day_clock, classified=classified,
+                                          personal_window=personal_lookup)
             if dated:
                 mark_reading()
                 text = advisory_days.answer(
@@ -964,7 +986,7 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
                     r'(?:我的)?(?:八字|本命)?(?:说)?(?:我喜什么五行|喜用|用神)', question):
                 routes.update(route='personal', chart_request='self', reading_focus=['favorable'])
         calendar_now = {**calendar_now, **calendar_context(question,nearby,clock)}
-        pair = dao_context.comparison(question, nearby, profile, same_profile=same_pair_profile)
+        pair = dao_context.comparison(task, nearby, profile, same_profile=same_pair_profile)
         if pair is None and pair_topic == 'compare':
             pair = dao_context._ASK_PAIR
         if isinstance(pair, str):
@@ -1074,11 +1096,12 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         on_mode(mode)
         renli = mode == 'renli'
     return _chat_answer(question, memory, profile, calendar_now, routes, missing_birth, text_task,
-                        on_delta, on_progress, renli=renli, companion=companion)
+                        on_delta, on_progress, renli=renli, companion=companion,
+                        dietary_preferences=dietary_preferences)
 
 
 def _chat_answer(question, memory, profile, calendar_now, routes, missing_birth, text_task,
-                 on_delta, on_progress, *, renli, companion=None, guidance=''):
+                 on_delta, on_progress, *, renli, companion=None, guidance='', dietary_preferences=None):
     subject = routes.get('chart_request')
     data = dict(question=question, memory=memory, calendar_now=calendar_now, evidence={}, native={},
                 instruction=guidance, route='chat', profile_saved=bool(profile))
@@ -1098,6 +1121,9 @@ def _chat_answer(question, memory, profile, calendar_now, routes, missing_birth,
     data['setup_requested']=routes.get('setup_requested') is True
     if data['setup_requested']:
         data['setup_path']=_SETUP_PATH
+    if dietary_preferences and not language and not data['setup_requested']:
+        if diet := dietary_preferences(subject, routes.get('meal_for')):
+            data['dietary_preferences'] = diet
     # Only the ordinary writer needs these choices, not the router, a reading,
     # captions or quoted dialogue. Keep raw user input out of system messages.
     if (companion and renli and not text_task and subject != 'other'

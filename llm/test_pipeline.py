@@ -138,10 +138,10 @@ class ChatPipelineTest(unittest.TestCase):
         self.assertEqual(''.join(chunks), reply)
         self.assertEqual(cites, [{'book': '示例甲', 'chapter': '样章'}])
 
-    def test_empty_json_retries_as_text_only_on_empty_visible_output(self):
+    def test_unparseable_answer_retries_as_text_only_for_format_errors(self):
         data = {'route': 'chat', 'question': '给一句测试问候'}
-        no_content = advisory.EmptyModelAnswer(502, 'model_response', 'empty')
-        with (patch.object(advisory, 'model_json', side_effect=no_content),
+        bad_json = advisory.InvalidJSONAnswer(502, 'model_response', 'invalid JSON')
+        with (patch.object(advisory, 'model_json', side_effect=bad_json),
               patch.object(streaming, 'model_text', return_value='示例问候。') as stream):
             self.assertEqual(advisory.compose(data, {}, None), ('示例问候。', []))
             stream.assert_called_once()

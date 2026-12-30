@@ -63,6 +63,7 @@ def recovery_format(*, photo, reading, daily):
             'result_followup': {'type': 'string', 'enum': ['none', 'meaning', 'basis']},
             'fields': strings, 'ids': strings, 'memory_terms': strings, 'knowledge_terms': strings,
             'unavailable_periods': strings, 'delivery_language': optional, 'shape_topic': optional,
+            'meal_for': {'type': ['string', 'null'], 'enum': ['self', 'other', 'recall', 'skip', None]},
             'setup_requested': boolean, 'checks_flow_day': boolean, 'consult_classics': boolean,
         }
         if reading:
@@ -166,7 +167,10 @@ def lookup(question, routes, prior, profile, clock, nearby):
                                               for row in nearby[-6:] if row['role'] == 'user'))
     year = _BIRTH_YEAR_REPLY.fullmatch(text) if luck else None
     age_text = re.sub(r'^(?:我|本人)(?:今年|现在|已经)[^，,。]{1,8}岁了?[，,。]', '', text)
-    age_text = re.sub(r'按(?:照)?周岁', '', age_text)
+    # Column labels and questions about the starting age are not age bounds.
+    # Keep approximate spans and incomplete numeric ranges for clarification.
+    age_text = re.sub(r'(?<![到至~～—–0-9零一二两三四五六七八九十百几多-])(?:[周实]岁|(?:几|多少)周?岁(?!到|至))'
+                      r'|(?:别|不要|不)(?:按|用)虚岁', '', age_text)
     ages = _AGES.search(age_text)
     schedule = routes.get('reading_action') == 'schedule'
     # A passing reference to a table, an age or a calendar year is not a

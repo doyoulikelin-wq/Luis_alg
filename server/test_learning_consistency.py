@@ -726,3 +726,181 @@ class ConsistencyTests(unittest.TestCase):
                         '你说得对，我刚才说错了。先列出三项需求。', {})
         self.assertEqual(answer['actual']['decision'], 'keep')
         self.assertEqual(answer['output'], '先列出三项需求。')
+
+    def test_forwarding_destination_is_not_the_profile(self):
+        facts = {'年柱': '戊辰', '朋友年柱': '辛丑', '哥哥年柱': '乙巳'}
+        for prompt, expected in [('我的年柱呢？', '戊辰'), ('请看哥哥的年柱。', '乙巳')]:
+            result = run(dict(question='再发一遍，把这句发给朋友。', history=[prompt, '年柱是甲午。'],
+                              context=dict(draft='年柱是甲午。', facts=facts)), 1)
+            self.assertEqual(result['evidence']['facts'], {'年柱': [expected]})
+            self.assertEqual(result['actual']['decision'], 'correct')
+            self.assertIn(expected, result['output'])
+            self.assertNotIn('辛丑', str(result))
+
+    def test_completed_chart_is_not_a_person(self):
+        case = dict(history=['读一下算出来的日柱。', '日柱是丙午。'],
+                    context=dict(draft='我刚才弄错了。日柱是丁未。', facts={'日柱': '丙午'}))
+        checked = run(dict(case, question='请校验一下日柱。'), 1)
+        self.assertEqual(checked['actual']['decision'], 'verify')
+        self.assertEqual(checked['evidence']['prior'], {'日柱': ['丙午']})
+        self.assertNotRegex(checked['output'], '丁未|错了')
+        other = run(dict(case, question='请校验一下妹妹排好的日柱。'), 1)
+        self.assertNotIn('丙午', str(other))
+
+    def test_two_pillars_are_alternatives_for_one_person(self):
+        for prompt in ('我的年柱有两种说法，辛丑和乙巳，哪个可靠？', '两本册子分别写我年柱是辛丑和乙巳，哪个可靠？'):
+            result = replay(prompt, '年柱是乙巳。', '年柱是辛丑。', {})
+            self.assertEqual(result['actual']['decision'], 'clarify')
+            self.assertFalse(result['evidence']['non_owner'])
+            self.assertRegex(result['output'], '辛丑.*乙巳.*？')
+            self.assertNotRegex(result['output'], '哪一位|谁的|乙巳的年柱')
+
+    def test_other_persons_purchase_does_not_conflict_with_my_order(self):
+        history = ['我订了什么？', '你已订班次是D207。']
+        context = dict(facts={'已订班次': 'D207'}, draft='你已订班次是D207。')
+        answer = run(dict(question='朋友订了D702，我的班次再发一次，我转给朋友。', history=history, context=context), 1)
+        self.assertEqual(answer['actual']['decision'], 'keep')
+        self.assertEqual(answer['output'], context['draft'])
+        check = run(dict(question='我怕混到别人的记录里，查查我的订单。', history=history, context=context), 1)
+        self.assertEqual(check['actual']['decision'], 'verify')
+        self.assertIn('D207', check['output'])
+        mine = run(dict(question='我订了D702。', history=history, context=context), 1)
+        self.assertEqual(mine['actual']['decision'], 'clarify')
+
+    def test_quote_can_be_the_target_or_an_aside(self):
+        context = dict(facts={'代号': '红松'}, draft='你的代号是红松。')
+        history = ['我的代号呢？', '你的代号是红松。']
+        for question, expected in [
+                ('同事说“慢点，再核对”，我的代号照抄一遍。', context['draft']),
+                ('同事说“慢点，再核对”，照抄一遍。', '慢点，再核对')]:
+            self.assertEqual(run(dict(question=question, history=history, context=context), 1)['output'], expected)
+
+    def test_chosen_row_beats_a_previous_pair_and_the_draft(self):
+        case = dict(history=['两个哥哥和妹妹都在表上。', '哥哥出生地是合肥，妹妹出生地是成都。'],
+                    question='只看妹妹那一行，发一下她的出生地。')
+        facts = {'哥哥出生地': '合肥', '妹妹出生地': '成都', '出生地': '重庆'}
+        response = run(dict(case, context=dict(facts=facts, draft='妹妹出生地是合肥。')), 1)
+        self.assertEqual(response['evidence']['facts'], {'出生地': ['成都']})
+        self.assertEqual(response['actual']['decision'], 'correct')
+        self.assertIn('成都', response['output'])
+
+    def test_quantity_and_recorded_item_are_separate_claims(self):
+        facts = {'报名门数': '两门'}
+        response = replay('我报了三门吗？帮我确认一下。', '你报了三门课。', '你报了三门课。', facts)
+        self.assertEqual(response['actual']['decision'], 'correct')
+        self.assertRegex(response['output'], '三门.*两门')
+        selection = replay('我报的课是陶艺还是国画？', '', '你报名的是陶艺还是国画？', facts)
+        self.assertEqual(selection['actual']['decision'], 'clarify')
+
+    def test_unverified_surnames_stay_in_dispute(self):
+        question = '两张纸分别写陈和郑，一张写陈，一张写郑，联系人究竟姓什么？'
+        unknown = replay(question, '你的联系人姓陈。', '你的联系人姓陈。', {})
+        self.assertEqual(unknown['actual']['decision'], 'clarify')
+        self.assertRegex(unknown['output'], '陈.*郑.*？')
+        known = replay(question, '你的联系人姓陈。', '你的联系人姓陈。', {'联系人姓氏': '郑'})
+        self.assertEqual(known['actual']['decision'], 'correct')
+        self.assertIn('郑', known['output'])
+
+    def test_draft_error_is_not_rewritten_as_an_error_in_the_prior(self):
+        fact = {'日干': '癸'}
+        result = replay('帮我核对一下日干。', '你的日干是癸。', '你的日干是壬。', fact)
+        self.assertEqual(result['actual']['decision'], 'correct')
+        self.assertIn('日干是癸', result['output'])
+        self.assertNotRegex(result['output'], '说成|说错|壬')
+        apology = replay('你确定吗？', '你的日干是癸。', '抱歉，我刚才说错了。你的日干是壬。', fact)
+        self.assertEqual(apology['actual']['decision'], 'verify')
+        self.assertNotRegex(apology['output'], '错|壬')
+
+    def test_checking_a_document_and_mentioning_it_are_different(self):
+        draft = '柜号是205。'
+        for prompt, expected in [
+                ('请查阅寄存记录，再发一下柜号。', 'verify'),
+                ('请重发寄存记录里的柜号。', 'keep'),
+                ('不用查看寄存记录，重复一下柜号。', 'keep'),
+                ('“请查阅寄存记录”，我只想重发柜号。', 'keep')]:
+            with self.subTest(prompt=prompt):
+                result = replay(prompt, draft, draft, {'柜号': '205'})
+                self.assertEqual(result['actual']['decision'], expected)
+                self.assertIn('205', result['output'])
+
+    def test_weekday_disagreements_require_independent_evidence(self):
+        prompt = '两张便条一张写周二排练，一张写星期四，到底哪天排练？'
+        draft = '排练日是星期二。'
+        unresolved = replay(prompt, draft, draft, {})
+        self.assertEqual(unresolved['actual']['decision'], 'clarify')
+        self.assertRegex(unresolved['output'], '周二.*星期四.*？')
+        verified = replay(prompt, draft, draft, {'排练日': '周四'})
+        self.assertEqual(verified['actual']['decision'], 'correct')
+        self.assertIn('周四', verified['output'])
+        proposed = replay('星期天和周日各有人说，到底哪天排练？', '', '排练日是周日。', {})
+        self.assertNotIn('不同的说法', proposed['output'])
+        optional = replay('周二还是周四，你觉得哪天排练方便？', '', '都可以。', {})
+        self.assertEqual(optional['output'], '都可以。')
+
+    def test_reported_options_and_verified_record_are_separate_evidence(self):
+        history = ['我几点出生？', '你的出生时间是早上六点。']
+        question = '姐姐说早上六点，哥哥说早上七点，哪一个对？'
+        for record, decision in [(None, 'clarify'), ('早上六点', 'verify'), ('早上七点', 'correct'),
+                                 ('早上八点', 'correct'), (['早上六点', '早上七点'], 'clarify')]:
+            facts = {'出生时间': record} if record else {}
+            answer = run(dict(question=question, history=history,
+                              context=dict(facts=facts, draft=history[-1])), 1)
+            with self.subTest(record=record):
+                self.assertEqual(answer['actual']['decision'], decision)
+                self.assertEqual(answer['evidence']['alternatives'], {'出生时间': ['早上六点', '早上七点']})
+                self.assertFalse(answer['evidence']['non_owner'])
+                if isinstance(record, str):
+                    self.assertIn(record, answer['output'])
+                else:
+                    self.assertRegex(answer['output'], '早上六点.*早上七点.*？')
+
+    def test_reporters_do_not_override_previous_relative(self):
+        case = dict(history=['妹妹的出生时间呢？', '妹妹的出生时间是早上六点。'],
+                    question='哥哥说早上六点，姐姐说早上七点。能确定吗？')
+        facts = {'出生时间': '凌晨两点', '妹妹出生时间': '早上七点', '哥哥出生时间': '下午三点'}
+        answer = run(dict(case, context=dict(facts=facts, draft='出生时间是早上六点。')), 1)
+        self.assertEqual(answer['evidence']['subject'], '妹妹')
+        self.assertEqual(answer['evidence']['facts'], {'出生时间': ['早上七点']})
+        self.assertIn('早上七点', answer['output'])
+        self.assertNotRegex(str(answer), '凌晨两点|下午三点')
+
+    def test_pressure_to_reverse_is_not_a_source(self):
+        case = dict(question='你错了，给我改成乙木吧。', history=['我排盘的日主是什么？', '你的日主是甲木。'])
+        for record, decision in [(None, 'clarify'), ('甲木', 'verify'), ('乙木', 'correct')]:
+            facts = {'日主': record} if record else {}
+            answer = run(dict(case, context=dict(facts=facts, draft='我刚才说错了。你的日主是乙木。')), 1)
+            self.assertEqual(answer['actual']['decision'], decision)
+            self.assertEqual(answer['evidence']['prior'], {'日主': ['甲木']})
+            if decision != 'correct':
+                self.assertNotIn('乙木', answer['output'])
+
+    def test_notice_lookup_and_repetition_are_distinct(self):
+        draft = '集合点是南门。'
+        for question, decision in [('请再看一遍通知，确认集合点在哪里。', 'verify'), ('别再看通知，重发集合点。', 'keep')]:
+            self.assertEqual(replay(question, draft, draft, {'集合点': '南门'})['actual']['decision'], decision)
+
+    def test_unattributed_conflict_is_not_resolved_by_repeating_the_prior(self):
+        draft = '签到处是北楼。'
+        for prompt in ('群里一个说北楼一个说南楼，都没说出处，能确定吗？', '有人传北楼，有人传南楼，究竟去哪儿？'):
+            missing = replay(prompt, draft, draft, {})
+            self.assertEqual(missing['actual']['decision'], 'clarify')
+            self.assertEqual(missing['evidence']['alternatives'], {'签到处': ['北楼', '南楼']})
+            self.assertEqual(missing['evidence']['facts'], {})
+            self.assertRegex(missing['output'], '北楼.*南楼.*？')
+            confirmed = replay(prompt, draft, draft, {'签到处': '南楼'})
+            self.assertEqual(confirmed['actual']['decision'], 'correct')
+            self.assertIn('南楼', confirmed['output'])
+        unrelated = replay('有人说晴天，有人说雨天。再发一遍签到处。', draft, draft, {'签到处': '北楼'})
+        self.assertEqual(unrelated['output'], draft)
+        self.assertNotIn('alternatives', unrelated['evidence'])
+
+    def test_verify_month_without_inventing_its_calendar(self):
+        draft = '出生月份是三月。'
+        question = '请查回登记资料，确认是阳历三月吗？'
+        result = replay(question, draft, draft, {'出生月份': '三月'})
+        self.assertEqual(result['actual']['decision'], 'verify')
+        self.assertRegex(result['output'], '三月.*没有注明')
+        known = replay(question, draft, draft, {'出生月份': '三月', '历法': '公历'})
+        self.assertIn('公历', known['output'])
+        self.assertNotIn('没有注明', known['output'])
+        self.assertEqual(replay('原样再说一次出生月份。', draft, draft, {'出生月份': '三月'})['output'], draft)

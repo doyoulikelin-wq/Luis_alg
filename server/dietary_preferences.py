@@ -1,0 +1,642 @@
+"""Project only first-person dietary clauses, independent of unsolicited callbacks."""
+import re
+
+import advisory_routing
+import feng_shui
+import impression_questions as questions
+
+
+_MEAL = re.compile(
+    r'忌口|饮食习惯|饮食偏好|吃饭习惯|食物过敏|吃(?:什么|啥|哪|点|些|的口味)|(?:爱|喜欢|不|不能|不爱)吃.{0,6}(?:吗|么|哪|啥|来着|[？?])|'
+    r'饮[品料]|茶饮|早点(?:摊|店|吃|[。！？!?]|$)|[奶果花]茶|咖啡|果汁|[喝吃]的(?=吧|呢|[，。！？!?]|$)|喝(?:什么|啥|哪)|'
+    r'食材|[凉热小]菜|[简正]餐|[零小]食|夹心|浇头|面包|三明治|沙拉|[素肉烤]串|烧烤|面馆|蔬菜|吃面(?!试)|吃的[一-龥]{1,5}$|'
+    r'(?:[吃喝做煮蒸拌炒煲订买点烤配冲带装挑选]|[一几][份碗盘杯袋]).{0,7}(?:[饭粥汤]|肉(?!体)|面(?!积|试|向|子|临)|菜|串|冰)(?=[，,。！？!?]|$|[当吃喝吧呀呢吗])|'
+    r'配[料菜]|蘸水|[蘸小拌]料|调味[料品]|(?<!画的)饼(?!图)|披萨|蛋糕|便当|饭盒|[菜饭餐]馆|饭店|'
+    r'口味|[早午晚中夜]餐|[早午晚中]饭|夜宵|宵夜|外卖|点[菜餐单]|挑[菜餐]|选[菜餐]|下饭菜|菜[单谱品系]|食谱|做[饭菜]|下厨|餐厅|'
+    r'饺子|水饺|锅贴|馄饨|包子|云吞|包(?:点|什么|啥|哪种|哪样|个)(?:什么|啥)?(?:好|呢|[？?]|$)|(?<!露)馅|'
+    r'(?:做|炒|点|煮|买|推荐|搭配|选).{0,8}(?:菜|汤|饭|面条|食材|配料|小吃|主食|火锅|锅底)')
+# A food word identifies a topic, not permission to personalize it.
+_CHOICE = re.compile(
+    r'推荐|建议|适合|合适|挑|选|(?<!不)想[吃喝]|搭配|(?:列|写|出).{0,4}(?:清单|配方)|'
+    r'(?:买|用|挑|选|加|搭)(?:些|点)?(?:哪|什么|啥)|哪[一二两几三四五六七八九十\d]+[道份样种款]|'
+    r'(?:点|买|定|订|调|搭|配|拿|盛|装|挑|来|做|加|冲|凑)[一二两几三四五六七八九十\d]*[个点袋套餐张锅壶份杯碗盘道样种]|'
+    r'(?:哪|什么|啥).{0,3}(?:味[儿道]?|好喝)|采购|点[菜餐外]|订[家餐]|(?:给|为).{1,6}买(?:饮[料品]|[早午晚][饭餐])|[选挑调配包做]馅|'
+    r'(?:吃|喝|煮|包|炒|点|买|做|放|换|配|调|蒸|备|拌)(?:点|些|个)?(?:哪|啥|什么|点|些|个)|'
+    r'(?:哪|什么|啥).{0,4}(?:馅|好吃|好做|下饭)|(?:怎么|怎样|如何|咋).{0,4}(?:做|煮|包|调|搭|配|点菜)|'
+    r'(?:帮我|给我|为我|安排|设计|来|定|列|写|出).{0,8}(?:菜单|食谱|菜谱|清单|[早午晚中夜][餐饭])')
+_PREFERENCE = re.compile(r'忌口|饮食(?:偏好|习惯)|吃饭习惯|口味|食物过敏|(?:我|本人).{0,12}(?:爱|喜欢|不能|不)[吃喝]|'
+                         r'(?:吃|喝|菜|食物|食材).{0,8}(?:避开|不碰|不沾|忌)|(?:不碰|不沾|避开).{0,8}(?:菜|食物|食材)')
+# The requested output may describe food without choosing any for the diner.
+_NON_MEAL = re.compile(
+    r'提醒|备忘|(?:代写|写|拟)(?:一|几)?[条句段封]|'
+    r'包装|外袋|图案|调色|发票|订单号|小说|广告|文案|剧本|虚构|故事|台词|扮演|练习题|题目|选择题|道题|翻译|译成|改写|润色|转述|例句|引用|'
+    r'下拉菜单|菜单栏|界面|按钮|排版|模板|招牌|标题|起名|取名|名字|标语|口号|价格|成本|证件|'
+    r'阴影|构图|比喻|成语|造句|含义|什么意思|知识|由来|典故|怎么读|拼音|吃点亏|吃点苦|包[包车场月裹]|背包|红包|承包')
+_NO_USE = re.compile(r'(?:别|不要|不用|不许|不必|无需|不想|不准|禁止).{0,6}(?:根据|依据|照着|按照|套用|参考|考虑|结合|沿用|管|用)'
+                     r'|(?:别|不要|不用|不必|无需)(?:再)?把[^，,。；;！？!?]{1,12}(?:算[进在]|计入)'
+                     r'|(?:忽略|(?:别|不要|不用|不许|不必|无需|不准|禁止|不)(?:再|去|你|帮我|替我|继续)*(?:看|翻|查|想|回忆|调取|读取|按|参考|考虑|管))'
+                     r'[^，,。；;！？!?]{0,10}(?:口味|饮食|忌口|偏好|喜好|聊天|记录|信息|记忆|历史|[说提聊][过的])'
+                     r'|(?:忌口|偏好|喜好|口味|习惯|记录|记忆).{0,6}(?:放[在到]?一边|搁置|不算|不用|忽略|别管)')
+_OTHER = re.compile(r'爸|妈|哥|姐|弟|妹|侄[儿子女]|外甥|爷爷|奶奶|外婆|外公|邻居|搭档|爱人|朋友|同事|同学|室友|(?<!其)他|她|客人|客户|家人|孩子|女儿|儿子|老人|老婆|老公|对象|伴侣|'
+                    r'(?:为|给|替|按|照)(?!我|自己|着我|照我|现在|目前|如今|平时|以前|之前|原来).{1,6}(?:推荐|选|点|做|挑|包|口味|忌口)')
+_INDIRECT = re.compile(r'翻译|译成|改写|润色|转述|台词|扮演|剧本|代写|文案|例句|假如|假设|如果|要是|比如|角色|原话|说[，,:：]|听说|示例|举例|示范|题目|段子|故事|引用')
+_REMOVE = re.compile(r'删|忘掉|忘了这|忘记|清空|清除|移除|(?:别|不要|不必|不用|不想|不许|无需|忽略|不再)(?:再|你|考虑|参考|按|照|用|记|存|提|管|结合|理会|我的|以前|之前)*'
+                     r'(?:用|提|存|记|保留|按|参考|考虑|管|忌口|口味|偏好|记忆)|不算数|记错|说错|不是我|(?:不要|别).{0,16}(?:记住|记下|保存|带上|带进|提及|带入|考虑|结合|参考|沿用)')
+_TEMP = re.compile(r'今天|今晚|这次|这一?[顿餐回]|最近|暂时|这几天|这周|明天|以前|之前|过去|昨天|曾经|偶尔|这阵|上次|这段时间')
+_FILLING = re.compile(r'馅|饺子|水饺|锅贴|包子|云吞|馄饨|包(?:点|什么|啥|哪种|哪样|个)')
+_TASTE = r'(?:清淡|辣|酸|甜|咸|重口|麻辣|微辣|中辣|特辣|酸甜|咸鲜|偏甜|偏咸|偏辣|少油|少盐|低盐|低糖|无糖|素食)'
+_HABIT = r'(?:长期|常年|平常|日常|平时|经常|常常|一直|一向|一贯|向来|历来|总是|从来|每次|通常|一般|都|从|自小|打小|从小到大|从小|(?:这么|这|好|十几|几)?多年(?:来)?)'
+_SELF = r'(?:现在|如今|目前|一直以来|平常|平时|通常|一般)?我(?:本人|自己|个人|是|现在|已经|如今|又|重新|比较|特别|很|最|更|也|就|其实|' + _HABIT + r'){0,5}'
+_MEASURE = r'一(?:丁点|点儿?|口|滴|颗|粒|片|块|勺|根|丝)'
+_ATTITUDE = re.compile(_SELF + r'(?:不喜欢|讨厌|不爱|喜欢|偏爱|爱)(?![吃喝])([一-龥]{1,7})(?=[，,。；;！!]|$)')
+_AVOID = re.compile(r'避开|挑[出掉]|去掉|不放|不加|拿掉')
+_PAIRING = re.compile(r'(?:常|总|每次|长期|搭|拿|用|喜欢)[^，,。；;！!]{0,6}?(?:配|拌|蘸|加|煮|炒|烤|吃|喝)([一-龥]{1,7})(?=[，,。；;！!]|$)')
+_INVERTED = re.compile(_SELF + r'(?:' + _MEASURE + r'([一-龥]{1,8})|([一-龥]{1,8}?)' + _MEASURE + r')(?:都|也)不[吃喝碰沾]')
+_FACT = re.compile(_SELF +
+    r'(?:(?P<verb>(?:不能|不太能|不喜欢|不爱|讨厌|不太|不|只|喜欢|爱|偏爱|忌|可以|能|开始)[吃喝]|[吃喝]不了|不碰|不沾|的?忌口(?:是(?:不吃|不碰)?)?|对|吃)'
+    r'(?:的(?:只|就)?(?:是|有))?(?P<item>[\u3400-\u9fff、]{1,36}?)'
+    r'(?P<end>严重过敏|过敏|了)?|(?:喜欢|偏爱|爱|口味|的口味|吃得|吃的)(?:比较|偏好是?|偏|很|是)?(?P<taste>'+_TASTE+r')|(?P<diet>纯?素食(?:者|主义者)?|纯素主义者))'
+    r'(?:一点|一些|的口味|口味|的|啊|哦|呀|呢|吧)?')
+# Consumption verbs also take medication, idioms and unrelated objects. Accept
+# only short ingredient names or food categories, including in allergies.
+_FOOD = re.compile(
+    r'[菜肉鱼虾蟹蛋奶葱姜蒜椒茄瓜豆菇菌笋藕芋薯米面饭糖油盐酱茶酒汤粥饼糕梨桃橙果枣仁鸡鸭鹅牛羊蛙贝螺肠肝肚甜辣酸咸荤素柿芹葵粟麦橘柑柚杏梅](?:子|角|片|丁|丝|块|末|泥|粒|干|粉|苗|芽|叶|花|条|仁)?$|'
+    r'(?:西兰花|花椰菜|西葫芦|西蓝花|包子|饺子|水饺|锅贴|馄饨|云吞|甜点|甜品|麻辣烫|火锅|烧烤|咖啡|面粉|米粉|淀粉|花生|香椿|茴香|薄荷|芥末|芥蓝|萝卜|木耳|海鲜|河鲜|海带|紫苏|芹菜|虾皮|胡椒|虾米|山药|豆腐|豆制品|乳制品|'
+    r'奶制品|内脏|下水|海产品|贝类|坚果|麸质|面筋|燕麦|水果|榴莲|芒果|香料|生冷|辛辣|油腻|麻辣|清淡|甜食|主食|刺身|生食|熟食)$')
+# Additional food types in first-person consumption clauses only. Keep the
+# shared order grammar independent of new ingredients and beverage classes.
+_PLANT = re.compile(r'[根茎叶芽籽笋花蕊苗草藤苔菌菇麻莓萄蓉](?:干|酱)?$')
+_DRINK = re.compile(r'(?:饮[料品]|茶饮|果饮|汽水|苏打水|泡水|开水|矿泉水|纯净水|汁|浆|乳|奶|茶|酒|咖啡|可乐|拿铁|美式|汤|粥)$')
+_INVALID = re.compile(r'药(?!$)|(?<!山)药|胶囊|抗生素|激素|处方|补剂|抑郁|失眠|安眠|维生素|胰岛素|止痛|治疗|医生|医院|病|'
+                      r'不|什么|怎么|哪|啥|吗|谁|画的饼|因为|时候|但是|如果|的话|还是|就会|需要|请|帮|别|想|说|了')
+_UNSAFE_ITEM = re.compile(r'营养片|止血|消炎|感冒|输液|止咳|口服|糖浆|疫苗|保健|镇痛|抗过敏|中成|抗菌|回头草|身份证|电话|住址|密码|隐私|账号|资料|验证码|银行卡|姓名|地址|病历|证件')
+_REASSIGN = re.compile(r'(?:习惯|忌口|口味|偏好)(?:其实|本来)?是([^。！？，,]{1,8})的(?:[。！？，,]|$)')
+_REVOKE = re.compile(r'删|移除|清除|清空|忘[掉记]|忘了刚才|作废|撤销|撤回|取消|失效|'
+                     r'(?:别|不要|不再|禁止|不用|不允许|不许|不准|永久停)(?!(?:再|老|总|主动)*提)[^，,。；;]{0,12}(?:用|保存|记住|参考|考虑|保留|当[成作])')
+_DENY = re.compile(r'不是我|我(?:从来|并|根本)?没(?:有)?说过?|^你记错|这(?:句话|条|个说法)?不对|'
+                   r'不[吃喝].+的是我|[那这](?:个|条)?是我.{1,8}的(?:忌口|口味|饮食偏好|习惯)')
+_PREVIOUS = re.compile(r'(?:[上前这那]一?|前面那|刚才那|刚刚那)(?:条|句|项)|刚[才刚](?:说|提)|这不是我的|这不算|[那这](?:个|条)?是我.{1,8}的(?:忌口|口味|饮食偏好|习惯)')
+_SILENT = re.compile(r'(?:别|不要|不再|不准|不许)(?:再|老|总|主动)*(?:提|问)')
+_KEEP = re.compile(r'(?:不要|别|不用|不必)(?:再)?(?:删|清除|忘掉|移除|作废)')
+_ONE_TURN = re.compile(r'(?:这|本)一?[次回轮顿]|今天(?!开始|起)|今晚')
+_LIFT = re.compile(r'我(?:现在|已经|其实|又|如今|重新)*(?:不是不吃|不忌|不再忌|不再避开|(?:能|可以|开始)[吃喝][^，,。]{1,10}了|(?:现在|已经)吃[^，,。]{1,10}了)')
+_QUOTED_OWNER = re.compile(r'(?:请)?(?:记住|记下|保存)(?:我的?(?:原话|忌口|口味|饮食偏好))?[：:，, ]*')
+_ITEM_LIST = re.compile(r'、|和|以及|及|还有')
+
+
+# Ignore generic archive rows before sentence splitting and attribution.
+_CANDIDATE = re.compile(r'[吃喝素惯忌敏味碰沾删反厌爱喜忘清移错别不要忽无译譯幕翻语文作废撤取消失禁没tT]|只[加放要]|' + _TASTE)
+
+
+def suppress_history(text):
+    # Use on the original user turn, before splitting refusals. A quoted
+    # command alone is not a request to change personal information.
+    request = questions._QUOTE.sub('', text).strip()
+    if feng_shui.TRANSLATION.search(text) or _INDIRECT.search(request):
+        return False
+    if _LIFT.search(request):
+        return True
+    control = (_REVOKE.search(request) or _DENY.search(request) or _REMOVE.search(request)
+               or _SILENT.search(request) or request.startswith('不是') and questions._QUOTE.search(text))
+    return bool(control and (_PREVIOUS.search(request) or dietary_turn(text)
+                             or re.search(r'偏好|饮食|记忆|口味|食物|过敏|这条记录', text)))
+
+
+_MEDICINE = re.compile(r'(?<!山)药|服用|胶囊|抗生素|胰岛素|处方|补剂|抗抑郁|安眠片|维生素')
+_MEAL_CONTEXT = re.compile(
+    r'[早晚午中夜][餐饭]|做饭|用餐|聚餐|点[餐菜]|买[饭菜]|下单|喝[点啥]|喝什么|自己喝|下厨|只给|只为|给.{1,8}做|换我|轮到我|做给|包饺子|'
+    r'只有.{1,9}吃|[想要来给]吃|吃[饭啥]|吃什么|一个人吃|自己吃|给.{1,8}吃|只吃')
+
+
+# Keep the dish and ingredient together: a topping preference is not a
+# general restriction on that ingredient.
+_SCOPED = re.compile(
+    _SELF + r'(?P<action>吃|喝|买|点|的(?=[一-龥]{1,7}只[加喝放要]))(?P<base>[一-龥]{1,7}?)'
+    + _HABIT + r'{0,3}(?P<choice>不放|不加|不碰|不沾|不蘸|不吃|不爱吃|不喜欢吃|不要|去掉|只加|只放|只喝|只要|喝|要|加)'
+    r'(?P<option>[一-龥]{1,8}?)的?')
+_DRINK_OPTION = re.compile(r'低因|脱因|无因|去冰|少冰|冰|冰块|珍珠|椰果|芋圆|奶盖|奶精|糖浆|低糖|半糖|无糖|全糖|[一二三五七]分糖|糖|奶|牛奶|燕麦奶|豆奶')
+_DRINK_TEMP = re.compile(r'([冰冷凉温热])饮(?:料|品)?')
+_SERVED = re.compile(r'(?<![很太真好天气])([冰冷凉温热])(?!箱|天|气|冻|水澡)(?:的)?[^，,。！？!?喝想来买吃配]{0,4}?(?:饮|茶|奶|汁|咖啡|拿铁|美式|水|酒|汤)')
+_BEVERAGE = re.compile(r'饮[料品]|喝|[茶奶酒汁浆杯]|咖啡|拿铁')
+
+
+def _reassigned(text):
+    return any(_OTHER.search(m[1]) for m in _REASSIGN.finditer(text))
+
+
+def _ingredient(name, verb='', culinary_context=False):
+    if len(name) > 9 or _INVALID.search(name) or _UNSAFE_ITEM.search(name) or _OTHER.search(name):
+        return False
+    if _DRINK.search(name):
+        return True
+    if '喝' in verb:
+        return False
+    # Test the source ingredient before accepting a processed form.
+    stem = re.sub(r'(?:碎|丸子?|蓉|丁|末|泥|干|酱|头)$', '', name)
+    if any(_FOOD.search(term) or _PLANT.search(term) for term in {name, stem}):
+        return True
+    # A food pairing, measurement or explicit taste has a stronger culinary sense
+    # than a bare 不吃 or 不碰. Require a short noun, not an open-ended clause.
+    return bool((culinary_context or verb in ('爱吃','喜欢吃','不爱吃','不喜欢吃','讨厌吃','偏爱吃'))
+                and re.fullmatch(r'[一-龥]{2,4}', name)
+                and not re.search(r'一套|亏|苦头|闭门羹|[这那我的你他她]|合同|文件|表格|电脑|工作|证券|股票|病|素$|片$|丸$|胶$|酸$', name))
+
+
+def _food_use(text):
+    if _AVOID.search(text) and _food_topic(text):
+        return True
+    return any(_ingredient(match[1]) for match in _PAIRING.finditer(text))
+
+
+def dietary_turn(text):
+    if _food_use(text):
+        return True
+    if any(_ingredient(m[1]) for m in _ATTITUDE.finditer(text)):
+        return True
+    return bool(_reassigned(text) or _SCOPED.search(text) or _INVERTED.search(text)
+                or re.search(r'不吃|不碰|不沾|不太吃|(?:不|不能|不爱|不喜欢|喜欢|只|爱|偏爱|讨厌)喝|喝不了|纯素|素食|不太能吃|不能吃|不爱吃|不喜欢吃|吃不了|喜欢吃|爱吃|讨厌吃|忌口|吃素|吃辣|只吃|食物过敏|'
+                          r'我对.{1,12}过敏|口味(?:偏好|改|调|换)|我(?:的)?口味|我(?:喜欢|偏爱|爱|吃得|平时吃得).{0,3}清淡', text))
+
+
+# Keep local order constraints distinct from personal preferences. A number
+# alone is insufficient: a clause may also describe work or health.
+_NUMBER = r'[一二两三四五六七八九十百千万零〇半几\d]+'
+_COUNT = r'(?:(?:今天|今晚|我们|一共|有|共|总共|其中|还有|另有|共计|另外){0,3}' + _NUMBER + r'(?:个?人|位|个|名)|剩下的人|其余的人)'
+_GROUP_DIET = re.compile(_COUNT + r'(?:都)?(?:只吃|吃|不能吃|不吃|不碰|不爱吃|不要|忌)([\u3400-\u9fff、]{1,10})')
+_ORDER_DETAIL = re.compile(_COUNT + r'(?:点菜|用餐|吃饭|聚餐|订餐)?|(?:每人|人均|总)?预算(?:是|不超过|最多)?' + _NUMBER + r'(?:元|块钱?)?')
+_GROUP_CHANGE = re.compile(r'(?:现在|这次|今天)?(?:大家|所有人|我们)(?:都)?(?:能|可以|开始)吃([\u3400-\u9fff]{1,10}?)了?')
+_ORDER_FOLLOW = re.compile(r'几份|几道|几人|点什么|多来|少来|再加|再来|再减|送过来|总价|预算|餐费|菜钱|怎么分|多少钱|怎么调整')
+
+
+def order_terms(text):
+    terms = []
+    for clause in re.split(r'[，,。；;！!？?\n]', text):
+        clause = clause.strip()
+        match = _GROUP_DIET.fullmatch(clause) or _GROUP_CHANGE.fullmatch(clause)
+        if match and not _INVALID.search(match[1]) and _FOOD.search(match[1]):
+            terms.append(clause)
+        elif _ORDER_DETAIL.fullmatch(clause):
+            terms.append(clause)
+    return terms if any(_GROUP_DIET.fullmatch(t) or _GROUP_CHANGE.fullmatch(t) for t in terms) else []
+
+
+def current_order(rows, clean, controls, question, meal):
+    """Only the current group's explicit quantities and food constraints."""
+    if (not meal and not _ORDER_FOLLOW.search(question)) or diner(question) or not allows(question):
+        return {}
+    orders = {}
+    previous = None
+    for row in rows:
+        if row['role'] != 'user':
+            continue
+        text, key = clean(row), row['id']
+        if key in controls:
+            if _PREVIOUS.search(text):
+                orders.pop(previous, None)
+            else:
+                orders.clear()
+        elif not (questions._QUOTE.search(text) or _INDIRECT.search(text)):
+            if diner(text) and _MEAL_CONTEXT.search(text):
+                orders.clear()
+            if (terms := order_terms(text)):
+                for term in terms:
+                    if change := _GROUP_CHANGE.fullmatch(term):
+                        for k, old in orders.items():
+                            orders[k] = [t for t in old if not (_GROUP_DIET.fullmatch(t) and change[1] in t)]
+                orders[key] = terms
+        previous = key
+    return orders
+
+
+def current_limit(text):
+    # Keep only the temporary meal instruction, never a whole mixed turn.
+    limits = []
+    for sentence in re.split(r'[。；;！!\n]', text):
+        when = re.search(r'今天|今晚|这次|这一?[顿餐回]|暂时', sentence)
+        if when and allows(sentence):
+            local = DietaryMemory('', True)
+            local.observe(None, sentence[:when.start()] + sentence[when.end():])
+            if local.active:
+                limits.append(when[0] + '，'.join(local.active.values()))
+    return '。'.join(limits)
+
+
+def proactive_only(text):
+    return bool(re.fullmatch(r'(?:请|你)?(?:别|不要)(?:再|老|总|主动)+(?:提|问)[^。；;，,！？!?]*[。；;，,！？!?]*', text)
+                and not re.search(r'忘|删|不用|别用|别再用|禁用', text))
+
+
+_DISH_COUNT = re.compile(r'(?:挑|选|推荐|点|配|来|加)(?:上|出)?' + _NUMBER + r'道(?!题|工序|关|光)')
+_FOLLOW_CHOICE = re.compile(
+    r'(?:挑|选|点|加|换|来|配|调|搭|推荐|放)(?:个|些|点|一下|'+ _NUMBER + r'[个道份样种杯碗])?'
+    r'(?:什么|啥|哪[些个]|别的|其他的)?[呢吧呀呗。？！!?]*$')
+_INGREDIENT_LIST = r'(?:列|写|开)(?:一下|出|份|个)?(?:原料|食材|配料)'
+_CANCEL_CHOICE = re.compile(r'(?:别|不要|不用|不必|不想|无需)(?:再|你|帮我|给我|替我)*(?:选|挑|推荐|搭配|点[菜餐]|安排|' + _INGREDIENT_LIST + r')')
+
+
+# Cooking and serving questions can omit the dish, while an ordinary
+# recommendation with its own object cannot inherit a food topic.
+_PREPARE = re.compile(
+    r'(?:拌|放|加|撒|调|搭|配|冲|炒|煮|煲|蒸|点|挑|买|做|装)(?:些|点|个)?(?:啥|什么|哪种)(?=好|吃|喝|进|才|会|合适|(?:回来|来)?[煮炒煲拌做]|[呢呀啊？?]|$)'
+    r'|(?:怎么|怎样|如何|咋).{0,3}(?:搭|调|配|拌|煮|冲|做|点)(?=一|好|吃|喝|才|比较|合适|[呢呀啊？?]|$)'
+    r'|' + _INGREDIENT_LIST + r'|(?:什么|啥|哪[样种些])菜(?!单)'
+    r'|([搭配调拌])一\1|(?:哪种|什么|啥).{0,4}(?:好喝|好吃|顺口|佐餐|下饭)')
+_RECALL_FOOD = re.compile(r'记得|记不记得|想得起来|回忆|回想|说过|提过|聊过|(?:之前|以前|上次)我?说')
+_NO_RECALL = re.compile(r'(?:别|不必|不要|不用|不许|无需|不准|禁止)(?:再|去|帮我|替我|继续)*(?:回忆|回想|调取|翻查)')
+_INGREDIENT_QUERY = re.compile(r'[吃喝点买]([一-龥]{1,7}?)(?:' + _HABIT + r'){0,3}(?:不[要用]?|别|只)[加放配蘸沾].{0,3}(?:哪|什么|啥)')
+_DINING_DETAIL = re.compile(r'爱[吃喝蘸]|喜欢|习惯|讲究|加[糖奶冰]|去掉|不[放加碰沾蘸用]|避开|忌口|口味')
+
+
+def _food_topic(text):
+    text = re.split(r'吃完[早午晚中夜]?[饭餐]|[早中午晚夜][饭餐](?:之?后|时|的时候)', text)[-1]
+    if _MEAL.search(text):
+        return True
+    own = re.fullmatch(r'(.{1,8}?)我(?:自己|本人|一个人)[吃喝]', text)
+    if own and _ingredient(own[1]):
+        return True
+    # A serving may be named before the topping action or in a separate clause.
+    serving = re.match(r'(.{1,8}?)(?:顶上|上面|里面|里)?(?:加|撒|放|配|搭|换)', text)
+    if (serving and _DRINK.search(serving[1])
+            or re.search(r'我的|[这那一]杯', text) and _DRINK.search(text)):
+        return True
+    # An ingredient before a preparation verb can supply the topic too.
+    topic = re.match(r'(.{1,8}?)(?:(?:冲|泡|煮|熬|拌|烤|蒸|炒)好了?|(?:怎么|怎样|如何|咋)(?:搭|配|煮|拌|炒|调)(?=$|[好才着吃喝搭配味呢呀啊？！!?]))', text)
+    if topic and (_FOOD.search(topic[1]) or _DRINK.search(topic[1])):
+        return True
+    # A food suffix only has meaning in the object of a culinary action.
+    action = re.search(r'(?:买|加|搭|配|用|选|挑|做|炒|烤|吃|喝|煮|煲|炖|点|订|带)(?:点|些|哪种|什么|几样|几种)?', text)
+    if not action:
+        return False
+    item = re.split(_HABIT + r'|比较|合适|适合|好吃|不[爱加放蘸沾]|回来|混着|当|做|上[车桌]|[吧呢呀啊]', text[action.end():], maxsplit=1)[0]
+    return bool(item and len(item) <= 9 and (_FOOD.search(item) or _DRINK.search(item)))
+
+
+def meal_request(question):
+    """Recognise active food selection or deliberate recall, before deciding who eats."""
+    text = questions._QUOTE.sub('', question)
+    if _NON_MEAL.search(text) or _MEDICINE.search(text):
+        return False
+    if _RECALL_FOOD.search(text) and (scope := _INGREDIENT_QUERY.search(text)) and _ingredient(scope[1]):
+        return True
+    if (_PREFERENCE.search(text) and not _CANCEL_CHOICE.search(text)
+            and re.search(r'记得|记不记得|回忆|说过|提过|什么|哪些|哪种|啥|[？?]', text)):
+        return True
+    previous = False
+    recalling = _RECALL_FOOD.search(text) and _DINING_DETAIL.search(text)
+    for part in re.split(r'[，,。；;！？!?\n]', text):
+        if not part or _CANCEL_CHOICE.search(part) or re.search(r'不想[吃喝]', part):
+            previous = False
+            continue
+        meal = _food_topic(part)
+        # An explicit diner can ask for a dish by its qualities alone.
+        if (previous and part.startswith(('有没有', '有哪些', '有什么')) and '的' in part
+                and _FOOD.search(part.rstrip('呢吗呀啊')) and diner(text) == 'self'):
+            return True
+        if meal and recalling:
+            return True
+        if _DISH_COUNT.search(part) and (meal or previous or re.search(r'[店馆餐饭菜]', text)):
+            return True
+        if meal and _CHOICE.search(part):
+            return True
+        if (meal or previous) and (_PREPARE.search(part) or _CHOICE.search(part) and _FOLLOW_CHOICE.search(part)):
+            return True
+        previous = meal or previous and bool(re.fullmatch(r'我?(?:觉得|嫌|有点).{0,3}[苦甜咸淡辣酸]', part))
+    return False
+
+
+def possible_meal(question):
+    """An elliptical ingredient choice still needs a local culinary cue."""
+    if (_NON_MEAL.search(question) or _MEDICINE.search(question)
+            or _CANCEL_CHOICE.search(question) or not allows(question)):
+        return False
+    if not (_CHOICE.search(question) or _PREPARE.search(question)
+            or re.search(r'(?:夹|搁|配|加|放|佐餐)(?:点|些|个)?(?:啥|哪|什么|几种|好吃)', question)):
+        return False
+    return any(_food_topic(part) or re.search(r'烘焙|法棍|贝果|吐司|可颂|面点|面团|馍|果酱|酱料', part)
+               for part in re.split(r'[，,。；;！？!?\n]', question))
+
+
+def meal_followup(question, recent):
+    """Complete an omitted dish only from the adjacent local user turn."""
+    if not recent or _CANCEL_CHOICE.search(question) or not allows(question) or _MEDICINE.search(question):
+        return False
+    if not (_PREPARE.search(question) or re.fullmatch(
+            r'(?:再|那|就|多|少|还|帮我|给我|替我|麻烦|你|里面)*' + _FOLLOW_CHOICE.pattern, question)):
+        return False
+    previous = recent[-1]
+    return bool(allows(previous) and not _MEDICINE.search(previous)
+                and not _CANCEL_CHOICE.search(previous) and _food_topic(previous))
+
+
+# “帮我”是请求人。“给我自己选”才明确指定此刻的用餐者。
+_SELF_DINER = re.compile(
+    r'我(?:这|那|自己[这那]?)(?:一)?[份杯碗盘块]|我(?:该|要|打算|想)(?:吃|喝|挑|点|选)|换我(?!的|[爸妈哥姐弟妹])|轮到我|(?:只有|只剩|就|(?<!不)是)我[吃喝]|我(?:今天|今晚)?只[吃喝]|我(?:自己|本人|一个人|独自|也?来吃|也?要吃|也?想吃|吃什么|吃啥)|(?:给|为|适合)我(?![的家爸妈哥姐弟妹爱老朋同])|'
+    r'(?:给|为)自己|(?:我不吃|我爱吃|我喜欢吃|我不能吃)(?:什么|哪|啥)')
+_OWN_TASTE = re.compile(_SELF + r'的?(?:忌口|口味|饮食习惯|喜好|偏好)')
+_FOR_ANOTHER = re.compile(
+    r'(?:[小阿老][一-龥]|老师|同桌|叔叔|阿姨|姥姥|姥爷)(?:的[这那]?|那|这)(?:一?[份碗盘杯]|饭|餐|菜)|'
+    r'(?:给|为|替)(?!自己|我)[一-龥]{2,6}的(?:[吧了呢]|$)|(?:给|为|替)(?!自己|我[这那吃喝])[^，,。；;！？!?]{1,8}?(?:订|做|选|挑|点|准备|买|问|推荐|包|吃|喝|搭配|配[个份碗杯])'
+    r'|(?:[小阿老][一-龥]|[一-龥]{1,3}(?:先生|女士))(?:一个人|独自|单独|自己)(?:吃|喝|用餐)'
+    r'|(?:买|带|送|寄|留|做)给(?!我|自己)[一-龥]{2,6}$'
+    r'|我(?:只(?:是)?|仅仅?)?(?:负责|帮忙)?代[选挑点买订]|帮(?!我|自己|忙)[一-龥]{2,5}?(?:代?[买选点订挑]|搭配)'
+    r'|(?:只给|只为|只做给)(?!我(?:[吃喝做选挑点]|自己|本人|一个人)|自己)')
+
+
+_EXCLUDE_DINER = re.compile(r'(?:不用|不必|无需|不要|别)(?:管|考虑|顾及|算上)(?:我的?)?(?:' +
+                             _OTHER.pattern + r')')
+
+
+def diner(text):
+    who = None
+    for part in re.split(r'[，,。；;！？!?\n]', questions._QUOTE.sub('', text)):
+        # A declined diner cannot overrule the selected one.
+        if re.search(r'(?:不是|不再|别|不用|不必|不要)(?:给|替|为|帮)', part):
+            continue
+        # Remove only the requester preposition, keeping “给我妹妹” intact.
+        part = _EXCLUDE_DINER.sub('', part)
+        # A recalled preference belongs to its owner, not the person remembering it.
+        target = re.sub(r'(?:按|照)(?:你)?(?:记得|记下|知道|了解)的(?=我)', '', part)
+        target = re.sub(r'[给为替帮]我代(?=[选挑点买订])', '我', target)
+        target = re.sub(r'[给为替](?=我(?:自己|本人|一个人|[想选挑点订做准备推搭配买调定来]|建议|量身))', '', target)
+        if _OTHER.search(target) or _FOR_ANOTHER.search(target):
+            who = 'other'
+        elif (_RECALL_FOOD.search(target) and '我' in target and _DINING_DETAIL.search(part)
+              or re.search(r'我(?:本人|自己)?(?:不|不爱|不能|不喜欢)?(?:吃|喝|碰)(?:什么|哪|啥)', part)
+              or re.search(r'(?:哪|什么|啥).{0,8}我(?:自己|本人)?不[吃喝]', part)):
+            who = 'self'
+        elif re.search(r'我(?:自己|本人)?(?:今天|这次|这顿)?不[吃喝](?:了|的)?$', part):
+            who = 'other'
+        elif re.search(r'我(?:自己|本人)?(?:不[吃喝分拿]|只负责|只是帮|不参加)', part):
+            continue
+        elif _SELF_DINER.search(target) or (who != 'other' and (_SELF_DINER.search(part) or _OWN_TASTE.search(part))):
+            who = 'self'
+    return who
+
+
+def allows(question):
+    question = _EXCLUDE_DINER.sub('', question)
+    return not (diner(question) == 'other' or _REMOVE.search(question) or _NO_USE.search(question) or _NO_RECALL.search(question)
+                or questions._QUOTE.search(question) or _NON_MEAL.search(question)
+                or re.search(r'(?:假[设如]|如果|要是)我(?:不[吃喝碰]|忌口)', question))
+
+
+_NONFACT = re.compile(r'小说|虚构|演戏|编造|设定|帮我写|替我写|模仿|告诉我|对我说|跟我说|[她他]说')
+_OLD_LIMIT = re.compile(
+    r'(?:以前|之前|过去|原来|旧的)(?:我?(?:说|提|讲)过?)?的?'
+    r'(?:(?:那条|那个|那项)?(?:饮食)?忌口|(?:不(?:爱|喜欢|能)?[吃喝]|不碰)的那[个样种项])'
+    r'[，,]?我(?:现在|已经|如今)*(?:没有|没|不再有|[吃喝]惯|习惯|能[吃喝]|可以[吃喝])了')
+_REPORTED_REQUEST = re.compile(r'(?:刚才|刚刚|之前|先前|上次)我?(?:让|叫|请|嘱咐)你')
+_RESET = re.compile(r'我(?:自己|本人|现在|如今|已经|再也)*(?:(?:没有|没|不再|不)忌口|什么都(?:能|可以)?吃|都能吃)(?:了|啦|的)?$'
+                    r'|(?:我的?)?(?:全部|所有|以前的|之前的|旧的)?(?:饮食)?忌口(?:全部|都)?(?:作废|撤销|取消)(?:了)?$')
+
+
+def clears_diet(text):
+    """A current, explicit reset takes effect before scanning the archive."""
+    if _INDIRECT.search(text) or _NONFACT.search(text) or questions._QUOTE.search(text):
+        return False
+    for part in re.split(r'[。；;！!，,\n]', text):
+        if _RESET.fullmatch(part.strip()):
+            return True
+    return False
+
+
+class DietaryMemory:
+    def __init__(self, question, allowed):
+        self.allowed = allowed and allows(question) and not clears_diet(question)
+        if _reassigned(question):
+            self.allowed = False
+        self.diner = diner(question)
+        self.question = question
+        self.filling = bool(_FILLING.search(question) or re.search(
+            r'记得|记不记得|不吃什么|不吃哪些|忌口.{0,6}(?:是什么|有哪些|清单|分别)', question))
+        self.compare = bool(re.search(r'以前|之前|原来|过去', question) and re.search(r'现在|如今|后来', question))
+        self.corrections = {}
+        self._facts = {}
+        self.translating = set()
+        self.last_thread = {}
+        self.done = False
+
+    def _matches(self, key, question):
+        base, scoped, _ = key.partition(':')
+        if scoped and (temperature := _DRINK_TEMP.fullmatch(base)):
+            # A temperature qualifies the beverage, not the weather or meal.
+            wanted = '冰冷凉' if temperature[1] in '冰冷凉' else temperature[1]
+            return any(m[1] in wanted for m in _SERVED.finditer(question))
+        return (not scoped or base in question
+                or base == '饮品' and _BEVERAGE.search(question)
+                or base == '咖啡' and re.search(r'拿铁|美式', question)
+                or base == '面条' and re.search(r'吃面|面馆', question)
+                or _FILLING.search(base) and self.filling
+                or re.search(r'记得|说过|以前|我的(?:饮食)?(?:忌口|口味)', question))
+
+    @property
+    def active(self):
+        return {k: v for k, v in self._facts.items() if self._matches(k, self.question)}
+
+    def preferences(self, prior_text=''):
+        """Only the latest eligible local user turn can supply an omitted dish."""
+        if not self.allowed:
+            return []
+        question = self.question
+        if _RECALL_FOOD.search(question) and (scope := _INGREDIENT_QUERY.search(question)):
+            return [value for key, value in self._facts.items() if key.startswith(scope[1] + ':')]
+        if (prior_text and not _food_topic(question.replace('口味', '')) and allows(prior_text)
+                and not _INDIRECT.search(prior_text) and not _NONFACT.search(prior_text)
+                and not _OTHER.search(prior_text) and not suppress_history(prior_text)):
+            question += ' ' + prior_text
+        return [v for table in (self._facts, self.corrections)
+                for key, v in table.items() if self._matches(key, question)]
+
+    def observe(self, thread, text):
+        if not self.allowed:
+            return
+        # A reference to the prior message is thread-local and expires on
+        # every user turn, even an unrelated one. Keep at most one owner per key.
+        previous = {key for key, owner in self.last_thread.items() if owner == thread}
+        for key in previous:
+            del self.last_thread[key]
+        recorded = set()
+        if not _CANDIDATE.search(text):
+            return
+        if feng_shui.STOP_TRANSLATION.search(text):
+            self.translating.discard(thread)
+        elif advisory_routing.ongoing_translation(text, [text]):
+            self.translating.add(thread)
+        if thread in self.translating or feng_shui.TRANSLATION.search(text):
+            return
+        # Only the surrounding request can authorize acting on a quotation.
+        # A period inside the quoted source must not split a deletion request.
+        outside = questions._QUOTE.sub('', text)
+        if _INDIRECT.search(outside.replace('我的原话', '')) or _NONFACT.search(outside):
+            return
+        statements = questions._QUOTE.sub(lambda m: m[0].replace('。',''), text)
+        for sentence in re.split(r'[。！!；;\n]|[，,](?=(?:现在|如今|目前)我)', statements):
+            if not sentence:
+                continue
+            request = questions._QUOTE.sub('', sentence).strip()
+            if re.search(r'[？?]', sentence) and not re.fullmatch(
+                    r'(?:请|麻烦|能不能|帮我|可以)*(?:删除|删掉|忘掉|清除).{1,28}(?:好吗|行吗|可以吗)[？?]', request):
+                continue
+            if _REPORTED_REQUEST.match(request):
+                continue
+            if re.fullmatch(r'我(?:现在|已经|如今)*(?:[吃喝]惯了?[一-龥]{1,8}|[吃喝][一-龥]{1,8}[吃喝]惯了)', request):
+                if not _OTHER.search(request):
+                    self.revoke(request)
+                continue
+            if _OLD_LIMIT.fullmatch(request):
+                # An unnamed singular reference can cross threads only if
+                # there is a single unambiguous restriction.
+                restrictions = {k for k, v in self._facts.items() if re.search(r'不|忌|过敏|讨厌', v)}
+                candidates = previous & restrictions or restrictions
+                if len(candidates) == 1:
+                    self._drop(candidates)
+                continue
+            if clears_diet(sentence):
+                self._facts.clear()
+                self.corrections.clear()
+                # An unrestricted first-person statement can be qualified by
+                # the very next clause. Parse that clause as a fresh fact.
+                parts = re.split(r'[，,]', sentence)
+                exception = next((b.strip() for a, b in zip(parts, parts[1:])
+                                  if a.strip().startswith('我') and _RESET.fullmatch(a.strip())), '')
+                restriction = re.fullmatch(r'(?:不过|只是|唯独|唯有|只有|但是|但|就)我?(不.+)', exception)
+                if not restriction or _REVOKE.search(request) or _REMOVE.search(request):
+                    continue
+                sentence = request = '我' + restriction[1]
+            denied = _DENY.search(request) or (request.startswith('不是') and questions._QUOTE.search(sentence))
+            if denied or _reassigned(request):
+                self.revoke(sentence, previous)
+                continue
+            if _KEEP.search(request) or (_SILENT.search(request) and not _REVOKE.search(request)):
+                continue
+            if _REVOKE.search(request) or _REMOVE.search(request):
+                if not _OTHER.search(request) and (not _ONE_TURN.search(request)
+                                                   or re.search(r'删除|删掉|清除|忘掉|忘记', request)):
+                    self.revoke(sentence, previous)
+                continue
+            if quote := questions._QUOTE.search(sentence):
+                if not _QUOTED_OWNER.fullmatch(request):
+                    continue
+                sentence = quote[0][1:-1]
+            if re.fullmatch(r'我(?:以前|之前|过去)不吃.+[，,]我?现在(?:已经)?(?:能|可以)?吃了', sentence):
+                self.revoke(sentence)
+                continue
+            # A past preference can introduce a distinct present-tense correction.
+            sentence = re.sub(r'^(?:以前|之前|过去)(?:的|那个|那种)?(?:口味|搭配|偏好|习惯)(?:换|改)[掉了吧]*[，,]'
+                              r'(?=我(?:现在|如今|目前))', '', sentence)
+            if _TEMP.search(sentence):
+                continue
+            correction = re.fullmatch(r'(?:更正一下[，,])?我?不是不吃([^，,]+)[，,](?:而?是)(?:我)?(?:不吃)?(.+)', sentence)
+            if correction:
+                self.revoke(correction[1])
+                sentence = '我不吃' + correction[2]
+            elif re.match(r'我(?:现在|已经|其实)*(?:不是不吃|不忌|不再忌|不再避开)', sentence):
+                self.revoke(sentence)
+                continue
+            change = re.fullmatch(r'(?:我的?)?口味(?:偏好)?(?:改|换|调)(?:为|成)(' + _TASTE + r')[吧呀]?', sentence)
+            if change:
+                sentence = '我的口味偏好是' + change[1]
+            own = False
+            parts = re.split(r'[,，]', sentence)
+            for index, part in enumerate(parts):
+                clause = re.sub(r'^(?:请记住|记住|请记一下|请记下|以后记住|记一下|记住了)?(?:(?:我的忌口|我的口味)?[：:])?', '', part.strip())
+                if own:
+                    clause = re.sub(r'^(?:也|还|并且|而且|反倒|反而|但是|但|改为)(?:我)?', '我', clause)
+                if (attitude := _ATTITUDE.fullmatch(clause)) and not re.fullmatch(_TASTE, attitude[1]):
+                    # A name or colour alone is not a dietary statement.
+                    context = parts[index + 1] if index + 1 < len(parts) else ''
+                    if (_ingredient(attitude[1]) and not _OTHER.search(context) and _food_use(context)):
+                        self.record(attitude[1], clause, False)
+                        recorded.add(attitude[1])
+                    continue
+                if quantity := _INVERTED.fullmatch(clause):
+                    item = quantity[1] or quantity[2]
+                    if not _OTHER.search(clause) and _ingredient(item, culinary_context=True):
+                        recorded.add(item)
+                        self.record(item, clause, False)
+                    continue
+                if scoped := _SCOPED.fullmatch(clause):
+                    action, base, choice, option = scoped.groups()
+                    if _OTHER.search(clause) or _MEDICINE.search(clause) or _UNSAFE_ITEM.search(base):
+                        continue
+                    beverage = action == '喝' or _DRINK.search(base)
+                    if beverage:
+                        if base in ('东西','饮料','饮品'):
+                            base = '饮品'
+                        elif not (_DRINK_TEMP.fullmatch(base) or _ingredient(base, '喝')):
+                            continue
+                        if not (_DRINK_OPTION.fullmatch(option) or
+                                _ingredient(option, culinary_context=option.endswith(('粉','碎','末','粒','蓉','蜜','酱')))):
+                            continue
+                        if option.endswith(('糖','冰','因')) or (option.endswith('奶') and choice.startswith('只')):
+                            option = option[-1]
+                    elif action != '吃' or not _ingredient(option, culinary_context=True):
+                        continue
+                    elif not (_food_topic(base) or _ingredient(base, culinary_context=_ingredient(option))):
+                        continue
+                    key = base + ':' + option
+                    self.record(key, clause, False)
+                    recorded.add(key)
+                    continue
+                match = _FACT.fullmatch(clause)
+                own = bool(match and not _OTHER.search(clause))
+                if not own:
+                    continue
+                verb, item, end, taste, diet = match.groups()
+                if diet or item in ('素','纯素','全素','素食') and verb in ('吃','只吃'):
+                    recorded.add('素')
+                    self.record('素', clause, False)
+                    continue
+                if (verb == '对') != (end in ('过敏','严重过敏')):
+                    continue
+                if taste:
+                    # A new spice level replaces the old one, not other foods.
+                    field = '辣' if taste.endswith('辣') else taste
+                    recorded.add(field)
+                    self.record(field, clause, False)
+                    continue
+                # Split only the object. Each item retains its own negation and
+                # can later be corrected or removed without affecting siblings.
+                for name in _ITEM_LIST.split(item):
+                    key = name.removesuffix('馅儿').removesuffix('馅')
+                    if not _ingredient(key, verb, culinary_context='忌口' in verb):
+                        continue
+                    phrase = clause[:match.start('item')] + name + clause[match.end('item'):]
+                    if verb == '吃' and key != '素' and end != '了' and '现在' not in clause:
+                        continue
+                    recorded.add(key)
+                    lifted = verb == '吃' or verb.startswith(('能','可以','开始'))
+                    self.record(key, phrase, lifted)
+
+        for key in recorded:
+            self.last_thread[key] = thread
+        self.last_thread = {key: owner for key, owner in self.last_thread.items()
+                            if key in self._facts or key in self.corrections}
+
+    def revoke(self, sentence, previous=()):
+        keys = self._facts.keys() | self.corrections.keys()
+        targets = {key for key in keys if any(term in sentence for term in key.split(':'))}
+        if not targets and not questions._QUOTE.search(sentence):
+            if _PREVIOUS.search(sentence) or _reassigned(sentence):
+                targets = previous
+            elif re.search(r'忌口|口味|饮食|偏好|所有记忆|全部记忆|食物', sentence):
+                targets = keys
+        self._drop(targets)
+
+    def _drop(self, targets):
+        for key in targets:
+            self._facts.pop(key, None)
+            self.corrections.pop(key, None)
+
+    def record(self, key, clause, lifted):
+        if not self.filling and ('馅' in clause or re.match(r'我吃(?:饺子|包子|馄饨).+吃', clause)):
+            return
+        previous = self._facts.pop(key, None)
+        if self.compare and previous and previous != clause:
+            self.corrections[key] = f'已更正（原先「{previous}」，后来「{clause}」）'
+            if len(self.corrections) > 12:
+                self.corrections.pop(next(iter(self.corrections)))
+        if not lifted:
+            self._facts[key] = clause
+            if len(self._facts) > 12:
+                self._facts.pop(next(iter(self._facts)))

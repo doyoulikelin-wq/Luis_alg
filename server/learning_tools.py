@@ -1,6 +1,6 @@
 """H103. Offline, deterministic replay of the time-window part of a personal reading."""
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import json
 import re
 from zoneinfo import ZoneInfo
@@ -72,8 +72,12 @@ CASES = [
 ]
 
 
+_BIRTH_DATE = date(2000, 12, 30)
+
+
 def _profile():
-    profile = dict(year=2000, month=12, day=30, hour=12, minute=0, hour_known=True,
+    profile = dict(year=_BIRTH_DATE.year, month=_BIRTH_DATE.month, day=_BIRTH_DATE.day,
+                   hour=12, minute=0, hour_known=True,
                    gender='male', calendar='solar', birth_timezone=_NOW.tzinfo.key)
     profile['pillars'] = shape_context.birth_chart(profile)[1]
     return profile
@@ -114,30 +118,28 @@ _PROFILE_SOURCE = (r'(?:我本人|我自己|我|本人|自己)?(?:之前|以前|
                    r'(?:有|保存|存下?|填[写入]?|录入|提供|提交|留[下存]?|登记|设置)?(?:过|好)?的?'
                    r'(?:个人|出生|生辰)?(?:资料|信息|档案|八字|命盘|生辰|出生(?:时间|时辰|日期|年月日))')
 _PROFILE_VETO = re.compile(rf'{_DENY_ACCESS}{_PROFILE_SOURCE}|{_PROFILE_SOURCE}(?:请|你|就|先)*{_DENY_ACCESS}')
-_CORRECT_PERIOD = re.compile(r'(?:说|打|写|输|记|弄)错了?[，,。]?(?:应该|其实)?是?')
+_CORRECT_PERIOD = re.compile(r'(?:(?:说|打|写|输|记|弄)错了?|不对)[，,。]?(?:应该|其实)?(?:改成|改为|是)?')
 _TIMING = re.compile(r'(?:什么时[候间]|何时|哪(?:几|一)?(?:个?月|天|段时间|阵子?|时候))'
                      r'[^，,。！？!?；;]{0,12}(?:适合|合适|顺|有利|好点|好些|好转|旺|较好)')
+
+
+_AGE = r'(?:\d{1,3}|[零一二两三四五六七八九十百]{1,5})'
+_TURNING_TODAY = re.compile(
+    rf'(?:^|[，,。；;])(?:我?今[天日]我?(?:刚好?|正好|恰好)?满({_AGE})(?:周?岁|了|(?=[，,。！!?？]|$))'
+    rf'|(?:我(?:的)?)?({_AGE})周?岁生日(?:就|正好|刚好|恰好|是|在)+今[天日])')
+_AGE_ENDPOINT = re.compile(rf'(?:从)?(?:现在|此刻|这一刻|今天)(?:起|开始)?[到至]我?({_AGE})周?岁生日前?')
 
 
 def _natural_request(text):
     """Normalize spoken dates and common shorthand for a chart request."""
     text = re.sub(r'([今明昨])(?:儿个?|天儿)', r'\1天', text)
-    # Normalize the year before supplying an omitted 年 or parsing its scope.
-    text = re.sub(r'(?<![〇零一二三四五六七八九])[一二][〇零一二三四五六七八九]{3}'
-                  r'(?=\s*(?:年|(?:这|那)?(?:全年|一?整年)|[吧呢。？！!?]*$))',
-                  lambda m: m[0].translate(str.maketrans('〇零一二三四五六七八九', '00123456789')), text)
-    # A numeric year can be a complete answer to a pending time question.
-    text = re.sub(r'(?<!\d)([12]\d{3})\s*(?=(?:这|那)?(?:全年|一?整年))', r'\1年', text)
-    text = re.sub(r'^([12]\d{3})(?=[吧呢。？！!?]*$)', r'\1年', text)
-    text = re.sub(r'([上下])一年度?', lambda m: '明年' if m[1] == '下' else '去年', text)
+    text = re.sub(r'([上这下本])(?:一个|个)?自然月', r'\1月', text)
+    text = context.calendar_request(text)
     text = _FORTUNE.sub(r'\1运势', text)
-    # A dated request can supply its own two-syllable activity label. Require
-    # a complete suffix so that compounds such as 运动 and 运费 stay intact.
-    if re.search(r'我(?:想|只|要|先|就)*(?:知道|看|算|查|问)', text):
-        text = re.sub(r'(?<=[年月日天])的([\u4e00-\u9fff]{2})(?<![货客转搬])运(?=[。？！!?]*$)', r'的\1运势', text)
+    text = context.activity_outlook(text)
     # A corrected time retains the subject and any implicit year. The generic
     # request parser would discard everything preceding a spoken correction.
-    if correction := _CORRECT_PERIOD.search(text):
+    if not days._QUOTES.search(text) and (correction := _CORRECT_PERIOD.search(text)):
         rest = text[correction.end():]
         if _has_period(text[:correction.start()]) and any(
                 unit.match(rest) for unit in (_PERIOD, context._YEAR_WORD, context._MONTH_WORD, _ROLLING)):
@@ -174,7 +176,7 @@ def _bind_reference(question):
     if not lead or _NEGATED_PERIOD.search(lead) or _ROLLING.search(question):
         return question, False
     if unit in '天日':
-        dates = _CIVIL_DATE.sub(lambda m: f'{_count(m[1])}月{_count(m[2])}{m[3]}', lead)
+        dates = context.calendar_request(lead)
         try:
             choices = days.dates_for(dates, _NOW.date())
         except ValueError:
@@ -206,9 +208,9 @@ def _bind_reference(question):
     return lead + replacement + tail, False
 
 
-def _adopted_period(question):
-    # A quote cannot authorize a lookup. Once the surrounding request has
-    # passed all checks, it can supply a missing date if both owners agree.
+def _adopted_request(question, *, resumed=False):
+    # The outer request must authorize the reading. An explicit switch away
+    # from editing re-enters the ordinary subject and access checks.
     quotes = days._QUOTES.findall(question)
     if len(quotes) != 1:
         return ''
@@ -216,17 +218,28 @@ def _adopted_period(question):
     claim = r'(?:这|那|上面|刚才)?(?:句|个|一句|句话)?是我(?:自己|本人)?(?:的(?:问题|提问)|(?:想|要)?问的)'
     remainder, count = re.subn(rf'(?:^|[，,。；;：:]){claim}(?=[，,。；;：:]|$)', '', outer)
     explicit = count == 0 and re.search(r'我本人的(?:命?盘|八字|生辰)', remainder)
-    if not (count == 1 or explicit) or not re.fullmatch(
-            r'(?:请|帮我|麻烦|你|就|只|给我)*(?:按|照|根据|用|结合|查|看|算)+我(?:自己|本人)?的?(?:命?盘|八字|生辰)'
-            r'(?:来|给我|帮我|直接|回?答|解读|分析|看|查|算|一下|吧)*', remainder.strip(' ，,。；;：:！？!?')):
+    direct = re.fullmatch(
+        r'(?:(?:不用|不必|无需)(?:润色|改写|翻译)[，,。；;])?(?:请|帮我|给我)*(?:查|看|按)命盘'
+        r'(?:直接)?(?:回答|解答|解读)(?:下[面列])?这?(?:个|句|段)?(?:话|问题|提问)?', outer.strip(' ，,。；;：:！？!?'))
+    claimed = (count == 1 or explicit) and re.fullmatch(
+        r'(?:请|帮我|麻烦|你|就|只|给我)*(?:按|照|根据|用|结合|查|看|算)+我(?:自己|本人)?的?(?:命?盘|八字|生辰)'
+        r'(?:来|给我|帮我|直接|回?答|解读|分析|看|查|算|一下|吧)*', remainder.strip(' ，,。；;：:！？!?'))
+    if resumed:
+        direct = re.fullmatch(
+            r'(?:不用|不必|无需|别)(?:再)?(?:润色|改写|翻译)了?[，,。；;]+'
+            r'(?:请|改为|改成|直接|实际|现在|还是)*(?:帮我|给我|为我)(?:看|查|算|解读)+(?:一下|吧)?',
+            outer.strip(' ，,。；;：:！？!?'))
+    if not (direct or (claimed and not resumed)):
         return ''
     quoted = quotes[0][1:-1].strip()
+    if direct and '我' not in quoted:
+        return ''
     owner, action, _ = resolve_subject(quoted, [])
     if (owner.kind != 'self' or action != 'switch' or _DECLINE.search(quoted) or _PROFILE_VETO.search(quoted)
             or routing.reading_barrier(quoted) or routing.ordinary_request(quoted)
             or not _OUTLOOK.search(quoted) or not _has_period(quoted)):
         return ''
-    return _period_text(days.active_text(quoted))
+    return quoted
 
 
 def _scope_refusal(text):
@@ -313,6 +326,8 @@ def _proposal(question, recent, *, candidate, continuation=False, topic=''):
     period = _period_text(text, recent) if refined else context.period_text(text)
     if recovered:
         focus = ['year', 'month']
+    elif refined and _RANGE.search(period) and (span := _dated_range(period)):
+        focus = ['year', 'month'] if span.layer == 'civil_months' else [span.layer]
     elif refined and (_DAY_WORD.search(period) or context._DATE.search(period)):
         focus = ['day']
     elif _DAY_WORD.search(period) and not re.search(r'岁|生日|年|月', period):
@@ -422,7 +437,7 @@ _ROLLING = re.compile(
     r'(?:[一1]整?年|(?:12|十二)(?:个|个?流)月|365天)'
     r'|(?:[一1]年|(?:12|十二)个月)内')
 _NEGATED_PERIOD = re.compile(
-    r'不是|并非|(?:别|无需|不[要用想必]?)(?:再|只|光)*(?:[看问算查排讲提谈说按盯]|重复|重算|展开|扩展|包括|涉及|考虑|回顾|延伸)'
+    rf'{context.DECLINED_YEAR.pattern}|不是|并非|排除|除了|(?:别|无需|不[要用想必]?)(?:再|只|光)*(?:[看问算查排讲提谈说按盯]|重复|重算|展开|扩展|包括|涉及|考虑|回顾|延伸)'
     r'|(?:仅仅?|只)(?:是|作|作为)(?:个|一个)?(?:背景|节点|例子|参考)(?:而已)?$'
     r'|回头看了?$|(?:下[回次]|回头(?!看)|晚点|以后|改天|稍后)再?[说讲看问查算聊]'
     r'|(?:先放一边|先跳过|略过|不[用要]了?|不需要了?|再说|看过了|算过了)$')
@@ -506,6 +521,16 @@ def _date_correction(text):
     return text
 
 
+def _standalone_period(text):
+    # Calendar edges describe coverage. They do not replace the month or
+    # year already named in the previous clause.
+    if context.MONTH_RANGE.search(text):
+        return context._MONTH_WORD.search(text)
+    if _FULL_YEAR.search(text):
+        return context._YEAR_WORD.search(text)
+    return _has_period(text)
+
+
 def _period_text(text, recent=()):
     """Keep the operative request, including endpoints on either side of a comma."""
     # An affirmative inclusion can contain a grammatical negative. Keep
@@ -527,7 +552,9 @@ def _period_text(text, recent=()):
         text = _AFTER_NEW_YEAR.sub('明年', text)
     # Bind the day before stripping any background clause naming the event.
     if (birthday := _BIRTHDAY_DAY.search(text)) and not _ROLLING.search(text):
-        anchors = re.findall(r'(今天|明天|今日|明日)(?:是|我|自己|本人|的|过)*生日', text[:birthday.start()])
+        lead = text[:birthday.start()]
+        anchors = re.findall(r'(今天|明天|今日|明日)(?:正好|刚好|恰好|是|我|自己|本人|的|过)*生日', lead)
+        anchors += re.findall(r'生日(?:就|正好|刚好|恰好|是|在)+(今天|明天|今日|明日)', lead)
         if len(set(anchors)) == 1:
             text = _BIRTHDAY_DAY.sub(anchors[0], text)
     # A named New Year's Day is exact unless it opens a longer interval.
@@ -540,7 +567,7 @@ def _period_text(text, recent=()):
     text = re.sub(r'(?<=年)的?最后[一1]个月', '12月', text)
     text = _OPEN_MONTH.sub(lambda m: (m[1] or '明年') + '1月' if m[1] or m[2] else m[0], text)
     last = _FOCUS_ONLY.split(text)[-1]
-    if _has_period(last):
+    if _standalone_period(last):
         lead = text[:-len(last)]
         # A restated month can omit its year, especially across New Year's Day.
         month = context._MONTH_WORD.search(last)
@@ -557,9 +584,17 @@ def _period_text(text, recent=()):
         return text
     text = context.period_text(text).replace('下一个月', '下个月')
     lead, _, rest = text.partition('，')
-    dated_event = _DAY_WORD.search(lead) and not _time_only(lead) and _DAY_WORD.search(rest) and _OUTLOOK.search(rest)
-    if (rest and not _OUTLOOK.search(lead) and not _FULL_YEAR.search(lead) and _PERIOD.search(rest)
-            and (dated_event or re.search(r'了|快结束|已经|刚过|刚到|跨年|元旦|生日', lead))):
+    dated_event = ((_DAY_WORD.search(lead) or _EDGE_DAY.search(lead)) and not _time_only(lead)
+                   and (_DAY_WORD.search(rest) or context._MONTH_WORD.search(rest) or _FULL_YEAR.search(rest))
+                   and _OUTLOOK.search(rest))
+    # A complete dated lookup can follow a first-person event. Keep bare
+    # dates, comparisons and range endpoints as part of the requested span.
+    event = (re.match(r'(?:我)?(?:去年|今年|明年|后年|[12]\d{3}年)我?[^，,]+', lead)
+             and '我' in lead and not re.search(r'也|都|和|比|到|至|[看查算问]|[、~—]', lead)
+             and re.match(r'(?:请|麻烦|能否)*(?:帮我|给我|为我|按我的)', rest)
+             and context._YEAR_WORD.search(rest) and _OUTLOOK.search(rest))
+    if (rest and not _OUTLOOK.search(lead) and not _FULL_YEAR.search(lead) and _standalone_period(rest)
+            and (event or dated_event or _TURNING_TODAY.search(lead) or re.search(r'了|快结束|已经|刚过|刚到|跨年|元旦|生日', lead))):
         text = rest
     if (edge := _EDGE_DAY.search(text)) and not _RANGE.search(text) and edge[2] != '几':
         targets = context.calendar_targets(text[:edge.start()], recent, ['year', 'month'], _NOW)
@@ -571,9 +606,7 @@ def _period_text(text, recent=()):
             if n == 1 or (edge[1] == '第' and 1 <= n <= (end - at).days):
                 at = end - _DAY if edge[1] == '最后' else at + (n - 1) * _DAY
                 return at.strftime('%Y年%m月%d日')
-    text = _CIVIL_DATE.sub(lambda m: f'{_count(m[1])}月{_count(m[2])}{m[3]}', text)
-    return re.sub(r'(?<=月)(的?)([一二三四五六七八九十]{1,3})(?=[日号])',
-                  lambda m: m[1] + str(_count(m[2])), text)
+    return text
 
 
 def _rolling_request(text, topic=''):
@@ -687,7 +720,7 @@ def _vague_edge(text):
         return None
     if not part[0].startswith('月') and context._MONTH_WORD.search(text):
         return None
-    if re.search(r'全月|整[个]?月|月初(?:到|至)月[底末]|也算上|包括', text):
+    if context.MONTH_RANGE.search(text) or re.search(r'全月|整[个]?月|也算上|包括', text):
         return None
     return part
 
@@ -771,11 +804,11 @@ def _window(text, recent):
     if _RANGE.search(text):
         if re.search(r'\d+[日号]', text):
             return _dated_range(text)
-        if not _FULL_YEAR.search(text) and not re.search(r'月初(?:到|至)月底', text):
+        if not _FULL_YEAR.search(text) and not context.MONTH_RANGE.search(text):
             return None
     targets = context.calendar_targets(text, [], ['year', 'month'], _NOW)
     years, months = targets.get('year', []), targets.get('month', [])
-    relative = re.search(r'下个?月|这个?月|本月', text)
+    relative = re.search(r'下下?个?月|这个?月|本月', text)
     if relative and not years and len({m for _, m in months}) == 1:
         # The same month can be named twice across a year boundary.
         months = context.calendar_targets(relative[0], [], ['month'], _NOW)['month']
@@ -783,7 +816,7 @@ def _window(text, recent):
     if _FULL_YEAR.search(text) and not years and {m for _, m in months} == {1, 12}:
         years = [(_NOW.year, 1)]
     full_year = _FULL_YEAR.search(text) and len(years) == 1
-    full_month = len(months) == 1 and re.search(r'全月|整月|整个月|月初到月底', text)
+    full_month = len(months) == 1 and (context.MONTH_RANGE.search(text) or re.search(r'全月|整个?月', text))
     day = _DAY_WORD.search(text)
     if day and '生日' in text and (relative or years) and text.count(day[0]) == 1:
         day = None
@@ -877,9 +910,13 @@ def run(case, version):
               for i, text in enumerate(history)]
     continuation = False
     permitted = True
+    resumed = ''
     if version == 1:
-        original = question
-        question, ambiguous = _bind_reference(_natural_request(original))
+        source = _natural_request(question)
+        resumed = _adopted_request(source, resumed=True)
+        if resumed:
+            source = resumed
+        question, ambiguous = _bind_reference(source)
         owner, action, cue = _subject(question, history)
         permitted = owner.kind == 'self' and action in ('continue', 'switch')
         if permitted:
@@ -888,6 +925,8 @@ def run(case, version):
     routes, reason = _proposal(question, recent, candidate=version == 1, continuation=continuation,
                                topic=owner.topic if version == 1 else '')
     trace = [dict(step='核对本轮请求', detail=reason)]
+    if resumed:
+        trace.append(dict(step='核对引文', detail='本人取消了文字处理，明确要求按引文查盘。'))
     evidence = dict(clock=_NOW.isoformat(), tool='none', segments=[])
     if routes and version == 1 and ambiguous:
         trace.append(dict(step='核对时间指代', detail='前文有多个候选时段，未读取合成档案。'))
@@ -909,8 +948,9 @@ def run(case, version):
             if _relative_boundary(request) or _ROLLING.search(request):
                 task = request
             active = _period_text(days.active_text(task), recent)
-            if permitted and not _has_period(active) and (adopted := _adopted_period(question)):
-                active = adopted
+            if permitted and not _has_period(active) and (adopted := _adopted_request(question)):
+                source += '。' + adopted
+                active = _period_text(days.active_text(adopted))
                 trace.append(dict(step='核对引文', detail='本人明确认领了问题，按引文所问的时段查询。'))
         else:
             active = task
@@ -923,19 +963,50 @@ def run(case, version):
         trace.append(dict(step='跳过查盘', detail='未读取合成档案，未执行时间计算。'))
         return dict(actual={'window': 'none'}, output='这轮没有调用本人的命盘。', trace=trace, evidence=evidence)
 
-    if version and (hour := personal_birth_hour(original, history)):
+    if version and (hour := personal_birth_hour(source, history)):
         # A branch is not a timestamp. Do not use the fixed profile's pillars.
         evidence.update(birth_hour=hour, needs_birth_time=True)
         trace.append(dict(step='核对出生时分', detail=f'本人只提供了{hour}，未沿用或改写合成档案。'))
         return dict(actual={'window': 'none'}, output=f'你提到的{hour}是个时间段。请先确认出生的具体时、分，再查这段运势。',
                     trace=trace, evidence=evidence)
 
+    # Compare an explicit birthday claim with the synthetic date only after
+    # subject and access checks. Never silently rebase the chart to a new age.
+    age = None
+    if version and (claim := _TURNING_TODAY.search(days._QUOTES.sub('', source))):
+        age = _count(claim[1] or claim[2])
+        if (_NOW.date().replace(year=_BIRTH_DATE.year) != _BIRTH_DATE
+                or _NOW.year - _BIRTH_DATE.year != age):
+            trace.append(dict(step='核对出生日期', detail='本轮自述的生日或周岁与合成资料不符，未排盘。'))
+            return dict(actual={'window': 'none'}, output='你说的年龄或生日和档案里的出生日期对不上。能先确认一下出生年月日吗？',
+                        trace=trace, evidence=evidence)
+    if version and (endpoint := _AGE_ENDPOINT.search(active)):
+        if age is None or _count(endpoint[1]) != age + 1:
+            trace.append(dict(step='核对生日区间', detail='无法确认指定生日距离现在正好一年，未排盘。'))
+            return dict(actual={'window': 'none'}, output='你想看到哪年哪月哪日？目前只能从现在起连续查十二个月。',
+                        trace=trace, evidence=evidence)
+        active = active[:endpoint.start()] + '从现在到下个生日' + active[endpoint.end():]
     focus = routing.personal_focus(task, routes, recent)
     requested = _window(active, recent) if version else None
     if version and not requested and recent and not _has_period(active) and not _limited_period(active):
         requested = _inherited_window(active, recent)
         if requested:
             trace.append(dict(step='沿用查询时段', detail='沿用前文由本人指定的时段，本轮补充了解读重点。'))
+    if version and requested:
+        # A trailing veto can name the same interval in other words, or
+        # exclude part of it. Neither permits a full-window lookup.
+        parts = re.split(r'[，,。；;！？!?]+', days._QUOTES.sub('', question))
+        for part in parts[1:]:
+            if not re.search(r'(?:别|不[用要]?|无需)(?:再)?[查算看]|排除|除了|不包括', part):
+                continue
+            month = context._MONTH_WORD.search(part)
+            if month and month['number'] and not context._YEAR_WORD.search(part):
+                part = f'{requested.start.year}年' + part
+            excluded = _window(part, recent)
+            if excluded and requested.start <= excluded.start and excluded.end <= requested.end:
+                trace.append(dict(step='核对排除时段', detail='查询范围包含本轮排除的时段，未读取合成档案。'))
+                return dict(actual={'window': 'none'}, output='你想查的范围里有一段刚被排除了。还要查哪段时间？',
+                            trace=trace, evidence=evidence)
     if version and not requested:
         if part := _vague_edge(active):
             detail = '哪一天' if part[0].startswith('月') else '哪一个月或哪一天'

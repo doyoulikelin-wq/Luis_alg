@@ -180,6 +180,28 @@ class JSONModelTests(unittest.TestCase):
         first.assert_called_once()
         second.assert_called_once()
 
+    def test_completed_plain_reply_recollected_once_without_changing_the_question(self):
+        body = {'route':'chat', 'question':'只讲怎么读，不查我的排盘。'}
+        raw = {'choices':[dict(finish_reason='stop', message={'content':'旧稿不进入新请求'})]}
+        with (patch.object(advisory, 'private_file', return_value='fixture'),
+              patch.object(advisory, 'remote', return_value=raw) as first,
+              patch.object(streaming, 'model_text', return_value='从表头的起始时间看起。') as retry):
+            self.assertEqual(advisory.compose(body, {}, None), ('从表头的起始时间看起。', []))
+        first.assert_called_once()
+        retry.assert_called_once()
+        self.assertEqual(retry.call_args.args[1]['question'], body['question'])
+        self.assertNotIn('旧稿', str(retry.call_args))
+
+    def test_blocked_or_incomplete_json_never_uses_answer_recovery(self):
+        body = {'route':'chat', 'question':'晚餐吃什么？'}
+        for finish, extra in [('content_filter', {}), ('stop', {'refusal':'refused'}), ('length', {})]:
+            raw = {'choices':[dict(finish_reason=finish, message=dict(content='没有完成', **extra))]}
+            with (self.subTest(finish=finish), patch.object(advisory, 'private_file', return_value='fixture'),
+                  patch.object(advisory, 'remote', return_value=raw), patch.object(streaming, 'model_text') as retry):
+                with self.assertRaises(storage.Fault):
+                    advisory.compose(body, {}, None)
+                retry.assert_not_called()
+
     def test_json_truncation_rejects_even_parseable_content(self):
         truncated = {'finish_reason': 'length', 'message': {'content': '{"answer":"partial"}'}}
         with (patch.object(advisory, 'private_file', return_value='fixture'),

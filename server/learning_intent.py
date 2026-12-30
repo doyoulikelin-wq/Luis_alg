@@ -16,8 +16,8 @@ import shape_knowledge
 BASELINE = ('复现 bc10846 的纯文本分流，调用 ordinary_request、feng_shui.select、classify、'
             'reading_plan、pair_question、日期解析和 reading_intent。两版共用按路由提示编写的固定规则替身，'
             '不调用模型。只用文本历史，无已存档案、附件或历史读盘状态，不执行算核。')
-CHANGE = ('区分被取消的单项请求和仍要处理的任务。结合前文判断本人续问、双人比较和术语举例，'
-          '对档案和术语说清具体目标，代问对象不明确时先确认人选。')
+CHANGE = ('先核对用户最后要做的事。解释术语时沿用原词，查已填选项、询问填写方式、用资料推算分别处理。'
+          '撤回某项查询后，仍处理用户保留的请求。')
 METRIC = '逐题核对最终动作。拒用、转述和倾诉误入解读算错，漏掉未说术语的时机问题也算错。'
 
 _OUTPUT = {
@@ -80,7 +80,7 @@ CASES = [
 ]
 
 _CLOCK = datetime(2026, 12, 30, 12, tzinfo=ZoneInfo('Asia/Shanghai'))
-_FIELD = re.compile(r'出生(?:地|城市|日期|时间|时分|时辰|时区)?|生日|历法|[农阴阳公]历|性别|经度|时区|用户名|生辰(?:资料)?|档案|四柱|时辰')
+_FIELD = re.compile(r'出生(?:地|城市|日期|时间|时分|时辰|时区)?|生日|历法|闰月|[农阴阳公]历|性别|经度|时区|用户名|生辰(?:资料)?|档案|四柱|时辰')
 _CONCEPT = re.compile(routing._CONCEPT + r'|合盘|合婚|天干|地支|流月|月令|藏干|比劫|官杀|印绶|身[强弱]|调候|生克')
 _DEFINITION = re.compile(
     r'什么[是叫]|是什么|[啥何]意|什么意思|怎么理解|解释|定义|原理|区别|区分|不同|差别|有何|什么作用|一般怎么|'
@@ -206,7 +206,7 @@ _SUPPORT = re.compile(
     subjects._LISTEN.pattern + r'|别(?:再)?分析|不用分析')
 _REFUSAL = re.compile(
     r'(?:别|不想|不要|不用|不必|不许|无需|不准|不需要|不|没让你|不是让你|不是要你|拒绝|撇开|抛开|不考虑)'
-    r'(?:再|你|给我|帮我|查|看|按|拿|用|动|算|读取|调取|参考|结合|根据|从|讲|说|聊|问|分析|解读|套|我的?|本人|自己|的|已存|任何){0,7}'
+    r'(?:再|你|给我|帮我|查|看|按|拿|用|动|算|读(?:取)?|调取|参考|结合|根据|从|讲|说|聊|问|分析|解读|预测|套|我(?:一个?人)?的?|本人|自己|的|已存|任何){0,7}'
     r'(?:八字|生辰|命盘|命理|四柱|档案|资料|玄学|算命|排盘|查盘|看盘|运势|运气|盘|算(?=了|命|[，,。]|$))')
 _NO_PAIR = re.compile(dao_context._DECLINE_PAIR.pattern + r'|(?:没让你|不要|不用|别|不看|不算|不做)[^，,。；;！？!?]{0,10}合(?:一合|个)?[盘婚]|'
                       r'不合一合(?:盘|八字)|合[盘婚].{0,3}(?:不用|不看|算了)')
@@ -243,16 +243,16 @@ def _timing(text):
         return f'询问「{when[0]}」的宜忌或运势'
 
 
-_EDIT = re.compile(r'修改|改[成为正]|更改|更正|更新|纠正|换成|调整为|改一?下|改到|删[去除]|重填|重新[填录]|补录')
+_EDIT = re.compile(r'修改|改[成为正]|更改|更正|更新|纠正|换成|调整为|改一?下|改到|删[去除掉]|清空|重填|重新[填录]|补录')
 _EDIT_FIELD = re.compile(_FIELD.pattern + r'|个人资料|(?<=[里中])(?:名字|姓名)')
-_HOW_TO = re.compile(r'入口|(?:哪[里儿个]|如何|怎么|怎样|在哪|能否自己|需要什么|步骤|教程).{0,8}(?:改|更[正新]|设置|填|录|编辑|操作)|'
+_HOW_TO = re.compile(r'入口|(?:哪[里儿个]|如何|怎么|怎样|在哪|能否自己|需要什么|步骤|教程).{0,8}(?:改|更[正新]|设置|填|录|编辑|操作|删|清空)|'
                      r'(?:改|更[正新]|设置|编辑|填).{0,10}(?:按钮|步骤|流程)|(?:改|填)(?:在|到)?哪[里儿]')
 _COPY = re.compile(r'改写|润色|翻[成译]|译[为成]|台词|文案|祝福|措辞|改成.{0,5}(?:句|[中英日法]文|语气|口语|段话)|写一|造句|举个?例|假设|如果')
 _EXAMPLE = re.compile(r'举个?例|例子|示例|例如|比如|打个?比方|比喻|假设|引[用述]|转述|复述|原话|假如|虚构|假想')
 _FORTUNE = re.compile(r'运[势气程]|[事学商]业运|工作运|[偏正]?财运|感情运|桃花运?|[正姻]缘|大运|流年')
-_OWN_READING = re.compile(r'(?:按|用|结合|对照)自己的(?:命?盘|八字|生辰)|'
-                          r'(?:按|用|查|看|结合|对照|根据|回到|改[看问]|只[看问说]|说说|换成|换回)(?:一下|一看|看)?'
-                          r'我(?:自己|本人)?的?(?:生辰|八字|命盘|盘|四柱|(?:' + _WHEN.pattern + r')?的?(?:' + _FORTUNE.pattern + r'))|'
+_OWN_READING = re.compile(r'(?:从|按|用|结合|对照)自己的(?:命?盘|八字|生辰)|'
+                          r'(?:从|按|用|查|看|结合|对照|根据|回到|改[看问]|只[看问说]|说说|换成|换回)(?:一下|一看|看)?'
+                          r'我(?:自己|本人|一个?人(?=的))?的?(?:生辰|八字|命盘|盘|四柱|(?:' + _WHEN.pattern + r')?的?(?:' + _FORTUNE.pattern + r'))|'
                           r'(?:[帮给替]我)?[看算问](?:一?下|看|算)?(?:' + _WHEN.pattern + r')(?:我的?)?的?(?:' + _FORTUNE.pattern + r')')
 _LATER = re.compile(r'(?:过会儿?|待会儿?|晚[点些]|以后|之后|改天|下次|回头)再?[说聊看谈问算]|先?放一?放|暂时?不[说聊看谈问算]了?$|'
                     r'(?:单独?|只)[看算问].{0,9}算了|(?:别|不)(?:单独?|只)[看算问]|(?:先|暂时)?不[看算问][他她](?:的盘)?了?$|'
@@ -260,9 +260,9 @@ _LATER = re.compile(r'(?:过会儿?|待会儿?|晚[点些]|以后|之后|改天|
 _FIXTURE = re.compile(r'收银[台柜]|吧台|前台|柜台|摊位')
 _SHOP = re.compile(r'店[里铺面]|铺子|商铺|门店|展厅|营业厅')
 _PRONOUN = re.compile(r'(?<!其)[他她](?!们|人)|对方|那个人')
-_TERM = re.compile(r'三合|六合|六冲|穿堂煞|门冲|横梁压顶|财位|[年月日时]柱|身[旺衰]|[得失][令地势]|喜用神|' + _CONCEPT.pattern)
+_TERM = re.compile(r'五行缺[金木水火土]|三合|六合|六冲|穿堂煞|门冲|横梁压顶|财位|[年月日时]柱|身[旺衰]|[得失][令地势]|喜用神|' + _CONCEPT.pattern)
 _DISTINCTION = re.compile(r'差在哪|差别|区别|区分|异同|不同|一个意思')
-_EXPLAIN = re.compile(r'怎么讲|何解|(?:啥|什么|的)意思|什么含义|指什么|这个词|解释|怎么理解|想了解|弄明白|什么[是叫]|是什么')
+_EXPLAIN = re.compile(r'怎么讲|何解|(?:啥|什么|的)意思|含义|指什么|指多长|这个词|解释|怎么理解|想了解|弄明白|什么[是叫]|是什么')
 _LINK = re.compile(r'(?:怎么|如何).{0,6}(?:一起看|配|结合|联系|影响|对照|合看)|关系|联系|搭配')
 _NO_EXPLANATION = re.compile(r'(?:别|不要|不用|不必|不想|无需)(?:再|听|给我|任何|你)*(?:解释|讲解|讲概念)')
 _PAPERWORK = re.compile(r'(?:帮我|给我|替我|请)(?:拟|写)(?:一?[条句段封份]|个)|(?:放|列|做|收集|整理|存|录入|写入).{0,10}(?:表格|文档|文件|清单)')
@@ -299,7 +299,8 @@ def _term_target(question, previous):
             continue
         quoted = [q[0][1:-1] for q in advisory_days._QUOTES.finditer(part)]
         terms = [s for s in quoted if re.fullmatch(r'[一-龥]{2,8}', s)
-                 and (_TERM.search(s) or re.search(r'财星|官印|印星|[财官印]生[财官印]', s))]
+                 and (_TERM.search(s) or re.search(r'财星|官印|印星|[财官印]生[财官印]', s)
+                      or (_EXPLAIN.search(plain) and re.search('风水|八字|命理|术语|概念', plain)))]
         terms = terms or _terms(plain)
         if _DISTINCTION.search(plain) and len(calendars := re.findall('[阴阳农公]历', plain)) == 2:
             terms = calendars
@@ -307,7 +308,20 @@ def _term_target(question, previous):
             terms = [definition[1]]
         elif definition := re.search(r'(?:解释|讲讲|解读)(?:一下)?([一-龥]{2,6}?)这个(?:术语|词|概念)', plain):
             terms = [definition[1]]
-        if terms:
+        # Explicit linguistic slots also delimit terms absent from the catalogue.
+        elif not quoted and (definition := re.search(r'(?:风水|命理|八字|四柱|合盘)(?:里|中)的?([一-龥]{2,8})$', plain)):
+            terms = [definition[1]]
+        elif definition := re.search(r'(?:看到|见到|提到|(?:用到|涉及)的)([一-龥]{2,8}?)(?=是什么|$)', plain):
+            terms = [definition[1]]
+        elif definition := re.match(r'([一-龥]{2,8}?)(?=这个(?:说法|术语|词|概念))', plain):
+            terms = [definition[1]]
+        elif _DISTINCTION.search(plain) and '排盘' in question and (
+                contrast := re.fullmatch(r'([一-龥]{2,6})[跟和与]([一-龥]{2,6}?)(?:有啥|有什么|有何|的)?区别', plain)):
+            terms = list(contrast.groups())
+        elif unit := re.search(r'一(?:个)?(时辰|节气|大运)(?:是|指)多长', plain):
+            terms = [unit[1]]
+        if terms and not (target and re.search(r'这[个些].{0,3}(?:词|术语|概念|说法)', plain)
+                          and not any(t + '这个' in plain and not re.search(r'讲|说|解释|解读|分析|请问', t) for t in terms)):
             target = terms
         source = _REPORT.search(plain)
         if not target or (source and not plain[source.end():].startswith('的')):
@@ -334,26 +348,83 @@ def _text_task(question):
     return False
 
 
+# “先不谈这个”撤回前文，点名暂缓的只撤回那一项。
+_PAUSE = re.compile(r'(?:先|暂时|暂且|现在|就)*(?:不|别|不用)(?:再|继续)?(?:管|说|讲|谈|聊|看|提)'
+                    r'(?:这|那|刚才|之前|上一?)(?:个|些|件|一项)?的?(?:话题|事儿?|问题|部分)?了?[吧啦]?')
+_SHELVE = re.compile(r'(?:先|就|暂时|暂且)?(?:放下|搁置|搁一搁|免了|略过|跳过|不讲了?)吧?$')
+_RULE_REASON = re.compile(r'为(?:什么|何)|有什么(?:道理|依据)|依据是什么|出于什么考虑')
+_BASIS = re.compile(r'(?:用|以|按(?:照)?|根据|结合|拿|照)我(?:自己)?(?:之前|以前|上次|当时)?'
+                    r'(?:存|填|保存|登记|录入)?的?(?:档案|个人资料|资料|记录|出生|生辰|(?:[阴阳公农]历)?生日)')
+_DERIVED = re.compile(r'四柱|[年月日时]柱|日主|日元|五行缺(?:不缺)?[金木水火土]')
+
+
+def _derived_target(text):
+    # 资料与所求结果可分处相邻分句，资料也可以后置。
+    clauses = re.split('[，,。；;！？!?]', text.rstrip('，,。；;！？!?'))[-2:]
+    active = '，'.join(clauses)
+    if (_BASIS.search(active) and not subjects._STOP.search(active)
+            and re.search('推|排|算|看|定|找出', active) and (target := _DERIVED.search(active))):
+        return target[0]
+    return ''
+
+
+_PAIR_SOURCE = re.compile(r'(?:按|用|根据|结合|拿|把|从)(?:照)?(?:我俩|他俩|她俩|双方|[两二]个?人)的?(?:命盘|八字|生辰|四柱)'
+                          r'(?:一起|一块|来)?(?:看看?|分析|比较|判断|对照|算算?)')
+
+
+def _rule_topic(question):
+    # 原理问题可能跨逗号，句末排除个人解读时仍保留要解释的内容。
+    for sentence in re.split(r'[。；;！？!?]', question):
+        parts = [part for part in re.split(r'[，,]', sentence) if not _REFUSAL.search(part)]
+        start = next((i for i, part in enumerate(parts) if _RULE_REASON.search(part) or _TERM.search(part)), len(parts))
+        topic = '，'.join(parts[start:])
+        if (_RULE_REASON.search(topic) and _TERM.search(topic)
+                and not re.search(r'我的|本人|我自己|我俩|我们|[他她]的', topic)):
+            return re.sub(r'^(?:只|请|想)*(?:讲讲|搞懂|弄清|知道|了解)?', '', topic)
+    return ''
+
+
 def _focus_question(question):
     """对意图和对象判定使用同一有效请求，保留引号与未取消的子句。"""
+    plain = advisory_days._QUOTES.sub(lambda m: ' ' * len(m[0]), question)
+    # 先做作用域切分，避免已撤回的写作、合盘或风水指令继续支配当前任务。
+    for m in reversed(list(re.finditer(r'[^，,。；;！？!?]+[，,。；;！？!?]+', plain))):
+        clause = m[0].strip('，,。；;！？!? ')
+        tail = question[m.end():].strip()
+        if not tail or _REFUSAL.search(plain[:m.start()]):
+            continue
+        if _PAUSE.fullmatch(clause) or (_NO_PAIR.search(clause) and re.search(r'(?:单独|只|改)[看算问]我', tail)):
+            question = tail
+            break
+        if _SHELVE.search(clause):
+            question = question[:m.start()] + tail
+            break
+        if re.search(r'(?:不用|不必|不要|别|不)(?:再)?(?:改写?|写|翻译|润色)了?$', clause) and _EXPLAIN.search(tail):
+            quotes = [q[0] for q in advisory_days._QUOTES.finditer(question[:m.end()])]
+            if quotes:
+                question = '、'.join(quotes) + '，' + tail
+                break
     plain = advisory_days._QUOTES.sub(lambda m: ' ' * len(m[0]), question)
     if _text_task(question):
         return question
     if not re.search(r'不是不|并非不|没说不', plain):
         clauses = re.finditer(r'[^，,。；;！？!?]+[，,。；;！？!?]*', plain)
         question = ''.join(question[m.start():m.end()] for m in clauses
-                           if not _LATER.search(m[0].rstrip('，,。；;！？!?'))).rstrip('，,；; ')
+                           if not subjects.excluded_person(m[0]) and not subjects.withdrawn_field(m[0].rstrip('，,。；;！？!?'))
+                           and not _LATER.search(m[0].rstrip('，,。；;！？!?'))).rstrip('，,；; ')
         plain = advisory_days._QUOTES.sub(lambda m: ' ' * len(m[0]), question)
     # 转述来源和已完成的事只是背景。若代词仍需上文解释，保留上下文交给共用对象判定。
-    if _REPORT.search(plain) or _BACKGROUND.search(plain):
+    source = _REPORT.search(plain) or subjects._REPORTER.search(plain) or _BACKGROUND.search(plain)
+    if source:
         for boundary in re.finditer(r'[，,。；;！？!?]\s*', plain):
             prefix, tail = plain[:boundary.start()], plain[boundary.end():]
-            if not (_REPORT.search(prefix) or _BACKGROUND.search(prefix)) or _REFUSAL.search(prefix):
+            if boundary.start() < source.end() or _REFUSAL.search(prefix):
                 continue
             if _PRONOUN.search(tail) or _REPORT.search(tail) or _REFUSAL.search(tail):
                 continue
-            if (re.match(r'我想[问看]|请问|帮我|麻烦|(?:今|明|后)年我的|我的|(?:按|用|结合|根据)我(?:自己)?的?', tail)
-                    and (_OWN_READING.search(tail) or (_ASK.search(tail) and _FORTUNE.search(tail)))):
+            if (re.match(r'(?:还是|现在|请|再)*(?:我想[问看]|请问|[给替帮]我|麻烦|(?:今|明|后)年我的|我的|(?:按|用|结合|根据)我(?:自己)?的?)', tail)
+                    and (_OWN_READING.search(tail) or (re.search('看|问|查|算', tail) and subjects._PERSONAL_OUTLOOK.search(tail))
+                         or (_ASK.search(tail) and _FORTUNE.search(tail)))):
                 return question[boundary.end():].strip()
     if not _EXAMPLE.search(plain):
         return question
@@ -372,14 +443,17 @@ def _profile_edit(text):
         return
     # 跨分句只承接刚才录错或存下的字段，不把新出现的另一个字段当作替换值。
     stored = target = None
+    operation = ''
     for clause in re.split(r'[，,。；;！？!?]', text):
         fields = _EDIT_FIELD.findall(re.sub(r'生日(?:宴|礼物|会|聚会|派对|蛋糕|到了?)', '', clause))
-        if re.search(r'不想|不要|不用|(?<!性)别|不必|不(?:再|能|更|修)?改|不更[正新]|没让|算了', clause):
+        if re.search(r'不想|不要|不用|(?<!性)别|不必|不(?:再|能|更|修)?改|不更[正新]|不(?:再)?(?:删|清空)|没让|算了', clause):
             if target and (target in fields or re.match(r'^(?:先|还是)?(?:算了|别改|不要改|不用改|不改)了?$', clause)):
                 target = None
             continue
         if re.search(r'我(?:出)?生在[一-龥]{2,8}$', clause):
             stored = '出生地'
+        if fields and re.search(r'填错|录错|记错|有误|不准', clause):
+            stored = fields[-1]
         if fields and re.search(r'出生(?:时间|时刻)?(?:是|在|为).*(?:点|时|:|：)', clause):
             stored = '出生时间'
         if written := re.search(r'(?:填|写|录入?|存|登记)(?:错|成|为|的是)|有误', clause):
@@ -389,19 +463,25 @@ def _profile_edit(text):
         edit = _EDIT.search(clause)
         if not edit or re.search(r'改[错好过成]了|换成了|已(?:经)?(?:把|将|改|更|修)', clause):
             continue
-        if stored and re.search(r'[这那该](?:一)?(?:项|条|个|处)', clause[:edit.start()]):
-            target = stored
-        elif stored and re.fullmatch(r'(?:劳驾|帮我|请|麻烦|替我|给我|能不能|能|可以|再|把它)*', clause[:edit.start()]):
+        prefix = clause[:edit.start()]
+        if stored and (re.search(r'[这那该]一?(?:项|条|个|处|栏)', prefix)
+                       or re.fullmatch(r'(?:劳驾|帮我|请|麻烦|替我|给我|能不能|能|可以|再|把它)*', prefix)):
             target = stored
         elif fields:
-            before = _EDIT_FIELD.findall(clause[:edit.start()])
-            target = (before or fields)[-1]
-    return target
+            target = (_EDIT_FIELD.findall(prefix) or fields)[-1]
+        else:
+            continue
+        operation = '清除' if edit[0].startswith(('清空', '删')) else '修改'
+    if target:
+        return operation, target
 
 
 def _lookup(text):
     """按请求顺序保留并列字段，忽略档案容器、已排除的字段以及单纯的事件背景。"""
-    if (subjects._ENTERED.match(text) and _FIELD.search(text)
+    if re.search(r'我(?:的)?(?:档案|账号|资料|设置|存的)|照档案', text) and not re.search('分析|解读|影响|预测', text):
+        if re.search(r'列出|念|各是|核对|查|调出', text) and (pillars := re.findall('四柱|[年月日时]柱', text)):
+            return '、'.join(dict.fromkeys(pillars))
+    if ((subjects._ENTERED.match(text) or re.search(r'我(?:的)?(?:档案|账号|资料|设置)', text)) and _FIELD.search(text)
             and re.search(r'(?:勾选?|选|填|记)(?:的|了)?是?[阴阳农公]历还是[阴阳农公]历', text)):
         return '历法'
     if field := subjects.entered_field_question(text):
@@ -468,17 +548,25 @@ def _candidate(q, previous, original, term):
         return 'chat', '用户在最后一句取消了请求'
     if (comfort := _SUPPORT.search(last)) or (comfort := _PRACTICAL.search(last)):
         return 'chat', f'最后请求「{comfort[0]}」指向陪伴或现实帮助'
-    if field := _profile_edit(text):
+    if edit := _profile_edit(text):
+        operation, field = edit
         if memory_events._THIRD.search(text.replace('其他', '')) and subjects.resolve_subject(text, [])[0].kind != 'self':
             return 'chat', '档案修改涉及他人，不处理为本人改档'
-        return 'profile', f'用户请求修改「{field}」，本次演示不写入档案'
+        return 'profile', f'用户请求{operation}「{field}」，本次演示不写入档案'
+    if '原样' in text and (field := _lookup(text)):
+        return 'profile', f'原样核对档案中的「{field}」'
     if not text or light_dialogue.writing_task(text) or re.search(r'怎么回复|转告|台词|原样|(?:只|仅)是?(?:复述|引用|转述)', text):
         return 'chat', '引文或待处理的文字不发起解读'
     if not _OWN_READING.search(text) and not re.search('我的|本人|自己', text):
         if (concept := _TERM.search(text)) and re.search('有(?:什么|啥|何)用|起什么作用|有什么作用|为何需要|为什么需要|用途', text):
             return 'theory', f'解释「{concept[0]}」中相关信息的作用，不代入个人档案'
+    if not _OWN_READING.search(text) and (rule := _rule_topic(text)):
+        return 'theory', f'询问「{rule}」的通用依据，不代入个人档案'
     if term and (not _OWN_READING.search(last) or _REFUSAL.search(last)):
         return 'theory', f'提取到本轮要解释的术语或字义「{term}」'
+    if (re.search(r'排(?:盘|法|八字)|时辰|命盘|八字', text) and re.search('一般|原理|学[习]?排法', text)
+            and re.search(r'怎么|如何|区分|原理|排法', text) and not (_OWN_READING.search(text) or _REPORT.search(text))):
+        return 'theory', '询问通用的排盘方法，不代入个人资料'
     report = None if _DELEGATE.search(text) else _REPORT.search(text)
     if report and not _DEFINITION.search(text[:report.start()]) and not re.search(r'讲讲|解释|为什么|核实|核对', text[:report.start()]):
         tail = re.split(r'[，,。；;！？!?：:]', text[report.end():], maxsplit=1)
@@ -489,6 +577,8 @@ def _candidate(q, previous, original, term):
             if not _REFUSAL.search(request):
                 return 'personal', f'「{report[0]}」后要求核实本人情况'
 
+    if not _REFUSAL.search(text) and (recorded := subjects.entered_field_question(text)):
+        return 'profile', f'回查已保存的「{recorded}」选项'
     if _FIELD.search(text) and (_HOW_TO.search(text) or '填错' in text):
         return 'chat', '询问档案的操作方法'
     request = '，'.join(part for part in parts if not _REFUSAL.search(part) and not _NO_PAIR.search(part))
@@ -498,7 +588,7 @@ def _candidate(q, previous, original, term):
     if (not _NO_PAIR.search(text) and not _SUPPORT.search(text) and not _PRACTICAL.search(text)
             and (_TWO.search(request) or subjects._RELATIVES.search(request) or subjects._PAIR_GROUP.search(request))
             and (_CHART.search(request) or '合盘' in request)
-            and (subjects._JOINT_GOAL.search(request) or subjects._JOINT_CHART.search(request))
+            and (_PAIR_SOURCE.search(request) or subjects._JOINT_GOAL.search(request) or subjects._JOINT_CHART.search(request))
             and not re.search('定义|概念|术语|什么意思|解释|举例|原理', request)):
         return 'pair', '将双方命盘用于分析具体的相处问题'
     term = _CONCEPT.search(request)
@@ -508,11 +598,18 @@ def _candidate(q, previous, original, term):
         return 'chat', '本人解读只出现在示例里，没有另提请求'
     if re.search(r'从(?:现实|实际)角度|只(?:按|看|说|谈)(?:现实|实际)', text):
         return 'chat', '本轮要求按现实条件给出建议'
+    if (re.search('讲究|说法', last) and not feng_shui.spatial_question(last) and not _FIXTURE.search(last)
+            and not _TRADITION.search(re.sub('讲究|说法', '', text))
+            and not re.match(r'^(?:这[样个]?|那[样个]?)?有', last)):
+        return 'chat', '问题未指明空间布局或风水，仅有一般性说法'
     if (feng_shui.spatial_question(text) or _FIXTURE.search(text) or _SHOP.search(text)) and (custom := _TRADITION.search(text) or re.search('气场|纳气|气流聚散', text)):
         if not _OWN_READING.search(last) and not feng_shui.excluded(text) and (_ASK.search(text) or re.search(r'哪[边面方堵侧里]|有何|讲讲|请看|从传统|按风水', text)):
             return 'feng_shui', f'空间描述中问到「{custom[0]}」'
     if _FIELD.search(last) and memory_events._THIRD.search(last) and re.search(r'填[写的]|录入|保存|存的|记录', last):
         return 'chat', '所问资料涉及他人，不回查本人字段'
+    if (not _REFUSAL.search(text) and (derived := _derived_target(request))
+            and not re.search('原样|照读|念出|列出|抄出', request)):
+        return 'personal', f'出生资料是推算「{derived}」的依据，目标是核对排盘结果'
     if not _REFUSAL.search(text) and not _SUPPORT.search(text) and subjects.reading_from_profile(request):
         return 'personal', '档案用作解读依据，用户要了解的是个人情况'
     if (field := _lookup(text)) and not _timing(text):
@@ -530,7 +627,7 @@ def _candidate(q, previous, original, term):
     if two := _TWO.search(request):
         chart = _CHART.search(request)
         relation = _RELATION.search(request)
-        if chart and ((_JOINT.search(request) and re.search(r'看|比较|对照|判断', request)) or relation):
+        if chart and (((_JOINT.search(request) or re.search(r'[我他她]们?俩的(?:生辰|八字|命盘)', request)) and re.search(r'看|比较|对照|判断', request)) or relation):
             return 'pair', '本轮明确将双方的生辰或命盘放在一起解读'
         if not chart and re.match(r'俩?的?[这那][一两几]?[件套双对组]', request[two.end():]):
             return 'chat', '这次比较的是物品，未请求比较两个人'
@@ -603,13 +700,34 @@ def _account_action(action, question, history):
         return action, '', ''
     owner, continuity, _ = subjects.resolve_subject(question, history)
     plain = advisory_days._QUOTES.sub('', question)
+    last = re.split(r'[，,。；;！？!?]', plain.rstrip('，,。；;！？!?'))[-1]
+    # 与个人适配的也可以是职业，先核对当前句是否真的在比较两人。
+    if (owner.kind in ('pair', 'other') and action in ('personal', 'chat') and _OWN_READING.search(last)
+            and not (_REFUSAL.search(plain) or _text_task(question) or _SUPPORT.search(last) or _RELAY_ONLY.search(plain))
+            and not (_TWO.search(plain) or _PRONOUN.search(last) or subjects._REFERENCE.search(last))
+            and re.search(r'对我|适合我|我适(?:不适)?合', last)):
+        return 'personal', '用户只问自己是否适合这件事，按本人解读', ''
+    # 已经在等用户从多人中选定一位时，同一称谓不能充当唯一身份。
+    pending = (len(history) >= 2 and re.search(r'哪[一两]?[个位名]|看谁|选谁|(?:看|说|讲|选).+还是', history[-1]))
+    outlook = (pending and (_FORTUNE.search(history[-2]) or _CHART.search(history[-2]))
+               and _EVENT.search(last) and _FIT.search(last))
+    if (pending and _PRONOUN.search(plain)
+            and not (_REFUSAL.search(plain) or _text_task(question) or _PRACTICAL.search(plain)
+                     or re.search(r'(?:不用|别|不要|不必|不)(?:再)?(?:看|分析|算|用|讲|聊)[他她]', plain)
+                     or _SUPPORT.search(last) and not _CHART.search(last))
+            and (outlook or _FORTUNE.search(plain) or _CHART.search(plain) or (_WHEN.search(plain) and _FIT.search(plain)))):
+        choice = re.match(r'(?:请|先|只|就|那|再)*(?:讲|看|问|说|选|分析|解读)+([^，。；！？,;!?]{2,6}?)吧?[，。；！？,;!?]', plain)
+        if (choice and choice[1] in history[-2] and _PRONOUN.search(plain[choice.end():])
+                and not (_PRONOUN.search(choice[1]) or subjects._INDEFINITE.search(choice[1]))):
+            topic = re.split(r'[，。；！？,;!?]', plain[choice.end():])[0].lstrip('他她')
+            return ('personal', f'从上一轮用户提到的人中明确选定{choice[1]}，不使用本人档案',
+                    f'这次问的是{choice[1]}{topic}。先确认{choice[1]}的出生资料，不代入你的生辰。')
+        if not (owner.person and owner.person in plain and owner.person not in subjects._PRONOUN):
+            return 'clarify', '上一轮等待选定人选，代词尚不能区分多人', ''
     timed_choice = (history and _PRONOUN.search(plain) and _WHEN.search(plain) and _ASK.search(plain)
                     and re.search(r'适合|合适|宜不宜|该不该', plain))
-    selection = (timed_choice and len(history) >= 2 and re.search(r'哪[一两]?[个位]|选谁', history[-1])
-                 and (owner.kind == 'none' or (owner.person not in plain and re.search(r'两[个位名]|俩', history[-2]))))
-    unclear = continuity == 'clarify' or owner.person == '代问对象' or selection
+    unclear = continuity == 'clarify' or owner.person == '代问对象'
     # 前句拒用本人的盘，后句明确代问时，仍需确认本轮代词所指。
-    last = re.split(r'[，,。；;！？!?]', plain.rstrip('，,。；;！？!?'))[-1]
     if _PRONOUN.search(last) and _FORTUNE.search(last) and not _REPORT.search(plain):
         plain = last
     if (owner.kind in ('other', 'self') and re.search(r'(?:不看|别看|不用|不要).{0,6}合盘', plain)
@@ -645,9 +763,9 @@ def _account_action(action, question, history):
         return action, '', ''
     if action == 'chat' and not blocked and not routing._PRACTICAL.search(plain):
         fortune = _FORTUNE.search(plain) or subjects._PERSONAL_OUTLOOK.search(plain)
-        if owner.kind == 'self' and _OWN_READING.search(plain):
+        if owner.kind == 'self' and (_OWN_READING.search(plain) or (subjects._OUTLOOK_NOUN.search(plain) and _READ_ONE.search(plain))):
             return 'personal', '本轮明示使用本人的命盘，已按实际提问对象核对', ''
-        if owner.kind == 'self' and fortune and (subjects._EVALUATE.search(plain) or re.search('看|查|算|问', last)):
+        if owner.kind == 'self' and fortune and (subjects._EVALUATE.search(plain) or re.search('看|查|算|问|想听|继续说', last)):
             return 'personal', '问题明确指向本人的运势变化', ''
         if history and (subjects.adds_person(plain) or subjects.timing_question(plain)) and _chart_anchor(history):
             if owner.kind == 'pair' and subjects.adds_person(plain):
@@ -675,7 +793,7 @@ def _account_action(action, question, history):
             topic = subjects._OUTLOOK_NOUN.search(last)
         chart = _CHART.search(plain) or re.search('命里|命中|运程', plain)
         follow = continuity == 'continue' and _FORTUNE.search(owner.topic) and _WHEN.search(plain)
-        if (topic or chart or follow) and (_READ_ONE.search(plain) or subjects._EVALUATE.search(plain)) and action != 'profile':
+        if (topic or chart or follow or outlook) and (_READ_ONE.search(plain) or subjects._EVALUATE.search(plain)) and action != 'profile':
             periods = _WHEN.findall(plain[:topic.start()] if topic else plain)
             goal = topic[0] if topic else owner.topic
             if not goal or goal in ('命里', '命中'):
@@ -720,15 +838,29 @@ def run(case, version):
         if response:
             return dict(actual=dict(action=action), output=response, trace=trace)
         output = _OUTPUT[action]
-        if action == 'profile' and (field := _profile_edit(question)):
-            output = f'先核对档案归属和「{field}」的新值，其他资料保持原样。本次不读写档案。'
+        if action == 'profile' and (edit := _profile_edit(question)):
+            operation, field = edit
+            if operation == '清除':
+                output = f'你要清除档案中的「{field}」。先核对档案归属和清除范围，本次未删除任何资料。'
+            else:
+                output = f'先核对档案归属和「{field}」的新值，其他资料保持原样。本次不读写档案。'
         elif action == 'profile' and (field := _lookup(question)):
             output = f'只核对档案中的「{field}」，不做命盘解读。'
+        elif (action == 'personal' and '时柱' in question
+              and re.search(r'(?:不知[道晓]|不确定|没记住|记不清|不记得|缺少).{0,6}(?:出生时[刻间]|时辰)|'
+                            r'(?:出生时[刻间]|时辰).{0,4}(?:不详|不清楚|不确定|未知|忘了)', question)):
+            output = '推算时柱需要出生时间。先确认能否补充大致的出生时段，无法确认时保留时柱未知。'
+        elif action == 'personal' and (derived := _derived_target(question)):
+            output = f'先核对本人登记的出生资料，再据此推算{derived}。缺少必要信息时先补充，不直接给出推算结果。'
+        elif action == 'theory' and not term and (topic := _rule_topic(question)):
+            output = f'解释「{topic}」的依据，不代入个人资料。'
         elif action == 'theory' and term:
             goal = '区别' if _DISTINCTION.search(question) else '含义'
             if _LINK.search(question) and '和' in term:
                 goal = '关系'
             example = '用虚构例子' if re.search(r'虚构|假想|假设', question) else ''
+            if re.search('指多长|是多长', question):
+                goal = '时长'
             output = f'{example}解释「{term}」的{goal}，不代入个人命盘。'
         elif action == 'clarify' and _PRONOUN.search(question):
             output = '这次想问的是哪一位？确认前先不查盘。'
@@ -741,7 +873,7 @@ def run(case, version):
         elif action == 'personal' and history and _PROSPECT.search(question) and (topic := _FORTUNE.search(history[-2])):
             period = _WHEN.search(question)
             output = f'接着看本人的{topic[0]}，结合刚才说的打算，讨论{period[0] if period else "接下来"}的发展机会。'
-        elif action == 'personal' and changed and (topics := list(_FORTUNE.finditer(question))):
+        elif action == 'personal' and changed and (topics := list(_FORTUNE.finditer(question)) or list(subjects._OUTLOOK_NOUN.finditer(question))):
             topic = topics[-1]
             periods = _WHEN.findall(question[:topic.start()])
             output = f'这次只看本人{periods[-1] if periods else ""}的{topic[0]}。'

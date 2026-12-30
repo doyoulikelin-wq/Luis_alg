@@ -9,6 +9,119 @@ import shape_context
 
 
 class ToolWindows(unittest.TestCase):
+    def test_civil_month_with_and_without_explicit_anchor(self):
+        for q, expected in (
+                ('查我本自然月的财运。', 'this_month'),
+                ('这一个自然月不看，只查我下一个自然月的事业运。', 'next_month'),
+                ('查我未来一个自然月的财运。', 'none'),
+                ('查我弟弟下个自然月的工作运。', 'none')):
+            with self.subTest(q=q):
+                self.assertEqual(tools.run(dict(question=q), 1)['actual']['window'], expected)
+
+    def test_calendar_edges_keep_their_anchor_until_replaced(self):
+        for question, window in (
+                ('今天试岗，帮我按生辰说说我这一天运气好吗？', 'today'),
+                ('本月已经快完了，查我下月初到下月底的工作运。', 'next_month'),
+                ('本月已经快完了，查我下月初到下下月底的工作运。', 'none'),
+                ('今天和明天都有安排，按生辰看那一天的运势。', 'none'),
+                ('本月快结束了，只看从月初到月末我的财运。', 'this_month'),
+                ('下个月快到了，从月初至月底我的财运怎么样？', 'next_month'),
+                ('今年还剩两天了，从年初到年末我的财运怎么样？', 'this_year'),
+                ('这个月快过完了，下个月从月初到月底我的财运怎么样？', 'next_month'),
+                ('这个月快过完了，帮我从今天到月底看看我的财运。', 'none'),
+                ('本月工作结束了，只看下月月底的财运。', 'none')):
+            with self.subTest(question=question):
+                self.assertEqual(tools.run(dict(question=question), 1)['actual']['window'], window)
+
+
+    def test_operative_period_wins_over_background_or_excluded_year(self):
+        for question, window in (
+                ('项目排在明天，先查我今天全天的签约运吧。', 'today'),
+                ('发布会定在今天，先查我明天一整天的试镜运吧。', 'tomorrow'),
+                ('别铺开一整年的，按我的盘看下一年一月份的财运。', 'next_month'),
+                ('查我今天一整天的铁路货运吧。', 'none'),
+                ('明天我要出门，先查我妹妹今天的求职运吧。', 'none')):
+            with self.subTest(question=question):
+                self.assertEqual(tools.run(dict(question=question), 1)['actual']['window'], window)
+
+
+    def test_range_keeps_both_endpoints_separate_from_birth_and_background(self):
+        for question, start, end in (
+                ('我是2000年12月30日出生，按我的八字查2027年一月一日到一月三十一日的工作运。',
+                 '2027-01-01', '2027-02-01'),
+                ('按我的命盘看从2028年2月1日至2月29日的工作运势。', '2028-02-01', '2028-03-01'),
+                ('按我的命盘查2027年1月1日至2027年12月31日的财运。', '2027-01-01', '2028-01-01'),
+                ('明年最后一天有比赛，按我的盘看明年整年的比赛运。', '2027-01-01', '2028-01-01'),
+                ('查我二〇二七整个公历年的财运。', '2027-01-01', '2028-01-01'),
+                ('查一下下个月的财运。', '2027-01-01', '2027-02-01'),
+                ('查我下下个月的财运。', '2027-02-01', '2027-03-01')):
+            with self.subTest(question=question):
+                result = tools.run(dict(question=question), 1)
+                evidence = result['evidence']
+                self.assertEqual(evidence['starts_at'], start + 'T00:00:00+08:00')
+                self.assertEqual(evidence['until_exclusive'], end + 'T00:00:00+08:00')
+                self.assertTrue(evidence['continuous'])
+                self.assertNotIn('请求查流日', result['trace'][0]['detail'])
+
+    def test_switch_from_text_task_must_be_explicit_and_personal(self):
+        from unittest.mock import patch
+
+        quoted = '「按我的盘看明年的事业运」'
+        switch = '，不用改写了，直接帮我算。'
+        result = tools.run(dict(question=quoted + switch), 1)
+        self.assertEqual(result['actual']['window'], 'next_year')
+        with patch.object(tools, '_profile') as load:
+            for question in (quoted + '，不用改写了。', quoted + '，请翻译成法语。',
+                             '姐姐发来' + quoted + switch, '「查我弟明年的事业运」' + switch,
+                             '「不要查明年我的事业运」' + switch, quoted + switch + '别用我的资料。',
+                             '按我的命盘查从2027年2月2日到2月28日的工作运势。'):
+                with self.subTest(question=question):
+                    self.assertEqual(tools.run(dict(question=question), 1)['evidence']['tool'], 'none')
+            load.assert_not_called()
+
+    def test_explicit_lookup_binds_activity_and_operative_date(self):
+        for question, start in (
+                ('查我下个月的社交运，想提前做打算。', '2027-01-01'),
+                ('复盘我今年全年的求学运，看看整体。', '2026-01-01'),
+                ('来年一月准备开张，请看我2027年一月的生意运。', '2027-01-01'),
+                ('去年我很忙，给我看今年全年的运势。', '2026-01-01'),
+                ('我的生日就在今天，想看看生日当天的财运。', '2026-12-30'),
+                ('请看盘解答这个问题：「我明天的工作运如何？」', '2026-12-31'),
+                ('查我二〇二七年一月的工作运，不对，是二月。', '2027-02-01'),
+                ('查我明年的财运，别查今年一月。', '2027-01-01')):
+            with self.subTest(question=question):
+                evidence = tools.run(dict(question=question), 1)['evidence']
+                self.assertTrue(evidence['starts_at'].startswith(start))
+                self.assertTrue(evidence['continuous'])
+
+    def test_exclusions_or_foreign_quotes_stop_before_chart_lookup(self):
+        from unittest.mock import patch
+
+        with patch.object(tools, '_profile') as load:
+            for question in ('查我明年的财运，别查2027年。', '查我明年整年的运势，排除二月。',
+                             '查我明年的财运，不对，改成他今年的。', '查我这个月的创业运，别动我的档案。',
+                             '请看盘解读这段话：「明天我侄女运气如何？」', '同事托我问，请看盘回答这句话：「我明天运气好吗？」',
+                             '请看盘回答这句话：「明天我上台发言，不要查盘，运气好吗？」',
+                             '我想看这个月的跨境货运。', '查我明年的体育运动。'):
+                with self.subTest(question=question):
+                    self.assertEqual(tools.run(dict(question=question), 1)['evidence']['tool'], 'none')
+            load.assert_not_called()
+
+    def test_numbered_birthday_requires_consistent_age_and_endpoint(self):
+        from unittest.mock import patch
+
+        question = '我今天满26岁，从此刻到二十七岁生日前，我的工作运怎么样？'
+        self.assertEqual(tools.run(dict(question=question), 1)['actual']['window'], 'next_12_months')
+        with patch.object(tools, '_profile') as load:
+            conflict = tools.run(dict(question='我今天满二十八了，查我明年的事业运。'), 1)
+            self.assertIn('出生年月日', conflict['output'])
+            self.assertEqual(conflict['evidence']['tool'], 'none')
+            quoted = tools.run(dict(question='请看盘回答这个问题：「我今天满三十岁，明年我的运势如何？」'), 1)
+            self.assertIn('出生年月日', quoted['output'])
+            longer = tools.run(dict(question=question.replace('二十七', '二十九')), 1)
+            self.assertEqual(longer['evidence']['tool'], 'none')
+            load.assert_not_called()
+
     def test_year_scope_is_normalized_before_calendar_selection(self):
         for question, window in (
                 ('别光看下个月，我想看二零二七整年的财运。', 'next_year'),

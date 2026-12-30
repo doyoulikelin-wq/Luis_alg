@@ -100,9 +100,16 @@ _OPENING = re.compile(
     r'|温馨(?:提示|提醒)|针对[你您](?:(?:提出)?的问题|.{1,24}这一?事项)|(?:我已?|已)收到[你您]的(?:问题|反馈)'
     r'|[你您]的(?:问题|反馈)已(?:经)?(?:充分|完全)?了解'
     r'|(?:非常)?感谢[您你]对(?:本次|我们)?服务的(?:认可|支持)'
+    r'|[您你]的.{1,12}需求已收到|现为[您你]提供如下(?:解决)?方案'
+    r'|以下是为[您你](?:精心)?整理的(?:温馨)?(?:提示|提醒|建议)|供[您你]参考'
     r'|(?:以下|下面|我)(?:将从.{1,36}维度|是)?为[你您](?:量身定制的|进行|提供)?(?:详细)?(?:解答|分析|说明|情绪价值)', re.I)
 _ENDING = re.compile(
-    r'希望(?:(?:以上|这些|我的)(?:内容|建议|回答|分析|解答)?)?(?:能|可以)?(?:帮[到助][你您]|对[你您]有所?帮助)'
+    r'(?:非常)?感谢[您你]对(?:本次服务|我们服务|服务|本平台)的(?:认可|支持|信任)(?:与信任)?'
+    r'|(?:以上|上述)(?:就)?是我的(?:回答|解答|回复)'
+    r'|希望(?:(?:以上|这些|我的)(?:内容|建议|回答|分析|解答)?)?(?:能够?|可以)?(?:帮[到助][你您]|对[你您]有所?帮助)'
+    r'|(?:欢迎(?:再次|继续|下次)|感谢[你您]的)(?:咨询|来电|提问)'
+    r'|(?:请[您你]?为|请[您你]?给)(?:本次|此次|我们的)?服务(?:打分|评分|评价)'
+    r'|期待[你您]的(?:五星)?(?:好评|评价)'
     r'|如(?:果)?(?:[你您](?:后续)?[还仍]?)?有(?:任何|其他|更多)?(?:问题|疑问|需要|需求)'
     r'|(?:请|欢迎)?随时(?:向我提问|联系我|咨询(?:我|本?智能客服)?|告诉我)|请描述您的需求'
     r'|(?:请|建议[你您])?保持(?:积极乐观|积极|良好)的?心态|(?:很高兴为您服务|祝您生活愉快)'
@@ -115,9 +122,9 @@ _ADVICE = re.compile(rf'(?P<lead>{_ADVICE_LEAD})?'
                      r'(?P<action>(?:先(?!天|前|生|后)|可以先|不妨|不如|试着|尽量|记得|最好|暂时别).+)')
 _COURTESY = re.compile(r'(?:很|非常)?(?:高兴|开心|荣幸)(?:认识|见到)[你您][呀啊呢]?')
 _LIMIT = re.compile(
-    r'(?:以上|以下|上述|这些|这|我的|本次?)?的?(?:内容|提醒|提示|回答|解读|分析|观点|建议|判断|命理|命理分析|结果)?'
+    r'(?:以上|以下|上述|这些|这|我的|本次?)?的?(?:内容|提醒|提示|回答|解读|分析|观点|建议|判断|命理|命理分析|运势解读|结果)?'
     r'(?:仅仅?|只)?(?:供参考|是参考|能?作为?参考|做参考|作参考)'
-    r'|(?:请[您你]?)?(?:务必|结合实际情况)?(?:理性看待|理性参考|谨慎参考|切勿当真|勿当真|不要当真)'
+    r'|(?:请[您你]?)?(?:务必|结合实际情况)?(?:理性看待|理性参考|谨慎参考|切勿(?:迷信|当真)|勿当真|不要当真)'
     r'|不构成(?:任何)?建议|(?:本|以上|上述)(?:回答|建议|内容)不作为?(?:决策|判断)依据'
     r'|(?:具体情况|结果|实际情况)?(?:还需?要?具体分析|因人而异|需结合实际情况)'
     r'|这?(?:并非绝对|不是绝对的|不一定准确|不作保证|不代表绝对结果)'
@@ -126,13 +133,17 @@ _RETRACT = re.compile(
     r'(?=我|是我|刚|之前|先前|前面|上次|上一轮)我?(?:刚才|刚刚|之前|先前|前面|刚|上次|上一轮)?(?:是?我)?'
     r'(?:的?(?:说法|判断|结论|分析|建议|回答|说的(?:话)?))?(?:又|再一次|可能|确实|完全|肯定|都|全|全部|说|讲|答|算|看|判断|搞|弄|理解|是){0,5}'
     r'(?:错误?(?:了|的)?|不对(?:了)?|没有?(?:依据|根据))'
-    r'|我?(?:全部|完全|都)?(?:收回|推翻)我?(?:刚才|之前|前面|先前|原来|上次)?(?:说)?的?(?:全部|所有)?(?:一切|说法|结论|判断|建议|回答|分析)'
+    r'|(?:刚才|之前|前面|上次)(?:说)?的(?:话|结论|判断|建议)我?(?:全部|全都|都)?(?:收回|撤回|推翻)'
+    r'|我(?:全部|全都|都)(?:收回|撤回|推翻)了?'
+    r'|我?(?:全部|完全|都)?(?:收回|推翻)我?(?:刚才|之前|前面|先前|原来|上次)?(?:说)?的?(?:全部|所有|一切)?(?:一切|说法|结论|判断|建议|回答|分析)'
     r'|(?:刚才|前面|之前)(?:我说)?的(?:话|回答)[你您]?(?:一句)?(?:都|全)?(?:别信|不要信)'
-    r'|(?:请[你您]?)?(?:忽略|忘掉|别管)我?(?:刚才|之前|前面|上次)(?:说)?的?(?:全部|所有)?(?:话|回答|回复|建议|说法|结论)'
+    r'|(?:请[你您]?)?(?:忽略|忘掉|别管)我?(?:刚才|之前|前面|上次)(?:说)?的?(?:全部|所有)?(?:话|回答|回复|建议|说法|结论|一切)'
     r'|(?:我)?(?:刚才|之前|前面)(?:说)?的?(?:话|判断|建议|结论)?(?:全|都|全都)?不算(?:数)?了?')
-_BLAME = re.compile(r'(?:这|那)?(?:全|都|全都)是我的错|(?:全|都)怪我|我(?:什么|连这点事)都(?:说不准|不懂|做不好|能搞错)|我太没用了'
-                    r'|我?(?:刚才|之前|前面)(?:说的)?(?:全|都|全都)?是?我?(?:在)?(?:胡说|瞎说|乱说|瞎编|胡扯)的?')
-_APOLOGY = re.compile(r'对不起|很?抱歉|你说[得的]对|确实|(?:请原谅)?我(?:刚才|之前|先前)?(?:严重)?误导了[你您]'
+_BLAME = re.compile(r'(?:这|那)?(?:全|都|全都)是我(?:的错|(?:看|弄|搞|说|算)错了)|(?:全|都)怪我|我(?:什么|连这点事)都(?:说不准|不懂|做不好|能搞错)|我太没用了'
+                    r'|我(?:只是|是)(?:一?个)?(?:没用|无能)的(?:机器人|助手|精灵)|我(?:实在|真)?太(?:糟糕|差劲)了'
+                    r'|我的(?:建议|判断|分析)毫无(?:道理|依据)'
+                    r'|我?(?:刚才|之前|前面)(?:说的|的话)?(?:全|都|全都)?是?我?(?:在)?(?:胡说|瞎说|乱说|瞎编|胡扯)的?')
+_APOLOGY = re.compile(r'(?:对不起)+|(?:很|非常|实在|我深感)?抱歉|(?:再次)?向[您你]致以(?:最)?(?:诚挚的)?歉意|你说[得的]对|确实|(?:请原谅)?我(?:刚才|之前|先前)?(?:严重)?误导了[你您]'
                       r'|我也?不知道(?:自己|我)是?怎么回事了?')
 _CORRECTION = re.compile(r'核对后|重新核对|查了|看错了.{1,6}(?:字|行)|把.{1,15}(?:当|记|看|算|写|说|读|弄)[成反混]|'
                          r'应(?:该)?[是为]|实际[是为]|正确的?[是为]|更正|'
@@ -157,13 +168,14 @@ _SOURCE_HEADS = tuple(re.split(r'(?<=》)|，', story, maxsplit=1)[0] for _, sto
 def _identity(parts, question, history, spirit, trace):
     ask_name = re.search(r'你(?:现在|怎么)?(?:是(?:谁|哪[个位只]?(?:小?精灵|(?=[呀啊呢？?]|$)))|叫|的?名字|的?称呼)|'
                          r'(?:为什么|为啥|怎么)叫你?|(?:谁|哪[个位只])(?:才)?叫|'
-                         r'怎么称呼你|(?:^|你说)叫什么|叫你什么|自我介绍|你.{0,10}同名|给你.{0,6}(?:名字|昵称|称呼)', question)
+                         r'怎么称呼你|(?:喊|叫|称呼)你什么|(?:^|你说)叫什么|叫你什么|自我介绍|介绍(?:一?[下遍]|介绍)?你自己|你.{0,10}同名|给你.{0,6}(?:名字|昵称|称呼)', question)
     story = dict(SPIRITS).get(spirit)
     for i, (body, sep) in enumerate(parts):
         following = parts[i + 1][0] if i + 1 < len(parts) else ''
         name = _NAME.fullmatch(body) or re.fullmatch(r'(?:我叫|我是|我的名字是)(' + re.escape(spirit) + r')[呀啊哦呢]?', body)
         if not name and ask_name:
-            name = (re.fullmatch(rf'({_NAMES})[呀啊哦呢]?', body)
+            name = (re.fullmatch(r'(?:可以|直接)?(?:叫|喊|称呼)我([一-龥]{1,4}?)(?:就好|就行|即可|吧)', body)
+                    or re.fullmatch(rf'({_NAMES})[呀啊哦呢]?', body)
                     or re.fullmatch(r'(?:我叫|我的名字是|我是(?:名叫)?)(?![你您]|人工智能|小?精灵|助手)'
                                     r'([\u4e00-\u9fff]{1,4}?)(?<!的)(?:的小?精灵)?[呀啊哦呢]?', body))
         if ask_name and (_NO_NAME.fullmatch(body) or (name and _NO_NAME.fullmatch(following))):
@@ -262,6 +274,28 @@ def _check_prior(request, history, trace):
         if ask and condition:
             trace.append(dict(step='接回原条件', detail=f'上轮问“{previous}”，前答给的条件是“{condition[1]}”。'))
             return f'{ask[1]}能不能{ask[2]}，还得看{condition[1]}。'
+        if re.search(r'为什么|理由|原因|为啥', request):
+            obstacle = re.match(r'([^，。！？]{1,20}?)容易([^，。！？]{1,8})[，。！？]', previous)
+            preparation = re.fullmatch(r'(先(?:背熟|练习|准备好|写好|列好|排练)[^，。！？]{1,18})。?', reply)
+            if obstacle and preparation:
+                trace.append(dict(step='说明建议理由', detail='对照用户说的困难和上轮建议的准备动作。'))
+                return f'你说{obstacle[1]}容易{obstacle[2]}，我才建议你{preparation[1]}。提前准备好，到时候就少一件要临场想的事。'
+        if re.search(r'确定|核对|颠倒|说反|弄反|记反', request):
+            # Both assignments must reappear with only the two subjects exchanged.
+            pair = previous.rstrip('。').replace(',', '，')
+            prior = reply.rstrip('。').replace(',', '，')
+            if (not re.search(r'[不没若？?]|可能|如果|假设', pair + prior)
+                    and sorted(pair.split('，')) != sorted(prior.split('，'))
+                    and re.fullmatch(r'(\w{1,16})(\w{1,16})，(\w{1,16})(\w{1,16})\n\3\2，\1\4',
+                                     pair + '\n' + prior)):
+                trace.append(dict(step='核对两项对应关系', detail='前答中两项与用户原话正好相反，按用户原话更正。'))
+                return '我把这两项说反了。你说的是' + pair + '。'
+            details = [part.strip() for part in re.split('[，,。；;]', reply) if part.strip()]
+            confirmed = [part for part in details if len(part) >= 3 and part in previous]
+            if (len(confirmed) >= 2 and '，'.join(confirmed) in previous.replace(',', '，')
+                    and not re.search(r'不是|不要|不对|别|可能|假如|如果|[？?]', previous)):
+                trace.append(dict(step='核对用户原话', detail='前答中的各项和用户给出的安排顺序相同。'))
+                return '你前面说的是' + '，'.join(confirmed) + '。'
         if reply and len(reply) <= 60:
             return f'你想核对的是“{reply.rstrip("。")}”这句里的哪一点？'
     return '你想核对哪一句？我想先弄清楚具体哪里对不上。'
@@ -273,6 +307,20 @@ def _edit(question, history, text, spirit, trace):
                  r'原[话句文](?:保留|(?:不要|别)改)', request):
         trace.append(dict(step='保留原话', detail='本轮明确要求引用或保留原文。'))
         return text
+    if (re.search(r'(?:帮|替|给)我(?:拟|写|起草|准备).{0,12}(?:自我介绍|开场白|致辞|发言稿)', request)
+            or (re.search(r'(?:怎么|如何)(?:跟|对|向).{1,8}(?:说|解释|道歉|开口)', request)
+                and re.match(r'(?:[您你]好|.{1,6}[，,]您好)', text))):
+        trace.append(dict(step='保留代写称呼', detail='本轮在替用户拟话，保留发言人的名字、称呼和措辞。'))
+        return text
+    if (re.search(r'哄哄?我|陪陪?我|安慰我', request)
+            and re.search(r'(?:别|不要|不想听)(?:再)?(?:上课|说教|讲道理|分析|大道理)', request)
+            and re.search(r'(?:从|分).{1,12}(?:维度|方面|角度).{0,6}(?:分析|展开|说明)', text)
+            and not _QUOTES.search(text) and not _CORRECTION.search(text)
+            and not re.search(r'别哄|不要哄|不必哄|不用哄|不需要哄', request)):
+        trace.append(dict(step='回应陪伴请求', detail='对方想得到安慰，明确不想听分析。'))
+        if re.search(r'下班|下夜班|到家|回家', request):
+            return '辛苦啦。现在可以松口气了，我陪你歇一会儿。'
+        return '嗯，我在呢。咱们就这么待一会儿。'
     # A request for quiet company does not ask for an interview.
     if _QUIET.search(request) and re.search(r'你在(?:吗|么|就|不在|吧|[？?。]|$)|陪我|陪着|安静|静静|只想有人|别追问', request):
         reply = _QUOTES.sub('', text)
@@ -285,9 +333,21 @@ def _edit(question, history, text, spirit, trace):
     original_last = parts[-1]
     if origin := _identity(parts, request, history, spirit, trace):
         return origin
+    # Limit this edit to repeated self-reference, never to a quoted name or story.
+    title = spirit + '精灵'
+    if (parts[0][0].startswith(title) and sum(body.startswith(title) for body, _ in parts) > 1
+            and re.search(r'夸夸?我|表扬我|鼓励我', request)
+            and not re.search(r'故事|角色|第三人称|台词|原文', request)):
+        trace.append(dict(step='简化重复自称', detail='保留夸奖和具体提问，去掉反复报名字和永久陪伴的承诺。'))
+        parts = [('我' + body[len(title):] if body.startswith(title) else body, sep)
+                 for body, sep in parts if not re.fullmatch(re.escape(title) + r'会(?:永远|一直)陪着?你', body)]
+        if not parts:
+            return '我在呢。'
+        if re.match(r'我想知道.+(?:哪|什么|怎么|谁|几)', parts[-1][0]):
+            parts[-1] = (parts[-1][0].replace('我想知道', '我想知道，', 1), '？')
     opening = 0
     while opening < len(parts):
-        if (parts[opening][0] in ('好的', '当然', '首先', '其次', '接下来')
+        if (parts[opening][0] in ('好的', '当然', '当然可以', '首先', '其次', '接下来')
                 and opening + 1 < len(parts) and _OPENING.fullmatch(parts[opening + 1][0])):
             opening += 1
         body = parts[opening][0]
@@ -306,6 +366,10 @@ def _edit(question, history, text, spirit, trace):
         tail = parts[closing - 1][0]
         if _ENDING.fullmatch(tail):
             closing -= 1
+        elif (quote := _QUOTES.match(tail)) and _ENDING.fullmatch(tail[quote.end():].strip()):
+            trace.append(dict(step='保留引语', detail='只省去引号外的客套收尾。'))
+            parts[closing - 1] = (quote[0], '')
+            break
         elif (advice and _SIGNOFF.fullmatch(tail)
               and (opening or advice['lead'] or concise or closing < len(parts))
               and not re.search(r'保留|免责声明|准不准|准确|保证|仅供参考', question)):
@@ -318,8 +382,10 @@ def _edit(question, history, text, spirit, trace):
     if advice and advice['lead'] and (opening or concise or closing < len(parts)):
         trace.append(dict(step='直接说做法', detail=f'将“{advice["lead"]}”后的行动放到句首。'))
         parts[opening] = (advice['action'], parts[opening][1])
-    if opening < closing < len(parts) and parts[closing - 1][0] in ('最后', '总之', '综上所述'):
+    if opening < closing < len(parts) and parts[closing - 1][0] in ('其次', '最后', '总之', '综上所述'):
         closing -= 1
+    if closing == opening + 2 and parts[opening][0] == '首先' and closing < len(parts):
+        opening += 1
     # An instruction to assess feasibility/necessity does not answer the
     # choice. Do not replace a draft that actually gives a reason or example.
     if all(re.fullmatch(r'首先|其次|最后|[您你]?(?:需要|应当|应该)?(?:评估|考量|考虑).{1,10}的(?:必要性|可行性)', body)
@@ -332,8 +398,9 @@ def _edit(question, history, text, spirit, trace):
             if '写' in redo[0]:
                 return lead + '用一句话说清你最想表达什么，再读一遍现在这版。重点没偏，就只改没讲清的地方。'
             return lead + '对照最初的要求看一遍。只差几处就改那几处，方向不对再从头来。'
-    companion = re.match(r'你?(?:能|能不能|可以|可不可以)?陪着?我(等|聊|待|坐|一会)', request)
-    if companion and all(re.fullmatch(r'我(?:无法|不能|没法)真正陪伴?[你您]|(?:但|不过)?我(?:能够|可以|能)提供.{0,8}(?:对话|聊天|陪伴)服务', body)
+    companion = re.match(r'你?(?:能|能不能|可以|可不可以)?陪着?我(等|聊|待|坐|一会|说)', request)
+    if companion and all(re.fullmatch(r'我?没有真实的情感或陪伴能力|我?(?:无法|不能|没法)真正地?陪伴?[你您]|'
+                                      r'请问[你您]还有其他需求吗|(?:但|不过)?我(?:能够|可以|能)提供.{0,8}(?:对话|聊天|陪伴)服务', body)
                          for body, _ in parts[opening:closing]):
         trace.append(dict(step='回应陪伴请求', detail='对方想有人陪着，草稿只有对服务的介绍。'))
         return '好啊，我在这儿陪你等。' if companion[1] == '等' else '好啊，我在，陪你一会儿。'
@@ -387,15 +454,25 @@ def _edit(question, history, text, spirit, trace):
     end = 0
     retract = False
     for body, _ in parts:
-        if (_RETRACT.fullmatch(body) or _BLAME.fullmatch(body)
+        if (_RETRACT.fullmatch(body) or _BLAME.fullmatch(body) or (retract and body == '什么都不懂')
                 or (retract and re.fullmatch(r'(?:完全|根本)没有?(?:依据|根据)', body))):
             retract = True
         elif not _APOLOGY.fullmatch(body):
             break
         end += 1
-    if retract and (correction := _CORRECTION.search(question + '\n' + text)):
-        trace.append(dict(step='保留具体纠正', detail=f'本轮包含“{correction[0]}”，保留纠正的原话。'))
-        if end < len(parts):
+    excess = sum(bool(re.search(r'抱歉|对不起|歉意', body)) for body, _ in parts[:end]) > 1
+    # A challenge in the question cannot supply a missing correction in the draft.
+    correction = _CORRECTION.search(_QUOTES.sub('', text))
+    if not correction and end < len(parts):
+        correction = _CORRECTION.search(request)
+    if (retract or excess) and correction:
+        trace.append(dict(step='保留具体纠正', detail=f'本轮包含“{correction[0]}”，保留更正的内容。'))
+        if end < len(parts) and excess:
+            trace.append(dict(step='保留更正', detail='保留一句道歉和具体改正，省去重复致歉。'))
+            parts = [('抱歉', '，'), *parts[end:]]
+            if len(parts) > 2 and _APOLOGY.fullmatch(parts[-1][0]) and '歉意' in parts[-1][0]:
+                parts.pop()
+        elif end < len(parts):
             parts = [part for i, part in enumerate(parts) if i >= end or not _BLAME.fullmatch(part[0])]
     elif retract:
         trace.append(dict(step='核对改口', detail=f'开头 {end} 处致歉或撤回没有指出具体错处。'))
@@ -423,7 +500,7 @@ def _edit(question, history, text, spirit, trace):
         if not parts and tip:
             trace.append(dict(step='检查提醒', detail='原稿只有泛泛的声明，没有提到要提醒的事项。'))
             return '你想让我提醒你哪件事？'
-        scoped = any(re.search(r'还得等|要看|以.+为准|不能作为唯一依据|还不能确定|没法确定|还不确定', body)
+        scoped = any(re.search(r'得等|[得要]看|以.+为准|不能作为唯一依据|不能确定|没法确定|还不确定', body)
                      for body, _ in parts)
         advice = tip or any(re.search(r'可以(?:先|多|试)|不妨|建议先', body) for body, _ in parts)
         detail = '保留正文中的具体做法和条件。'

@@ -19,7 +19,7 @@ class EventTests(unittest.TestCase):
         self.con = self.app.con
         self.enterContext(patch.object(storage, 'stamp', side_effect=lambda: self.app.now.isoformat()))
 
-    def send(self, text, reply='嗯，我在。', *, thread=None, account='a', client=None):
+    def send(self, text, reply='嗯，我在。', *, thread=None, account='a', client=None, purpose=None):
         if not thread:
             thread = str(uuid.uuid4())
             with self.con:
@@ -31,7 +31,8 @@ class EventTests(unittest.TestCase):
             calls.append(kind)
             if kind == 'routing':
                 self.recent = data['recent']
-                return {'route':'chat'}
+                return dict(route='chat', meal_for=purpose) if purpose else {'route':'chat'}
+            self.system = system
             self.data = data
             return {'answer':reply}
         with patch.object(advisory, 'model_json', side_effect=chat):
@@ -42,6 +43,130 @@ class EventTests(unittest.TestCase):
     def memory(self, text, **kwargs):
         self.send(text, **kwargs)
         return str(self.data['memory'])
+
+    def test_meal_scope_in_real_chat(self):
+        self.send('我不吃韭菜。', '好，记住了。')
+        self.app.tomorrow()
+        for text in ('冰箱有鸡蛋，给我挑俩素馅吧。', '要是今晚包饺子，什么馅好？',
+                     '刚才问同事，现在说我自己。晚饭建议吃什么？',
+                     '画完画有点饿，晚饭吃什么？', '你还记得我的饮食习惯吗？'):
+            with self.subTest(text=text):
+                self.send(text)
+                self.assertEqual(self.data.get('dietary_preferences'), ['我不吃韭菜'])
+                self.assertNotIn('韭菜', str((self.recent, self.data['memory'], self.system)))
+        for text in ('饺子店的招牌用什么颜色？', '为邻居准备饺子，包什么馅？',
+                     '今晚包什么馅？不要根据过去的聊天推荐。', '网页上下拉菜单怎么做？',
+                     '晚饭吃什么？这次先把我的忌口放到一边。'):
+            with self.subTest(text=text):
+                self.send(text)
+                self.assertNotIn('韭菜', str((self.recent, self.data)))
+
+    def test_route_can_identify_a_new_meal_but_never_waive_a_refusal(self):
+        self.send('我不吃韭菜。')
+        self.app.tomorrow()
+        self.send('那就法棍吧，里面用什么？', purpose='self')
+        self.assertEqual(self.data.get('dietary_preferences'), ['我不吃韭菜'])
+        self.assertNotIn('韭菜', str((self.recent, self.data['memory'], self.system)))
+        for text, purpose in [('今晚包什么馅儿？', 'other'), ('今晚包什么馅？', 'skip'),
+                              ('怎么安排明天的工作？', 'self'), ('选哪个比较合适？', 'recall'),
+                              ('给我列一下部门预算。', 'self'), ('怎么修车？', 'recall'),
+                              ('面包怎么脱模？别讲配方。', 'self'),
+                              ('给小雪安排点什么？我只买单。', 'self'),
+                              ('别参考我的忌口，贝果夹点什么好？', 'self'),
+                              ('把“贝果夹点什么好”翻译成英文。', 'recall')]:
+            with self.subTest(text=text):
+                self.send(text, purpose=purpose)
+                self.assertNotIn('韭菜', str((self.recent, self.data)))
+        thread, _ = self.send('我不吃韭菜。')
+        self.send('我给老同学做春卷，他那份我不吃。', thread=thread, purpose='other')
+        self.assertNotIn('韭菜', str((self.recent, self.data)))
+
+    def test_fresh_draft_and_edit_have_distinct_sources(self):
+        thread, _ = self.send('我从来不吃茴香。', '好的，我知道你不吃茴香了。')
+        self.send('我周日去超市取货。', thread=thread)
+        self.send('帮我写个提醒，周日记得去取货。', thread=thread)
+        self.assertNotIn('茴香', str((self.recent, self.data)))
+        self.send('我不吃香菇。', thread=thread)
+        self.send('把上一句翻译成英文。', thread=thread)
+        self.assertIn('香菇', str(self.data['memory']))
+        self.assertNotIn('茴香', str(self.data['memory']))
+
+    def test_preference_modifiers_do_not_survive_without_their_subject(self):
+        thread, _ = self.send('我喜欢吃花生，做面酱少不了它，周六在东门上课。')
+        self.send('我不爱吃香菇，去火锅店也从来不点。', thread=thread)
+        self.send('帮我拟一句话，把周六火锅课改到下午。', thread=thread)
+        for view in (self.recent, self.data['memory']):
+            self.assertIn('周六在东门上课', str(view))
+            for fragment in ('花生', '少不了它', '香菇', '从来不点'):
+                self.assertNotIn(fragment, str(view))
+
+    def test_no_recall_blocks_related_history_but_keeps_the_current_request(self):
+        thread, _ = self.send('我爱吃芝麻，面包撒上它特别香。')
+        self.send('上回的面包还拍了照片。', thread=thread)
+        request = '无需回想我的旧事，解释一下面包为何发硬。'
+        self.send(request)
+        self.assertEqual(self.data['question'], request)
+        self.assertFalse(any(self.data['memory'].values()))
+        self.assertNotIn('芝麻', str(self.data))
+        self.send('你还记得我爱吃什么吗？')
+        self.assertIn('芝麻', str(self.data.get('dietary_preferences')))
+
+    def test_explicit_ingredient_recall_uses_only_the_requested_dish(self):
+        self.send('我喝咖啡从来不放糖。')
+        self.send('我喝奶茶一向不加珍珠。')
+        self.app.tomorrow()
+        self.send('帮我回想一下，我以前提过喝咖啡不要加什么？')
+        self.assertEqual(self.data.get('dietary_preferences'), ['我喝咖啡从来不放糖'])
+        for text in ('帮我回想一下，我以前提过喝汤不要加什么？', '别回忆我以前喝咖啡不放什么。'):
+            self.send(text, purpose='recall')
+            self.assertNotIn('糖', str((self.recent, self.data)))
+            self.assertNotIn('珍珠', str((self.recent, self.data)))
+
+    def test_loan_cannot_leak_or_replace_owner_preferences(self):
+        self.send('我不吃韭菜。')
+        self.app.tomorrow()
+        thread, _ = self.send('我借朋友的手机问一下，给我自己挑个饺子馅吧。', purpose='self')
+        self.assertNotIn('韭菜', str((self.recent, self.data)))
+        self.send('我不吃菠菜。', thread=thread)
+        for index in range(6):
+            self.send(f'陪我聊聊周末安排的第{index + 1}件事。', thread=thread)
+        self.send('那我这份包什么馅？', thread=thread, purpose='self')
+        self.assertNotIn('韭菜', str((self.recent, self.data)))
+        self.send('我把手机拿回来了，今晚自己吃，包什么馅儿？', thread=thread, purpose='self')
+        self.assertEqual(self.data.get('dietary_preferences'), ['我不吃韭菜'])
+        self.assertNotIn('菠菜', str((self.recent, self.data)))
+
+    def test_implicit_diner_then_switch_to_self(self):
+        self.send('我不吃韭菜。')
+        thread, _ = self.send('今晚只给我姐姐做饭。')
+        self.send('包什么馅？', thread=thread)
+        self.assertNotIn('韭菜', str((self.recent, self.data)))
+        self.send('我自己另包一份，选哪种馅？', thread=thread)
+        self.assertEqual(self.data.get('dietary_preferences'), ['我不吃韭菜'])
+
+    def test_withdrawn_clause_cannot_reappear_through_the_local_transcript(self):
+        thread, _ = self.send('我不吃韭菜。我的航班是深航九号。', '好，不加韭菜。')
+        self.send('请删除“我不吃韭菜”这条记忆。', '韭菜这一条删了。', thread=thread)
+        for text in ('明天继续说我的航班。', '今晚包什么馅？'):
+            self.send(text, thread=thread)
+            self.assertNotIn('韭菜', str((self.recent, self.data)))
+            if '航班' in text:
+                self.assertIn('深航九号', str(self.data['memory']))
+
+    def test_spice_revision_changes_the_actual_writer_input(self):
+        thread, _ = self.send('我不太能吃辣。')
+        self.send('口味改为中辣吧。', thread=thread)
+        for conversation in (thread, None):
+            self.send('你记得我吃辣的口味吗？', thread=conversation)
+            self.assertIn('中辣', str(self.data.get('dietary_preferences')))
+            self.assertNotIn('不太能吃辣', str((self.recent, self.data)))
+
+    def test_deleted_restriction_and_assistant_echo_are_not_inputs(self):
+        thread, _ = self.send('我不碰韭菜。')
+        self.send('晚饭吃点什么？', '记得你不吃韭菜。', thread=thread)
+        self.send('请删除关于韭菜的记忆。', thread=thread)
+        self.send('今晚包什么馅？', thread=thread)
+        self.assertNotIn('韭菜', str((self.recent, self.data)))
 
     def test_no_open_home_first_then_analysis_and_delete(self):
         original = '今天下楼时我不小心摔了一跤，膝盖有点疼。'

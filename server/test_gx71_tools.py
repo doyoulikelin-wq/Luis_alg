@@ -37,6 +37,18 @@ class ScheduleTurns(unittest.TestCase):
         self.number += 1
         return self.app.send(text, key=str(self.number))['message']
 
+    def test_proxy_keeps_their_own_details_across_my_profile_lookup(self):
+        self.ask('我妹妹是1998年出生的。')
+        self.route = dict(route='profile', fields=['date'])
+        result = self.ask('我哪天出生的？')
+        self.assertIn('2000年', result['content'])
+        self.route = dict(route='chat', chart_request='other')
+        self.ask('回到我妹妹，看看她今年的运势。')
+        for view in (self.routed[-1]['recent'], self.writers[-1]['memory']):
+            self.assertIn('1998年', str(view))
+            self.assertNotIn('2000年', str(view))
+        self.assertNotIn('saved_profile', self.writers[-1])
+
     def test_chat_and_theory_between_verified_lookups(self):
         first = self.ask('请按我的生辰排一下大运表')
         self.assertIn('2011-08-16', first['detail'])
@@ -311,6 +323,16 @@ class ScheduleTurns(unittest.TestCase):
             self.assertIn('0至100周岁', self.ask(text)['detail'])
         self.assertIn('2至10周岁', self.ask('给我列两岁到十岁的大运')['detail'])
         self.assertFalse(self.ask('给我列三十多岁的大运表').get('detail'))
+        self.assertFalse(self.ask('给我列三十几岁的大运表').get('detail'))
+
+    def test_age_columns_do_not_require_an_interval(self):
+        self.propose_schedule()
+        for text in ('帮我列完整大运表，标明几岁起运。', '我从多少周岁开始走大运？请按各步列一张表。',
+                     '按我的生辰列大运表，注明每步的起止周岁。', '给我列大运表，标明周岁。',
+                     '我的大运表请用实岁，不按虚岁。'):
+            with self.subTest(text=text):
+                self.assertIn('0至100周岁', self.ask(text).get('detail') or '')
+        self.assertIn('20至40周岁', self.ask('把我二十岁到四十岁的大运列成表，加上起止周岁。').get('detail') or '')
 
     def test_future_schedule_keeps_both_periods_of_the_current_age(self):
         from datetime import datetime

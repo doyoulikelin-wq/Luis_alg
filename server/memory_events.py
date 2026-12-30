@@ -1,8 +1,10 @@
 """Keep unsolicited callbacks separate from deliberate recall in the App."""
 from datetime import date, datetime, timedelta
 import re
+from collections import defaultdict
 
 import advisory_routing
+import dietary_preferences as diet
 import feng_shui
 import impression_insight as insight
 import impression_questions as questions
@@ -72,7 +74,7 @@ _REFUSAL = re.compile(
 
 def _split_refusal(text):
     """Separate a speaker's own veto from independent requests on either side."""
-    if not _STOP.search(text):
+    if not (_STOP.search(text) or diet._NO_RECALL.search(text)):
         return '', text
     # Mask quotations before finding boundaries; offsets still index the
     # unmodified original. A later drafting task cannot cancel a prior veto.
@@ -82,7 +84,7 @@ def _split_refusal(text):
     for part in re.finditer(r'[^，,。！？!?；;\n]+[，,。！？!?；;\n]*', masked):
         original = text[part.start():part.end()]
         scope = masked[start:part.end()].strip()
-        if (not _REFUSAL.search(part[0]) or questions._OTHER.search(scope)
+        if (not (_REFUSAL.search(part[0]) or diet._NO_RECALL.search(part[0])) or questions._OTHER.search(scope)
                 or feng_shui.TRANSLATION.search(scope) or _DRAFT_REPLY.search(scope)
                 or re.search(r'代写|翻成|改写|润色|帮我写|假设|台词|扮演|转述|(?:提醒|嘱咐|叮嘱|叫|让)我(?:以后)?别', scope)):
             kept.append(original)
@@ -214,6 +216,87 @@ def candidate(history, day):
         break
 
 
+# Match a film choice without broadening recall for unrelated events.
+_FILM_TASK = re.compile(
+    r'(?:推荐|挑|选|看(?:什么|哪部|啥))[^，。！？?]{0,10}(?:电影|影片|片单|部片子?)(?=给我|好|吧|吗|呢|看看|[，,。！？!?；;\s]|$)'
+    r'|(?:电影|影片|选片|片单).{0,10}?(?:推荐|挑|选)(?:给我)?(?:[一二两几三四五\d]部|一下|吗|呢|吧|[。！？!?]|$)')
+_GENRE = r'(?:(?:恐怖|惊悚|悬疑|动作|爱情|科幻|喜剧|剧情|战争|动画|纪录|犯罪|冒险|奇幻|家庭|文艺)(?:片|电影)|喜剧|悲剧)'
+_FILM_PREFERENCE = re.compile(
+    r'我(?:最近|今晚|今天|这次|平时|一直|现在|已经|其实|一向|最|很|更|比较|特别)*'
+    r'(?=不|从不|只|喜欢|爱|偏爱|讨厌|想)(?:不太?|从不|不再|只)?(?:喜欢|爱|偏爱|讨厌|想)?看(?:轻松|搞笑|温暖|治愈)?的?' + _GENRE + r'了?'
+    r'(?:[，,](?:也|还)?(?:不|只|别|不要|也不)(?:想|爱)?看' + _GENRE + r')?')
+_FILM_REVOKE = re.compile(r'删除|删掉|忘掉|清除|记错|不是我|我没(?:有)?说|作废|(?:别|不要|不用|不许)(?:再)?(?:存|保存|记|用|参考|按)')
+_FILM_MENTION = re.compile(r'观影|电影|看片|片单|' + _GENRE)
+
+
+def _film_source(con, account, hidden, since):
+    # Stream completed user turns, including standing translation instructions.
+    rows = con.execute('''
+        SELECT u.id,u.conversation,u.content,a.answer_mode,u.created_at
+        FROM conversations c JOIN messages u ON u.conversation=c.id AND u.role='user'
+        JOIN messages r ON r.conversation=c.id AND r.client_id=u.client_id AND r.role='assistant'
+        JOIN answer_modes a ON a.answer=r.id
+        WHERE c.account=? AND NOT EXISTS(SELECT 1 FROM chat_images i WHERE i.user_message=u.id)
+        ORDER BY u.rowid''', (account,))
+    latest = None
+    last_thread = None
+    speakers = defaultdict(advisory_routing.SpeakerState)
+    for uid, thread, text, mode, created in rows:
+        from_owner = speakers[thread].observe(text)
+        follows = last_thread == thread
+        if follows:
+            last_thread = None
+        if mode != 'renli' or not from_owner:
+            continue
+        if follows and re.fullmatch(r'(?:请|帮我)?(?:删除|删掉|忘掉|清除)(?:上|这)一?条(?:记忆|偏好)?[吧。！!]*', text):
+            latest = None
+        if not _FILM_MENTION.search(text):
+            continue
+        if feng_shui.TRANSLATION.search(text) or light_dialogue.writing_task(text):
+            continue
+        if re.search(r'(?:这次|本次|本轮|这回).{0,5}(?:不用|别|不要)', text):
+            continue
+        if _FILM_REVOKE.search(questions._QUOTE.sub('', text)) and not _other(text):
+            latest = None
+            continue
+        if _other(text) or questions._TASK.search(text) or questions._QUOTE.search(text) or questions._QUESTION.search(text):
+            continue
+        for match in _FILM_PREFERENCE.finditer(text):
+            if match.start() and text[match.start()-1] not in '，,。；;！!\n ':
+                continue
+            if match.end() < len(text) and text[match.end()] not in '，,。；;！!\n ':
+                continue
+            if created < since and re.search(r'最近|今晚|今天|这次|想看', match[0]):
+                continue
+            latest = None if uid in hidden or refuses(text) else (uid, match[0])
+            last_thread = thread if latest else None
+    return latest
+
+
+# After removing a preference, do not leave its pronoun or an implied
+# object behind. A new sentence or an independent clause ends the link.
+_FOOD_TAIL = re.compile(r'(?<!其)它|[这那](?:个|种|样)(?:味|馅|食材|东西)|'
+                        rf'(?:{diet._HABIT}|也|总会|还会)(?:不[点选买加放要]|避开|挑出来|这样)[了的啊呢]*[，,。！？!?；;\n]*$')
+
+
+def _independent_facts(text, medical_recall):
+    omitted = set(diet.order_terms(text))
+    kept = []
+    dependent = False
+    for part in re.split(r'(?<=[，,。！？!?；;\n])', text):
+        if diet._MEDICINE.search(part):
+            dependent = False
+            if not medical_recall:
+                continue
+        elif diet.dietary_turn(part) or dependent and _FOOD_TAIL.search(part):
+            dependent = part.endswith(('，', ','))
+            continue
+        dependent = False
+        if part.strip(' ，,。！？!?；;\n') not in omitted and not diet.suppress_history(part):
+            kept.append(part)
+    return ''.join(kept).strip().rstrip('，,')
+
+
 class Recall:
     """One App turn. Expanded search terms can find evidence but never grant permission."""
     def __init__(self, con, account, thread, question, now, zone, *, translating=False):
@@ -235,25 +318,129 @@ class Recall:
         self.recall = self.ordinary and bool(_MEMORY.search(question))
         self.casual = self.ordinary and bool(_CASUAL.fullmatch(question))
         self.reset = self.casual or advisory_routing.GREETING.fullmatch(question) or _CUT.search(question)
+        self.diet = None
+        self.dietary_preferences = []
+        self.needs_meal_intent = False
+        self.clear_diet = not translating and diet.clears_diet(question)
+        if not translating and diet.meal_request(question):
+            planning = re.search(r'帮我写.{0,5}(?:清单|菜谱|食谱|菜单)', question)
+            # Declining unsolicited callbacks still permits an explicit question.
+            direct = self.recall and diet.proactive_only(self.rejected) and diet.meal_request(self.request)
+            allowed = (self.ordinary or planning) and (not self.veto or direct)
+            self.diet = diet.DietaryMemory(self.request if direct else question, bool(allowed))
         self.hidden = set()
+        self.edits = {}
+        self.medical_recall = bool(diet._MEDICINE.search(question))
         self.used = {}
         for row in con.execute("""SELECT user_message,text,edited_at,welcomed,confirmed,source
                                   FROM impression_notes WHERE account=?""", (account,)):
             if not row['text'] or row['edited_at'] or row['confirmed'] and not insight.is_generated(row['text']):
                 self.hidden.add(row['user_message'])
+                if self.diet and row['confirmed'] and row['text']:
+                    self.edits[row['user_message']] = row['text']
             if row['welcomed'] and row['text']:
                 self.used[row['user_message']] = row['text'] if row['edited_at'] else row['source']
         self.used.update((row[0],row[1]) for row in con.execute("""
             SELECT s.source,m.content FROM memory_mentions s JOIN messages m ON s.source=m.id
             JOIN conversations c ON m.conversation=c.id WHERE c.account=?""", (account,)))
+        self.film_task = not self.diet and bool(_FILM_TASK.search(question))
+        self.film_source = None
+        if (self.film_task and self.ordinary and not (self.veto or self.other or _THIRD.search(question))
+                and not (_FILM_REVOKE.search(question) or re.search(
+                    r'别|不要|不用|不按|不参考|[替给为帮](?!我|自己)|[和跟]我|客户|客人|票价|影评|写|分析|翻译|解释|如何|怎么', question))
+                and not _FILM_PREFERENCE.search(question)):
+            self.film_source = _film_source(con, account, self.hidden, self.since)
+
         if self.casual and not self.veto:
             proposed = candidate(impressions._history(con, account, self.offset), self.today.isoformat())
             if proposed and proposed['id'] not in self.hidden and impressions.may_ask(con, account, proposed):
                 self.offer = proposed
 
+    def meal_context(self, rows, clean):
+        # Only recent requests can fill in an omitted task, never an
+        # assistant suggestion or terms added by the search model.
+        if self.diet or not self.ordinary or self.veto or self.reset or self.film_task:
+            return self.diet
+        recent = []
+        for row in reversed(rows):
+            if row['conversation'] != self.thread or row['role'] != 'user':
+                continue
+            if row['created_at'] < self.since or row['id'] in self.hidden or row['photo']:
+                break
+            text = clean(row)
+            if _CUT.search(text) or diet.suppress_history(text):
+                break
+            recent.append(text)
+            if len(recent) == 6:
+                break
+        if recent and diet.meal_followup(self.question, recent[::-1]):
+            self.diet = diet.DietaryMemory(self.question, True)
+        elif diet.possible_meal(self.question):
+            # An implicit choice needs both a food topic and a positive
+            # reading of the user's intent from the router.
+            self.diet = diet.DietaryMemory(self.question, True)
+            self.needs_meal_intent = True
+        return self.diet
+
+    def meal_topic(self):
+        """Choosing food and using a personal preference are different decisions."""
+        return bool(self.diet or diet._PREFERENCE.search(self.question)
+                    or any(diet._food_topic(part) for part in re.split(r'[，,。；;！？!?\n]', self.question)))
+
+    def meal_preferences(self, chart_subject, purpose=None):
+        # Classification can only narrow this turn's local projection.
+        if purpose in ('other', 'skip') or self.needs_meal_intent and purpose not in ('self', 'recall'):
+            return []
+        # A routing hint about somebody else's chart may describe the
+        # background. Only override it with an explicit first-person diner.
+        if not self.diet or (chart_subject == 'other' and self.diet.diner != 'self'):
+            return []
+        return self.dietary_preferences
+
+    def scan_diet(self, rows, clean):
+        # Consume owner statements before lexical top-k truncation. Expanded
+        # queries reuse the completed projection for this turn.
+        if not self.diet.allowed or self.diet.done:
+            return
+        prior_diner = None
+        prior_text = ''
+        speakers = defaultdict(advisory_routing.SpeakerState)
+        remaining = 0
+        for row in rows:
+            if row['role'] != 'user':
+                continue
+            text = self.edits.get(row['id'], '') if row['id'] in self.hidden or row['photo'] else clean(row)
+            thread = row['conversation']
+            if not speakers[thread].observe(text):
+                if row['conversation'] == self.thread:
+                    prior_diner, prior_text = None, ''
+                continue
+            current = row['conversation'] == self.thread and row['created_at'] >= self.since
+            if current:
+                prior_text = '' if _CUT.search(text) or diet.suppress_history(text) else text
+            if current and not self.diet.diner:
+                # An acknowledgement or a list of ingredients does not change
+                # the diner. Keep the same scope as the six-turn local window.
+                remaining -= 1
+                if _CUT.search(text) or remaining <= 0:
+                    prior_diner = None
+                if diet._MEAL_CONTEXT.search(text) and (who := diet.diner(text)):
+                    prior_diner, remaining = who, 6
+            self.diet.observe(row['conversation'], text)
+        if _CUT.search(self.question):
+            prior_diner = None
+            prior_text = ''
+        if prior_diner == 'other':
+            self.diet.allowed = False
+        else:
+            self.dietary_preferences = self.diet.preferences(prior_text)
+        self.diet.done = True
+
     def select(self, rows, expanded, clean):
         if self.translating:
-            return [r for r in rows if r['conversation'] == self.thread]
+            rows = [r for r in rows if r['conversation'] == self.thread]
+            if not any(r['role'] == 'user' and diet.suppress_history(clean(r)) for r in rows):
+                return rows
         if self.veto and not (self.rejected and _REVISION.search(self.request)):
             return []
         # Keep user and answer together, never granting recall on the strength
@@ -270,12 +457,44 @@ class Recall:
         follow = _CONTINUE.search(self.question) or advisory_routing.continues_topic(self.question)
         allowed = set()
         projected = {}
+        # A control message can itself quote the old preference. Suppress
+        # its paired answer and any previous echo before local continuity.
+        # A portion of food (他那份) is not a request to edit earlier text.
+        # Drafting a new message is not an edit of the whole conversation.
+        # Only a request targeting the last exchange may keep that original.
+        editing = (_REVISION.search(re.sub(r'[这那]份', '', self.question))
+                   or re.search(r'改成.{0,6}(?:语|文)|刚才.{0,5}说的|原文|原话', self.question))
+        edit_target = local[-1] if editing and local else None
+        controls = {r['id'] for r in rows if r['role'] == 'user' and diet.suppress_history(clean(r))}
+        revoked = {r['conversation']: r['id'] for r in rows if r['id'] in controls}
+        before_control = set(revoked)
+        orders = diet.current_order((r for k in local[-6:] if k in active for r in turns[k]
+                                     if r['created_at'] >= self.since and r['id'] not in self.hidden),
+                                    clean, controls, self.question, self.diet)
         for key, pair in turns.items():
+            if key[0] in before_control and any(r['id'] == revoked[key[0]] for r in pair):
+                before_control.remove(key[0])
             # Declining a callback does not abandon an unrelated draft. A
             # simultaneous edit can only use the latest local exchange.
             if self.veto and (not local or key != local[-1] or key not in active):
                 continue
             user = next((r for r in pair if r['role'] == 'user'), None)
+            if self.film_task:
+                if user and self.film_source and user['id'] == self.film_source[0]:
+                    projected[user['id']] = dict(user, content=self.film_source[1])
+                    for row in pair:
+                        if row['role'] == 'assistant':
+                            projected[row['id']] = None
+                    allowed.add(key)
+                    continue
+                if any(_FILM_MENTION.search(clean(r)) for r in pair):
+                    # Keep local requests and discussions, but never revive an old
+                    # preference or a recommendation echoing one from another turn.
+                    if key not in active or not user or _FILM_PREFERENCE.search(clean(user)):
+                        continue
+                    for row in pair:
+                        if row['role'] == 'assistant' and re.search(_GENRE, clean(row)):
+                            projected[row['id']] = None
             if not user:
                 if key in active and not self.veto:
                     allowed.add(key)
@@ -299,6 +518,32 @@ class Recall:
                     if row['role'] == 'assistant' and callback(rejected, clean(row)):
                         projected[row['id']] = None
             recent = user['created_at'] >= self.since and user['id'] not in self.used
+            if self.diet or self.clear_diet or controls:
+                for row in pair:
+                    if row['role'] == 'assistant' and diet.dietary_turn(clean(row)):
+                        projected[row['id']] = None
+            # Current drafts may quote an ingredient. Do not expose a stable
+            # food preference to an unrelated task just because it is recent.
+            food = diet.dietary_turn(text)
+            order = orders.get(user['id'], [])
+            if (order or user['id'] in controls or food and key != edit_target
+                    or (food or diet._MEDICINE.search(text)) and (self.diet or self.clear_diet or controls or key not in active)):
+                if self.diet or order:
+                    limits = []
+                    if (self.diet and self.diet.allowed and key in active and recent
+                            and key[0] not in before_control and user['id'] not in controls):
+                        limits = [diet.current_limit(text)]
+                    selected = [item for item in order + limits if item]
+                    text = text if order and '，'.join(order) == text.rstrip('。') else '，'.join(selected)
+                else:
+                    text = _independent_facts(text, self.medical_recall)
+                if not text:
+                    continue
+                projected[user['id']] = dict(user, content=text)
+                # An assistant can echo omitted facts without using a preference verb.
+                for row in pair:
+                    if row['role'] == 'assistant':
+                        projected[row['id']] = None
             if self.veto:
                 if (recent and (light_dialogue.writing_task(text) or _DRAFT_REPLY.search(text)
                                 or related(self.request,text))
@@ -318,6 +563,8 @@ class Recall:
             if key in active and (recent or follow or not self.ordinary):
                 allowed.add(key)
                 continue
+            if self.diet:
+                continue  # Only the projected constraints may leave their source thread.
             if self.reset or self.fresh or not self.ordinary or _other(text) != self.other:
                 continue
             if ((self.recall and not _topics(self.question)) or related(self.question, text)
@@ -330,8 +577,22 @@ class Recall:
     def preferences(self, con, account, state):
         if self.veto or self.other:
             return {'answers':[]}
+        if self.film_task and state.get('impression') and _FILM_MENTION.search(state['impression']['source']):
+            state.pop('impression')
         if note := state.get('impression'):
             source = note['source']
+            if self.clear_diet and diet.dietary_turn(source):
+                state.pop("impression")
+                return state
+            if self.diet:
+                # Explicitly confirmed edits may be quoted on request, but
+                # only the clauses that survived later corrections and vetoes.
+                edited = [clause for clause in self.dietary_preferences if clause in source]
+                if self.recall and edited and note.get('source_kind') == 'user_edit':
+                    state['impression'] = dict(note, text='，'.join(edited))
+                else:
+                    state.pop('impression')
+                return state
             requested = not self.fresh and (self.recall or related(self.question, source))
             if requested:
                 return state

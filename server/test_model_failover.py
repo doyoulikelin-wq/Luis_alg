@@ -326,6 +326,9 @@ class AppTakeoverTests(unittest.TestCase):
         first, retry, writer = [c[2] for c in self.calls]
         self.assertEqual(first['messages'][1], retry['messages'][1])
         self.assertEqual(retry['response_format']['type'], 'json_schema')
+        # A repaired classification can still say that somebody else is eating.
+        fields = retry['response_format']['json_schema']['schema']['properties']
+        self.assertIn('other', fields['meal_for']['enum'])
         self.assertNotIn('tools', retry)
         self.assertNotIn('模型在分类时直接写了答复', str([retry,writer]))
         usage = self.usage()

@@ -68,6 +68,17 @@ class ReadingDecisions(unittest.TestCase):
                 self.prior['gap'] += 1
         return modes[-1], result
 
+    def test_asking_how_to_verify_a_reading_is_not_a_new_task(self):
+        self.turn('帮我看看今日的工作运。', tool('new', 'day'))
+        for q in ('你上面是怎么判断的？', '刚才的结论怎么验证？', '那我具体该怎么做？'):
+            with self.subTest(q=q):
+                self.assertEqual(self.turn(q, tool('verify', 'day'), live=False)[0], 'tianji')
+                self.assertIn('prior_reading', self.routing)
+                self.assertIn('chart_reading', self.writer)
+        self.assertEqual(self.turn('这个保温杯怎么修？', tool('verify', 'day'), live=False)[0], 'renli')
+        self.assertNotIn('reading_tools', self.routing)
+        self.assertNotIn('saved_profile', self.writer)
+
     def test_health_update_and_request_for_a_reading_are_separate(self):
         self.assertEqual(self.turn('感冒有两天了', tool('new'))[0], 'renli')
         self.history[-1]['content'] = '我在听。'

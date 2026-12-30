@@ -53,7 +53,10 @@ def memory(con, account, thread, question, current_id, *, recall=None, on_visibl
     if total <= 48000:
         rows = con.execute(owned + ' ORDER BY m.rowid', (account, current_id))
         if recall is not None:
-            rows = visible(list(rows))
+            rows = list(rows)
+            if recall.meal_context(rows, clean):
+                recall.scan_diet(rows, clean)
+            rows = visible(rows)
         return {'archive': [{'role': r['role'], 'content': clean(r), 'at': r['created_at'],
                              'thread': r['conversation'], 'is_current': r['conversation']==thread}
                             for r in rows]}
@@ -64,7 +67,16 @@ def memory(con, account, thread, question, current_id, *, recall=None, on_visibl
     best = []
     # Stream the entire archive. Only the best matching turns are kept in memory,
     # so account age does not increase per-request memory usage.
-    for row in con.execute(owned, (account, current_id)):
+    if recall is not None and (diet := recall.meal_context(recent, clean)):
+        # For meals, lexical neighbours cannot establish ownership or consent.
+        # Scan only user turns in order and keep local continuity separately.
+        if diet.allowed and not diet.done:
+            recall.scan_diet(con.execute(owned + " AND m.role='user' ORDER BY m.rowid",
+                                         (account, current_id)), clean)
+        rows = ()
+    else:
+        rows = con.execute(owned, (account, current_id))
+    for row in rows:
         if row['id'] in skip:
             continue
         overlap = query & grams(row['content'])
@@ -85,6 +97,11 @@ def memory(con, account, thread, question, current_id, *, recall=None, on_visibl
                 selected[neighbor['seq']] = neighbor
     for row in con.execute(owned + ' AND m.conversation<>? ORDER BY m.rowid DESC LIMIT 6',
                            (account, current_id, thread)):
+        selected[row['seq']] = row
+
+    if recall and recall.film_source and recall.film_source[0] not in skip:
+        # This exact owner statement can have zero lexical overlap with the request.
+        row = con.execute(owned + ' AND m.id=?', (account, current_id, recall.film_source[0])).fetchone()
         selected[row['seq']] = row
 
     def excerpt(row, limit):

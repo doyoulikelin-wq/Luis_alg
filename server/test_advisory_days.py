@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import advisory
 import advisory_days
+import advisory_context
 import almanac
 import reading_context
 import server
@@ -180,6 +181,89 @@ class RequestedDays(unittest.TestCase):
         self.assertIn('2026-12-20 到 2026-12-22', self.ask('我近几天的运势如何'))
         self.assertIn('2026-12-21 到 2026-12-30', self.ask('我未来十天的运势如何'))
         self.assertIn('2027-01-02', self.ask('12月31日至1月2日的运势'))
+
+    def test_month_boundaries_do_not_add_a_model_suggested_day_or_year(self):
+        for layer, question, label in (
+                ('day', '本月已经快完了，查我下月初到下月底的工作运。', '2027年1月'),
+                ('day', '这个月快完了，从月初到月底我的财运怎么样？', '2026年12月'),
+                ('year', '下个月快到了，从月初至月末我的财运怎么样？', '2027年1月')):
+            with self.subTest(question=question):
+                self.routing = dict(route='personal', chart_request='self', reading_action='new', reading_focus=[layer])
+                state = {}
+                self.ask(question, reading_state=state, on_mode=lambda mode: None, on_reading=lambda **kwargs: None)
+                self.assertEqual(state['current']['verified'], ['month'])
+                self.assertEqual(state['current']['period_target'], label)
+                self.assertEqual(set(self.payloads[-1]['chart_reading']['periods']), {'month'})
+
+    def test_relative_year_matches_calendar_and_actual_period(self):
+        self.routing = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['month'])
+        app = dict(on_mode=lambda mode: None, on_reading=lambda **kwargs: None)
+        for question, key, label in (
+                ('算算我自己下一年一月份出差顺不顺。', '2027-01', '2027年1月'),
+                ('查我上一年十一月的事业运。', '2025-11', '2025年11月'),
+                ('别展开一整年的，按我的盘看二〇二七年一月整月的财运。', '2027-01', '2027年1月')):
+            with self.subTest(question=question):
+                state = {}
+                self.ask(question, reading_state=state, **app)
+                facts = self.payloads[-1]
+                self.assertEqual(set(facts['calendar_now']['civil_months']), {key})
+                self.assertEqual(facts['chart_reading']['periods']['month']['requested_period'], label)
+                self.assertEqual(state['current']['period_target'], label)
+        self.assertEqual(state['current']['verified'], ['month'])
+
+    def test_explicit_day_lookup_excludes_event_date(self):
+        self.routing = dict(route='personal', chart_request='self', reading_focus=['month'])
+        for question, date in (
+                ('今天试岗，帮我按生辰说说我这一天运气好吗？', '2026-12-20'),
+                ('项目排在明天，先查我今天全天的签约运吧。', '2026-12-20'),
+                ('发布会定在今天，先查我明天一整天的试镜运吧。', '2026-12-21'),
+                ('帮我查下一年一月五日的运势。', '2027-01-05'),
+                ('查我上一年十一月二十日的工作运。', '2025-11-20')):
+            with self.subTest(question=question):
+                self.ask(question, on_mode=lambda mode: None, on_reading=lambda **kwargs: None)
+                day = self.payloads[-1]['chart_reading']['periods']['day']
+                self.assertEqual(day['requested_period'], date)
+                self.assertNotIn('windows', day)
+
+    def test_full_periods_preserve_both_dates_and_skip_current_day(self):
+        self.routing = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['day'])
+        app = dict(on_mode=lambda mode: None, on_reading=lambda **kwargs: None)
+        for q, layer, start, end in (
+                ('按我的命盘查2026年12月1日至12月31日的财运。', 'month', '2026-12-01', '2027-01-01'),
+                ('用我的八字看2027年1月1日到1月31日的运势。', 'month', '2027-01-01', '2027-02-01'),
+                ('按我的盘查2028年2月1日至2月29日的财运。', 'month', '2028-02-01', '2028-03-01'),
+                ('按我的命盘查2027年1月1日至2027年12月31日的财运。', 'year', '2027-01-01', '2028-01-01')):
+            with self.subTest(q=q):
+                state = {}
+                self.ask(q, reading_state=state, **app)
+                self.assertEqual(state['current']['verified'], [layer])
+                periods = self.payloads[-1]['chart_reading']['periods']
+                self.assertEqual(set(periods), {layer})
+                segments = periods[layer]['civil_window']['segments']
+                self.assertEqual(segments[0]['starts_at'], start + 'T00:00:00+08:00')
+                self.assertEqual(segments[-1]['until_exclusive'], end + 'T00:00:00+08:00')
+        text = advisory_context.period_text('我2000年12月30日出生，查我从2027年2月2日到2027年2月8日的运势。')
+        self.assertNotIn('2000', advisory_context.period_text('我出生于2000年12月30日运势如何？'))
+        self.assertNotIn('2000', text)
+        self.assertIn('2027年2月2日到2027年2月8日', text)
+
+    def test_daily_detail_and_incomplete_ranges_stay_with_day_reader(self):
+        self.routing = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['month'])
+        app = dict(on_mode=lambda mode: None, on_reading=lambda **kwargs: None)
+        self.assertIn('共排出 31', self.ask('查我2027年1月1日至1月31日每天的财运。', **app))
+        self.assertIn('共排出 28', self.ask('查我2028年2月1日至2月28日的财运。', **app))
+        self.assertIn('请核对', self.ask('查我2027年2月1日至2月29日的财运。', **app))
+        self.assertIn('请核对', self.ask('查我2027年1月1日至12月31日逐日的财运。', **app))
+        self.assertIn('请核对', self.ask('按我的八字查2027年1月1日到12月31日我每天的运气。', **app))
+        self.assertIn('共排出 31', self.ask('查我2027年1月1日至1月31日的财运。'))
+
+    def test_a_polite_verb_does_not_shift_the_following_month(self):
+        self.routing = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['month'])
+        for question, label in (('帮我看一下下个月的事业运。', '2027年1月'), ('查我下下个月的财运。', '2027年2月')):
+            self.ask(question)
+            self.assertEqual(self.payloads[-1]['chart_reading']['periods']['month']['requested_period'], label)
+        self.assertIn('2027-01-30', self.ask('帮我查一下下个月30日的财运。'))
+        self.assertIn('请核对', self.ask('查我下下个月30日的财运。'))
 
     def test_relative_month_and_inclusive_start(self):
         prior = [dict(role='user', content='12月18日的运势')]

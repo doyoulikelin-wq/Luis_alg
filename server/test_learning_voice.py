@@ -200,5 +200,108 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(render('能不能试做一次？', notice + answer), notice + answer)
 
 
+    def test_helping_someone_speak_keeps_their_salutation_and_identity(self):
+        note = '您好，实在抱歉，还得再等一天。'
+        self.assertEqual(render('如何向客户解释延期？', note), note)
+        draft = '我叫知春，是这次活动的主持人。'
+        self.assertEqual(render('请替我写一段自我介绍。', draft), draft)
+        self.assertEqual(render('介绍一下你自己吧。', '我叫知春，是你的小精灵。'),
+                         '我叫小星，是你的小精灵。')
+
+    def test_keep_real_corrections_and_remove_only_excess_apologies(self):
+        actual = '我把周一记成周三了。'
+        self.assertEqual(render('你记反了。', '对不起！我深感抱歉！' + actual), '抱歉，' + actual)
+        self.assertEqual(render('我说的是周一。', '非常抱歉！对不起，我太差劲了。是周一，再次向你致以歉意。'),
+                         '抱歉，是周一。')
+        detail = '比如先问客人几点到。'
+        self.assertEqual(render('能举个例子吗？', '非常抱歉，我刚才完全说错了。' + detail), detail)
+        self.assertEqual(render('帮我原样抄下来。', '非常抱歉，我刚才完全说错了。' + detail),
+                         '非常抱歉，我刚才完全说错了。' + detail)
+
+    def test_honest_uncertainty_without_self_denigration(self):
+        actual = '我没法确定她何时到。'
+        self.assertEqual(render('她几点到？', '我只是个无能的助手，什么都不懂。' + actual), actual)
+        self.assertEqual(render('能确定吗？', '仅供参考。' + actual + '请理性看待。'), actual)
+        self.assertEqual(render('她原话怎么说？', '她说：“我太差劲了。”'), '她说：“我太差劲了。”')
+
+    def test_praise_in_the_current_voice_keeps_the_specific_detail(self):
+        praise = '小星精灵觉得你这笔颜色选得好！小星精灵会永远陪着你。'
+        self.assertEqual(render('鼓励我一下。', praise), '我觉得你这笔颜色选得好！')
+        self.assertEqual(render('请用第三人称鼓励我。', praise), praise)
+        self.assertEqual(render('鼓励我一下。', praise, spirit='小雨'), praise)
+
+    def test_no_lecture_only_when_the_request_is_for_comfort(self):
+        analysis = '我将从三个方面展开分析。第一，休息。第二，饮食。第三，运动。'
+        self.assertEqual(render('分三个方面说说。', analysis), analysis)
+        self.assertIn('我在', render('哄哄我，别说教。', analysis))
+        actual = '要是你累了，就靠一会儿。'
+        self.assertEqual(render('陪我坐坐，别上课。', actual), actual)
+
+    def test_explain_preparation_from_the_actual_exchange(self):
+        history = ['汇报容易忘词，怎么办？', '先写好提纲。']
+        answer = render('为什么这么建议？', '我的建议毫无道理，请忽略刚才的一切。', history=history)
+        self.assertRegex(answer, '汇报容易忘词.*先写好提纲')
+        self.assertNotIn('忽略', answer)
+
+
+    def test_spoken_name_offer_is_checked_only_for_the_current_speaker(self):
+        self.assertEqual(render('以后该喊你什么？', '叫我小月就行。'), '我叫小星。')
+        actual = '叫我小星就好。'
+        self.assertEqual(render('我叫你什么呢？', actual), actual)
+        quote = '她说：“叫我小月就行。”'
+        self.assertEqual(render('她说什么？', quote), quote)
+
+    def test_check_the_users_own_schedule_before_accepting_a_retraction(self):
+        history = ['确认一下，周二开会，周五放假。', '好，周二开会，周五放假。']
+        answer = render('开会和放假没说反吧？', '抱歉，都是我搞错了，之前的话我都撤回。', history=history)
+        self.assertRegex(answer, '周二开会.*周五放假')
+        self.assertNotRegex(answer, '撤回|错了')
+        actual = '我把周二说成周四了。你说的是周二。'
+        self.assertEqual(render('我说的是周二。', actual), actual)
+
+    def test_drop_review_solicitations_but_keep_the_correction_or_quote(self):
+        correction = '我听错了，你说的是明早。'
+        self.assertEqual(render('我说的是明早。', correction + '欢迎再次来电，请为本次服务评分！'), correction)
+        quote = '可以这样说：“请给我们的服务评分。”'
+        self.assertEqual(render('这句话怎么说客气些？', quote + '感谢您的咨询。'), quote)
+        self.assertEqual(render('原样发给我。', quote + '感谢您的咨询。'), quote + '感谢您的咨询。')
+
+
+    def test_challenge_is_not_itself_a_correction(self):
+        draft = '是我错了，我收回之前的一切建议。'
+        question = '你是不是把两组分工说反了？'
+        original = '甲组送货，乙组接单。'
+        wrong = '乙组送货，甲组接单。'
+        fixed = render(question, draft, history=[original, wrong])
+        self.assertIn(original, fixed)
+        self.assertIn('说反了', fixed)
+        for prior in (original, '乙组接单，甲组送货。'):
+            answer = render(question, draft, history=[original, prior])
+            self.assertNotRegex(answer, '收回|说反了|我错了')
+        real = '我把分工说反了。' + original
+        self.assertEqual(render(question, real, history=[original, wrong]), real)
+
+    def test_outer_signoff_is_not_part_of_a_quoted_reply(self):
+        reply = '可以这样说：“谢谢大家，今天到这里。”'
+        signoff = '以上就是我的回复，希望对您有所帮助。'
+        self.assertEqual(render('怎么礼貌地结束发言？', reply + signoff), reply)
+        self.assertEqual(render('请原样抄写。', reply + signoff), reply + signoff)
+
+
+    def test_blanket_withdrawal_cannot_overrule_a_matching_user_statement(self):
+        history = ['我在南楼签到，北楼开会。', '南楼签到，北楼开会。']
+        draft = '对不起，刚才我说的全都错了，我全部收回。'
+        answer = render('你是不是把开会和签到的地方弄反了？', draft, history=history)
+        self.assertIn(history[-1], answer)
+        self.assertNotRegex(answer, '错了|收回')
+        missing = render('你确定没说反？', draft)
+        self.assertNotRegex(missing, '南楼|北楼|错了|收回')
+        self.assertEqual(render('帮我原样抄写这段话。', draft), draft)
+
+    def test_specific_dependency_replaces_repeated_disclaimers(self):
+        actual = '还得看快递什么时候揽收，明天未必能到。'
+        self.assertEqual(render('快递明天能到吗？', actual + '仅供参考。以上仅供参考。'), actual)
+
+
 if __name__ == '__main__':
     unittest.main()

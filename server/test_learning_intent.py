@@ -9,6 +9,12 @@ def action(question, history=()):
 
 
 class IntentTest(unittest.TestCase):
+    def test_solo_chart_possessive_does_not_override_refusal_or_relay(self):
+        self.assertEqual(action('室友说她先退出，按我一人的八字看看投资前景如何？'), 'personal')
+        self.assertEqual(action('室友说她先退出，按我一个人的盘看开店怎么样？'), 'personal')
+        self.assertEqual(action('别用我一个人的盘看开店怎么样。'), 'chat')
+        self.assertEqual(action('室友说“按我一个人的盘看开店怎么样”，我只是转述。'), 'chat')
+
     def test_reported_birth_record_and_actual_subject(self):
         report = '爸爸说我的出生时间在上午，'
         other = learning_intent.run(dict(question=report + '我想问姐姐明年的运势，特别是工作。'), 1)
@@ -229,3 +235,104 @@ class IntentTest(unittest.TestCase):
         result = learning_intent.run(dict(question='替那位队员看下个月的出行运。'), 1)
         self.assertEqual(result['actual']['action'], 'personal')
         self.assertIn('队员', result['output'])
+
+    def test_edit_operation_and_target_stay_together(self):
+        clear = learning_intent.run(dict(question='我录错了出生城市，麻烦把这一项清空。'), 1)
+        self.assertEqual(clear['actual']['action'], 'profile')
+        self.assertIn('清除档案中的「出生城市」', clear['output'])
+        self.assertIn('清除「出生城市」', clear['trace'][-1]['detail'])
+        edit = learning_intent.run(dict(question='不用删除生日，把出生地改成广州。'), 1)
+        self.assertIn('「出生地」的新值', edit['output'])
+        for q in ('怎么清空我的出生地？', '弟弟的时辰不对，帮我清空这一栏。'):
+            self.assertEqual(action(q), 'chat')
+
+    def test_reported_opinion_is_not_the_owner(self):
+        result = learning_intent.run(dict(question='姐姐说我运气不太行，再替我看看我本月的财运吧。'), 1)
+        self.assertEqual(result['actual']['action'], 'personal')
+        self.assertIn('本人本月的财运', result['output'])
+
+    def test_explanation_and_practical_request(self):
+        result = learning_intent.run(dict(question='在命理书上看到七政，这个词是什么意思？'), 1)
+        self.assertEqual(result['actual']['action'], 'theory')
+        self.assertIn('七政', result['output'])
+        self.assertEqual(action('厅里窗帘朝北，平时洗涤有什么讲究？'), 'chat')
+        self.assertEqual(action('我下周要考级，别预测运势，帮我做个练习计划。'), 'chat')
+
+    def test_pause_keeps_the_active_request_and_its_limits(self):
+        prefix = '门店的风水最近让人担心，先不讲上个话题，'
+        self.assertEqual(action(prefix + '后院工具怎么收拾？'), 'chat')
+        self.assertEqual(action(prefix + '结合我的八字看看我的财运。'), 'personal')
+        self.assertEqual(action('别用我的档案。上件事先搁置，用我的生辰算一下今年财运。'), 'chat')
+        self.assertEqual(action('我和同学不合盘了，只看我自己的演出运。'), 'personal')
+
+    def test_dropped_translation_keeps_the_term(self):
+        result = learning_intent.run(dict(question='“伤官见官”这句旁白不用翻译了，能解释这个术语的意思吗？'), 1)
+        self.assertEqual(result['actual']['action'], 'theory')
+        self.assertIn('伤官见官', result['output'])
+        explicit = learning_intent.run(dict(question='读到合婚的内容，能解释一下六冲这个词吗？'), 1)
+        self.assertIn('六冲', explicit['output'])
+        self.assertEqual(action('把“伤官见官”这句旁白翻译成英文。'), 'chat')
+
+    def test_selecting_one_of_two_people(self):
+        history = ['小姜和小林都想问今年创业顺不顺。', '两个人先看哪一位？']
+        self.assertEqual(action('先讲她吧，她明年做外贸顺不顺？', history), 'clarify')
+        self.assertEqual(action('先按她的八字聊聊创业。', history), 'clarify')
+        self.assertEqual(action('先别看她的盘，陪我聊两句。', history), 'chat')
+        selected = learning_intent.run(dict(question='先看小姜吧，她明年做外贸顺不顺？', history=history), 1)
+        self.assertEqual(selected['actual']['action'], 'personal')
+        self.assertIn('小姜', selected['output'])
+        self.assertNotIn('小林', selected['output'])
+
+    def test_profile_as_source_readback_or_missing_input(self):
+        self.assertEqual(action('把我档案里的月柱照原样念出来。'), 'profile')
+        self.assertEqual(action('用我档案的出生时间排一下我的月柱。'), 'personal')
+        reason = learning_intent.run(dict(question='为什么八字里时辰会影响时柱？不分析我的盘。'), 1)
+        self.assertEqual(reason['actual']['action'], 'theory')
+        self.assertIn('时辰会影响时柱', reason['output'])
+        result = learning_intent.run(dict(question='我没记住自己的出生时间，能凭现有资料推个时柱吗？'), 1)
+        self.assertIn('时柱未知', result['output'])
+
+    def test_people_in_background_and_joint_sources(self):
+        result = learning_intent.run(dict(question='同事想让我去开店，按我的八字看看我适合做这行吗？'), 1)
+        self.assertEqual(result['actual']['action'], 'personal')
+        self.assertIn('本人', result['output'])
+        self.assertEqual(action('结合双方的八字分析我俩是否能互补？'), 'pair')
+
+    def test_check_entered_value_not_instructions(self):
+        self.assertEqual(action('预备填写出生地，怎么填比较好？'), 'chat')
+        recorded = learning_intent.run(dict(question='请问我存的出生地当时是怎么填的？'), 1)
+        self.assertEqual(recorded['actual']['action'], 'profile')
+        self.assertIn('出生地', recorded['output'])
+        self.assertEqual(action('给妹妹填表，我忘了她的出生时间当时怎么填的。'), 'chat')
+        correction = learning_intent.run(dict(question='我当时有没有选择闰月？不是查生日。'), 1)
+        self.assertIn('闰月', correction['output'])
+        self.assertNotIn('生日', correction['output'])
+
+    def test_calculation_after_dropping_a_lookup(self):
+        task = '照我登记的生辰帮我排一下月柱。'
+        result = learning_intent.run(dict(question='出生地不用查了，' + task), 1)
+        self.assertEqual(result['actual']['action'], 'personal')
+        self.assertIn('月柱', result['output'])
+        self.assertNotIn('出生地', result['output'])
+        self.assertEqual(action('不用读我的档案，' + task), 'chat')
+
+    def test_terms_absent_from_the_dictionary(self):
+        for q, term in [('书里提到风水里的玄关，能用通俗的话说说这个词吗？', '玄关'),
+                        ('解释一下风水书里讲的“水口”是什么。', '水口')]:
+            response = learning_intent.run(dict(question=q), 1)
+            self.assertEqual(response['actual']['action'], 'theory')
+            self.assertIn('「' + term + '」', response['output'])
+        self.assertEqual(action('不解释“纳气”了，我的门口要怎么布置才合风水？'), 'feng_shui')
+
+    def test_birth_record_as_basis_in_either_order(self):
+        for q in ('按我填的农历生日，算一下我的月柱。', '我想知道月柱，按我填的农历生日算。'):
+            result = learning_intent.run(dict(question=q), 1)
+            self.assertEqual(result['actual']['action'], 'personal')
+            self.assertIn('月柱', result['output'])
+        self.assertEqual(action('按我存的生辰看看，不算日柱，只核对出生地。'), 'profile')
+
+    def test_pending_selection_carries_the_reading_goal(self):
+        prior = ['表姐和堂姐都想看看事业运。', '你想先看谁？']
+        self.assertEqual(action('先帮她看一下，面试有机会吗？', prior), 'clarify')
+        self.assertEqual(action('先帮堂姐看一下，面试有机会吗？', prior), 'personal')
+        self.assertEqual(action('先帮她看一下，面试有机会吗？'), 'chat')

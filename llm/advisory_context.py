@@ -1,5 +1,6 @@
 """Resolve device time, civil calendar windows and verified chart observations."""
 import re
+from calendar import monthrange
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -7,6 +8,7 @@ import luck_periods
 import reading_context
 import reading_notes
 from storage import Fault
+from dao_feedback import _count
 
 _DATE = re.compile(r'(?:(\d{4})年)?(\d{1,2})月(\d{1,2})(?:日|号)|(?:(\d{4})[-/.])(\d{1,2})[-/.](\d{1,2})(?!\d)')
 _OTHER_TIME = re.compile(r'上个时辰|下个时辰|上一个时辰|下一个时辰|另一个时辰|明天|昨天|昨日|明日|前天|后天|上周|下周|去年|明年|上个月|下个月|今晚|今早|今晨|今夜|早上|上午|中午|下午|晚上|凌晨|\d{1,2}\s*(?:[:：]\d{2}|点|时)|[子丑寅卯辰巳午未申酉戌亥]时')
@@ -93,8 +95,15 @@ def outlook_period(text):
         lead, task = parts
         # Only drop a narrated event. Clock qualifiers and conjunctions
         # can also follow a date when the user is comparing several days.
-        event = re.search(r'生日|面试|出差|搬家|入职|[了没被]|刚刚?|遇到|发生', lead)
-        if (event and (_DATE.search(lead) or _RELATIVE_DAY.search(lead))
+        event = re.search(r'生日|面试|出差|搬家|入职|定在|安排在|[了没被]|刚刚?|遇到|发生', lead)
+        if (_RELATIVE_DAY.search(lead) and _RELATIVE_DAY.search(task)
+                and re.search(r'(?:先|只|单独|单|就)[查算看问]', task)
+                and not re.search(r'比较|对比|分别|各自|一起|[和与及、]', lead + task)):
+            event = True
+        # A separately named month inside the requested interval supersedes
+        # the background month. Bare edges still need their original anchor.
+        named_month = (_MONTH_WORD.search(lead) and _MONTH_WORD.search(task) and MONTH_RANGE.search(task))
+        if (event and (_DATE.search(lead) or _RELATIVE_DAY.search(lead) or named_month)
                 and not _OUTLOOK.search(lead) and _OUTLOOK.search(task)
                 and (_YEAR_WORD.search(task) or _MONTH_WORD.search(task) or _OUTLOOK_PERIOD.search(task)
                      or _RELATIVE_DAY.search(task) or _DATE.search(task))):
@@ -102,10 +111,76 @@ def outlook_period(text):
     return text
 
 
+MONTH_RANGE = re.compile(r'月初(?:一直)?[看算]?[到至~～—-](?:(?:上上?|下下?|这)个?|本|[一二三四五六七八九十0-9]{1,2})?月[底末]')
+_CIVIL_RANGE = re.compile(
+    r'(?<!\d)([12]\d{3})年(1[0-2]|0?[1-9])月0?1[日号](?:至|到|[~～—-])'
+    r'(?:([12]\d{3})年)?(?:(1[0-2]|0?[1-9])月)?(\d{1,2})[日号]')
+DAILY_DETAIL = re.compile(r'流日|(?<!\d)日运|日柱|(?:按|逐|每)[日天]|一天一天|哪[几一]?[天日]|几号|择日|黄历|宜忌|干支|时辰|点钟|\d点')
+
+
+def civil_lookup(text):
+    """An exact civil month or year can use a whole-period reading."""
+    text = re.sub(r'\s+', '', text)
+    match = _CIVIL_RANGE.search(text)
+    if (not match or not _OUTLOOK.search(text) or DAILY_DETAIL.search(text)
+            or re.search(r'农历|阴历|闰月', text) or len(_DATE.findall(text)) > 2):
+        return None
+    year, month, end_year, end_month, day = match.groups()
+    y, m = int(year), int(month)
+    if not 1901 <= y <= 2100 or (end_year and year != end_year):
+        return None
+    if m == 1 and end_month == '12' and day == '31':
+        return 'year', (y, 1)
+    if int(end_month or month) == m and int(day) == monthrange(y, m)[1]:
+        return 'month', (y, m)
+
+
+def calendar_request(text):
+    """Normalize spoken and numeric civil dates before selecting a calendar layer."""
+    # Normalize the year before supplying an omitted 年 or parsing its scope.
+    text = re.sub(r'(?<![〇零一二三四五六七八九])[一二][〇零一二三四五六七八九]{3}'
+                  r'(?=\s*(?:年|(?:这|那)?(?:全年|一?整个?(?:公历)?年)|[吧呢。？！!?]*$))',
+                  lambda m: m[0].translate(str.maketrans('〇零一二三四五六七八九', '00123456789')), text)
+    # A numeric year can be a complete answer to a pending time question.
+    text = re.sub(r'(?<!\d)([12]\d{3})\s*(?=(?:这|那)?(?:全年|一?整个?(?:公历)?年))', r'\1年', text)
+    text = re.sub(r'^([12]\d{3})(?=[吧呢。？！!?]*$)', r'\1年', text)
+    text = re.sub(r'([上下])一年度?', lambda m: '明年' if m[1] == '下' else '去年', text)
+    text = re.sub(r'(?<!未)来年', '明年', text)
+    # In 看一下下个月 the first 下 belongs to the verb, not the month.
+    text = re.sub(r'(?<=[看查算问])一下(?=下个?月)', '', text)
+    if re.search(r'农历|阴历|闰月', text):
+        return text
+    # Convert only explicit dates. A bare 一月 can be part of a duration.
+    text = re.sub(r'([一二三四五六七八九十]{1,2})月(?=[一二三四五六七八九十0-9]{1,3}[日号])',
+                  lambda m: f'{_count(m[1])}月', text)
+    return re.sub(r'(?<=月)(的?)([一二三四五六七八九十]{1,3})(?=[日号])',
+                  lambda m: m[1] + str(_count(m[2])), text)
+
+
+def activity_outlook(text):
+    # A dated request can supply its own two-syllable activity label. Require
+    # a complete suffix so that compounds such as 运动 and 运费 stay intact.
+    if re.search(r'我(?:想|只|要|先|就)*(?:知道|看|算|查|问)|(?:[看查算问]+(?:一?下)?|复盘)我|我的'
+                 r'|(?:改|照旧|继续|接着|还是)[看查算问]', text):
+        text = re.sub(r'(?<=[年月日天我])的([一-龥]{2})(?<![货客转搬航海空陆水春])运'
+                      r'(?=如何|怎么样|怎样|好不好|[吧呢吗呀啊]?(?:[，,。；;？！!?]|$))', r'的\1运势', text)
+    return text
+
+
 def period_text(text):
-    text = outlook_period(text)
+    text = outlook_period(calendar_request(text))
     if re.search(r'生辰|出生|生人|生日|生于|生的|八字|8字|命盘',text):
-        return BIRTH_DATE.sub('',text)
+        # An endpoint or a date directly qualifying a forecast is not the
+        # person's birth date, even when the request refers to a chart.
+        def keep_target(m):
+            tail = text[m.end():].lstrip()
+            lead = text[:m.start()]
+            lookup = re.search(r'(?:按|用|结合|参考|对照)(?:我(?:自己)?的?)?(?:生辰|八字|命盘)[^，,。；;]*$', lead)
+            if (re.match(r'[至到~～—-]\s*\d', tail) or re.search(r'[日号]\s*[至到~～—-]\s*$', lead)
+                    or (lookup and _OUTLOOK.match(tail.removeprefix('的')))):
+                return m[0]
+            return ''
+        return BIRTH_DATE.sub(keep_target, text)
     return text
 
 
@@ -121,6 +196,7 @@ _NARRATIVE_PERIODS = {
 _YEAR_WORD = re.compile(r'(?P<year>[12]\d{3})\s*年|(?P<relative>前年|去年|今年|本年|明年|后年)')
 _MONTH_WORD = re.compile(r'(?P<number>1[0-2]|0?[1-9]|十一|十二|十|[一二三四五六七八九])\s*月|(?P<relative>上上个?月|下下个?月|上个?月|下个?月|本月|这个月|这月)')
 _MONTH_NUMBERS = '一 二 三 四 五 六 七 八 九 十 十一 十二'.split()
+DECLINED_YEAR = re.compile(r'^(?:先)?(?:别|不要|不用)(?!忘|漏|只|光)[^，,。；;]{0,3}(?:一?整年|全年)的?$')
 _YEAR_OFFSETS = {'前年':-2,'去年':-1,'今年':0,'本年':0,'明年':1,'后年':2}
 
 
@@ -130,6 +206,9 @@ def calendar_targets(question, recent, focuses, now):
         return [(m.start(), int(m['year']) if m['year'] else now.year+_YEAR_OFFSETS[m['relative']])
                 for m in _YEAR_WORD.finditer(text)]
 
+    question = calendar_request(question)
+    if (span := civil_lookup(question)) and span[0] in focuses:
+        return {span[0]: [span[1]]}
     year_mentions = years(question)
     targets = {}
     if 'year' in focuses and year_mentions:
@@ -310,11 +389,24 @@ def other_observation_day(question, now):
 def narrative_facts(profile, native, observation, focuses, routes, question, recent, now, report, *, analyze, clock):
     device_zone = observation_zone(observation)
     zone = now.tzinfo
-    periods = [key for key in focuses if key in _NARRATIVE_PERIODS]
     question = period_text(question)
+    span = civil_lookup(question)
+    periods = [key for key in focuses if key in _NARRATIVE_PERIODS]
     targets = calendar_targets(question,recent,periods,now)
+    month_only = (MONTH_RANGE.search(question) and not DAILY_DETAIL.search(question)
+                  and not re.search(r'流年|全年|整年|大运', question))
+    if (len(targets.get('month', [])) == 1
+            and (month_only or any(DECLINED_YEAR.fullmatch(p) for p in re.split(r'[，,。；;！？!?]+', question)))):
+        # A complete month is a single civil window. A year can qualify
+        # its date without requesting an independent yearly reading.
+        span = ('month', targets['month'][0])
+        targets = {'month': targets['month']}
+    if span and span[0] in focuses:
+        # Never add the current GX observation to an exact requested window.
+        periods = [span[0]]
+        focuses = [key for key in focuses if key not in _NARRATIVE_PERIODS or key == span[0]]
     monthly_years = targets.pop('solar_months', [])
-    other_windows = {k:v for k,v in targets.items() if len(v)>1 or
+    other_windows = {k:v for k,v in targets.items() if span or len(v)>1 or
                      (k=='year' and (monthly_years or re.search(r'[12]\d{3}\s*年',question))) or
                      v[0] != (now.year,now.month if k=='month' else 1)}
     unavailable = []

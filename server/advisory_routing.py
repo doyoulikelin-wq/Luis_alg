@@ -93,10 +93,10 @@ _READING_TOPICS = re.compile(_CHART.pattern + r'|排盘|看盘|解盘|星图|时
 _TERM = re.compile(r'是什么|什么是|什么叫|指什么|什么意思|是啥|怎么理解|解释|区别')
 _TEN_GOD_NAMES = '|'.join(name for pair in reading_context._TEN_GODS for name in pair)
 _CONCEPT = rf'(?:{_CHART.pattern}|喜用神|{_TEN_GOD_NAMES})'
-_TERM_SUBJECT = rf'{_CONCEPT}(?:(?:[里中]的?|的|和|与|跟|、){_CONCEPT})?'
+_TERM_SUBJECT = rf'{_CONCEPT}(?:(?:[里中]的?|的|和|与|跟|、)(?:{_CONCEPT}|运气))?(?:这个(?:词|概念|术语))?'
 _TERM_QUESTION = re.compile(
     rf'(?:请问|请|我想知道)?(?:(?:什么是|什么叫|怎么理解|解释一下){_TERM_SUBJECT}|'
-    rf'{_TERM_SUBJECT}(?:{_TERM.pattern}|怎么看|有(?:什么|何)?区别|是什么意思|是?怎么区分的?))'
+    rf'{_TERM_SUBJECT}(?:{_TERM.pattern}|怎么看|有(?:什么|何)?区别|是什么意思|是?怎么(?:区分|计算|推算|算出来|算)的?|能信|可信))'
     r'[呢吗？?！!。，,\s]*(?:只(?:讲|说|解释)(?:这|这两个|这几个)?(?:词|术语|概念)[。！!]?)?')
 _MONTH_FOLLOW = re.compile(r'(?:那|再|看|请|说说|的|运势|呢|流月|每个?月|各月|逐月|(?:1[0-2]|0?[1-9]|十[一二]?|[一二三四五六七八九])月份?|[？?！!。\s])+')
 _ANNUAL_QUERY = re.compile(
@@ -185,6 +185,7 @@ def outlook_task(question):
 
 def active_task(question, route=None):
     """Scope a refusal to its domain without changing the model's original input."""
+    question = _single_task(question)
     question = feng_shui.requested_before_refusal(question, _READING_TOPICS, _ASK_READING)
     if route is None:
         return question
@@ -225,6 +226,24 @@ def everyday_basis(question, previous_mode):
                      or _JOINT_READING.search(question) or re.search(r'风水|合盘|喜忌|月令|典籍|古籍|哪本书', question)))
 
 
+def practical_task(question, *, meal, prior=None):
+    """A task about making, choosing or fixing something is not a chart request."""
+    # A question about the reasoning behind a visible reading, or an
+    # elliptical request to act on it, has not introduced a new task.
+    if prior and not meal and (
+            _expand_reading(question)
+            or re.search(r'(?:怎么|如何)(?:得出|算|推|判断|看出|验证|理解|解释|落实|应用|确定|知道|核实)', question)
+            or re.fullmatch(r'(?:那|所以|我|现在|接下来|具体|该|要|应该|可以|到底|，|,)*(?:怎么|如何)(?:做|选|安排|办|调整|行动)[啊呢呀？?。！!]*', question)):
+        return False
+    if not meal and not re.search(r'怎么(?!样|看|说|回事|办)|怎样才能|如何(?:做|买|用|选|找)|'
+                                  r'选[啥哪]|挑(?:两|几|一)|推荐|教我|(?:帮|替|给).{1,8}(?:订|买|挑|选)', question):
+        return False
+    return not (light_dialogue._READING.search(question) or light_dialogue._READING_CUE.search(question)
+                or _READING_TOPICS.search(question) or _OUTLOOK_TOPIC.search(question)
+                or re.search(_LIFE_TOPIC, question) or light_dialogue.life_choice(question)
+                or re.search(r'交运|起运|换运|算一?算|测一?测|吉凶|出生|择日|生肖|推演|缘分|生日(?:是|在|几|哪)', question))
+
+
 def draft_request(question):
     """Match the requested deliverable outside quoted material."""
     text = advisory_days._QUOTES.sub('「」', question)
@@ -239,6 +258,9 @@ def draft_request(question):
 def ordinary_request(question, *, photo=False):
     """Only explicit refusals or a replacement task can veto an App reading."""
     if shape_knowledge.text_task(question) or draft_request(question) or re.search(r'转录|转成文字|逐字抄|只(?:要|需)?(?:识别|提取|读出)', question):
+        return True
+    question = _single_task(question)
+    if _END_READING.search(question) or _reading_inquiry(question):
         return True
     final = re.split(r'[，,。！？!?；;\n]', question.rstrip().rstrip('，,。！？!?；;'))[-1].strip()
     if re.fullmatch(r'(?:今天)?(?:请|先|就)*(?:停(?:止|下|一下)?|算了|到此为止|别说了|聊?到这[里儿]?)吧?', final):
@@ -337,7 +359,7 @@ def requested_flow_day(question, recent, routes):
 
 # Narrow fallback for a direct request, even when the classifier misses the implied chart.
 # Match the whole utterance so a quotation, a negation or a friend's chart cannot supply this intent.
-_LIFE_TOPIC = r'(?:婚恋|婚姻|姻缘|感情|恋爱|桃花|事业|工作|财运|学业|运势)'
+_LIFE_TOPIC = r'(?:婚恋|婚姻|姻缘|感情|恋爱|桃花|事业|工作|求职|财运|学业|运势)'
 _SELF_TOPIC_REQUEST = re.compile(
     r'(?:请问|请你|请|麻烦你?|能不能|能否|可以|帮我|给我|替我|我?想|我要|我希望|再|也|先|\s)*'
     r'(?:(?:算|测|推算|测算)(?:算看|一算|一测|一下|一卦|算|测|下)?'
@@ -346,18 +368,20 @@ _SELF_TOPIC_REQUEST = re.compile(
     r'(?:我(?:自己|本人)?的?|本人(?:的)?)?(?:今年|明年|最近|以后的|未来的)?' + _LIFE_TOPIC +
     r'(?:运势?|方面|情况|走势)?(?:怎么样|如何)?(?:吗|呢|吧|可以吗)?[。！？!?～~\s]*')
 
+_OWNER = r'(?:我(?:自己|本人|个人|一个人)?|本人|自己)的?'
 # A method explicitly requested by the speaker, not a chart mentioned in a story.
 _METHOD = re.compile(
     r'(?:^|[，,。！？!?；;\n])\s*(?:请你?|麻烦你?|能不能|能否|可以|帮我|我想|想|还是|再|只|就|这次|现在)*'
-    r'(?:(?:按(?:照)?|从|用|结合|根据)(?:我(?:自己)?的?|本人)?(?:八字|命盘|四柱|命理|生辰)|按(?:照)?我(?:自己)?的命(?!令|名)'
-    r'|(?:我的?)?(?:八字|命盘)(?:里|上)?看)')
+    rf'(?:(?:按(?:照)?|从|用|结合|根据)(?:{_OWNER})?(?:八字|命盘|四柱|命理|生辰|盘(?=看))|按(?:照)?我(?:自己)?的命(?!令|名)'
+    r'|(?:我的?)?(?:八字|命盘)(?:里|上)?看)'
+    rf'|(?:^|[，,。；;])(?:不过|但|继续|还是|这次)*(?:只|单独|仅)(?:看|查|用){_OWNER}(?:命?盘|八字|四柱)(?=[，,。！？；;]|$)')
 
 
 def asks_personal_reading(question):
     text = advisory_days._QUOTES.sub('', question)
     # “按八字看，他……” or a general question about the method doesn't authorize a personal lookup.
     method = _METHOD.search(text)
-    return bool((method and (re.search(r'我|本人', text[method.start():])
+    return bool(_own_outlook(text) or (method and (re.search(r'我|本人|自己', text[method.start():])
                               or (light_dialogue.life_choice(text) and not re.search(r'他|她|对方', text))))
                 or _SELF_TOPIC_REQUEST.fullmatch(text.strip())
                 or re.fullmatch(r'(?:我?想|请|帮我|给我|能不能)*(?:看看?|分析|算算?|查查?|知道)(?:一下|下)?'
@@ -370,13 +394,23 @@ _PLACEHOLDER_HOUR = re.compile(
     r'(?:行不行|可以|吗|呢|吧)?[？?。]*')
 
 
+# The requested comparison must join two charts, not two collaborators.
+_JOINT_CHARTS = re.compile(
+    r'(?:^|[，,。；;])(?:请|麻烦|帮我|把|将)*(?:[他她][和跟与]我|我[和跟与][他她]|双方|两人)的(?:命?盘|八字)'
+    r'(?:放|摆|合)?在?一(?:起|块儿?)(?:看|分析|解读)')
+
+
 def _pair_action(text):
     """A requested comparison or a question about its reliability, not a mention in a story."""
     import advisory_response
     import dao_context
 
-    if (not advisory_response._PAIR_TOPIC.search(text) or advisory_response._PAIR_STOP.search(text)
-            or shape_knowledge.text_task(text) or dao_context._DECLINE_PAIR.search(text)):
+    if (advisory_response._PAIR_STOP.search(text) or shape_knowledge.text_task(text)
+            or dao_context._DECLINE_PAIR.search(text)):
+        return None
+    if _JOINT_CHARTS.search(text):
+        return 'compare'
+    if not advisory_response._PAIR_TOPIC.search(text):
         return None
     for part in reversed(re.split(r'[，,。！？!?；;\n]', text)):
         if not advisory_response._own_pair_clause(part):
@@ -534,12 +568,25 @@ def card_readback(question, card):
     return result
 
 
+# A complete first-person recall question. Merely mentioning a meal,
+# or asking how a chart relates to food, still needs semantic routing.
+_DIET_RECALL = re.compile(
+    r'(?:你?还?记(?:得|不记得)|你还记着|请问|帮我回忆一下|我想知道)?'
+    r'我(?:自己|本人)?(?:以前|之前|现在|过去|原来|目前|平时|一直|和|跟|、|的){0,6}'
+    r'(?:(?:忌口|口味|饮食偏好|饮食习惯)(?:[和跟、](?:口味|忌口|饮食偏好))?'
+    r'(?:分别|各自|都)?(?:是什么|是啥|有哪些|有什么|有啥|有什么变化|有啥变化|变了吗|呢|吗)'
+    r'|(?:不爱|不喜欢|最爱|最喜欢|不能|不|爱|喜欢)吃(?:什么|啥|哪些东西)(?:来着|吗)?)'
+    r'[呀呢啊？?。！!\s]*')
+
+
 def local_intent(question, nearby):
     """Only skip semantic classification when its extra fields are unnecessary."""
     import dao_context
 
     if len(question) > 160 or feng_shui.text_agreement({'current_thread':nearby}):
         return None
+    if _DIET_RECALL.fullmatch(question):
+        return {'route':'chat', 'chart_request':'none'}
     if not nearby and feng_shui.PLACEMENT_REPORT.fullmatch(question):
         return {'route': 'chat'}
     if GREETING.fullmatch(question):
@@ -610,24 +657,90 @@ def local_intent(question, nearby):
 
 _OTHER = rf'(?:{advisory_days._OTHER_SUBJECT.pattern}|对方|伴侣|家人|那个人)'
 _OTHER_OWNER = rf'(?:我的?)?(?:{_OTHER}|太太|先生|爱人|搭档)'
-_INDIVIDUAL_OTHER = re.compile(
-    rf'(?:^|[，,。；;])(?:那|现在|这次|请)?(?:只|单独)(?:看看?|分析|解读)(?:一下)?'
-    rf'{_OTHER_OWNER}(?:一个人)?的?[^，,。；;]*[。！？!?]*$')
-# Keep the subject next to the request verb. A person in an earlier
-# background clause must not take ownership of a later first-person request.
-_DATED_OTHER = re.compile(
-    rf'(?:^|[，,。；;])(?:(?:请|帮我|给我)?(?:查查?|看看?|算算?|分析|解读)(?:一?下)?)?'
-    rf'{_OTHER_OWNER}(?:从|自)?([^我，,。！？!?；;]{{1,14}})(?:到|至|[-–—])'
-    r'[^我，,。！？!?；;]{1,14}的?(?:运气|运势|财运|事业运|工作运|感情运)')
-# In a delegated reading the beneficiary is the noun before the reading
-# verb. Do not carry it across a clause boundary to a later request.
+_NAMED_OTHER = rf'(?:[小老阿][一-鿿])(?=的|本人|自己|{_RECENT}|今年|明年|下个?月|呢|吧|问|[，,。！？!?；;]|$)'
+_ACCOUNT_OWNER = r'(?:[机号]主|账号(?:本人|主人|持有人))'
+_OWN_SOURCE = (rf'(?:我(?:自己|本人|个人)?|本人|自己|{_ACCOUNT_OWNER})的?(?:保存的|存的|填的)?'
+               r'(?:个人)?(?:信息|资料|生辰|档案|数据|生日|出生(?:日期|时间|资料|信息)|八字|命盘|四柱|盘)')
+# A refusal can precede the operation, move its object with 把 or put
+# the source first. Reuse the same operation for all three word orders.
+_ACCESS = r'(?:查|读|取|(?:重|推|测)?算|(?:重|推)?排(?:出|列)?|[调使套]?用|调[取阅]|动用?|碰|翻|看|访问|参考|[带代]入|引用|结合|拿)(?:取|看)?'
+_DENY = r'(?:别|禁止|不得|不(?:要|准|用|许|能|可以)?|(?:不|没(?:有)?|未)(?:允许|授权|同意)你?)(?:再)?'
+_REFUSE_PROFILE = re.compile(
+    rf'{_DENY}(?:{_ACCESS}{_OWN_SOURCE}|(?:把|将){_OWN_SOURCE}(?:再)?{_ACCESS})'
+    rf'|{_OWN_SOURCE}(?:这次|这回|本次|现在|暂时|先)*{_DENY}(?:(?:被|让你)?{_ACCESS}|(?=[，,。！？；;]|$))')
+_RELAYED_SPEAKER = re.compile(
+    r'(?:这|下面|下边|以下)是(?!我(?:自己)?的|本人的)[^，。！？：:]{1,12}的(?:问题|原话|留言)[：:,，]'
+    r'|(?:^|[，,。；;])(?!(?:我(?:自己|本人)?(?:想|要|来)?|本人|请|想|再)(?:说|问)[：:])'
+    r'[^，,。；;：:！？!?]{1,12}?(?:说|问|(?:发|转|传|留)给我的)[：:]'
+    r'|(?:^|[，,。；;])(?:[小老阿][一-鿿]|他|她)(?:说|问)[,，]')
+_PROFILE_EDIT = re.compile(
+    r'(?=.*(?:档案|个人资料|保存|填|存的))(?=.*(?:生辰|时辰|出生时间|出生日期))'
+    r'(?=.*(?:清空|删除|删掉|移除))(?!.*(?:别|不要|不用|没让|不想)(?:再|帮我)?(?:清空|删除|删掉|移除))')
+_CONCEPT_QUERY = re.compile(
+    r'(?=.*(?:驿马|真太阳时|时辰))(?=.*(?:什么意思|含义|区别|是什么|一个时辰.{0,6}(?:多长|多久|几小时)))'
+    r'(?!.*(?:我的|我自己的|查我|看我|我有|我命|我盘|档案里|设置))')
+_END_READING = re.compile(
+    r'(?:(?:合盘|合婚|解读|分析|[看算讲聊说])(?:就|先)?(?:停在这[儿里]?|到此为止|到这[儿里]?)'
+    r'|(?:不用|不要|不必|别)(?:接着|继续|再)(?:分析|解读|推演|看盘|看我)'
+    r'|(?:先|就|这次就)(?:结束|收尾|到这[里儿]?)|不往下[算讲看])'
+    r'(?:就好|就行)?[了吧啦]*(?:[，,。](?:够了|谢谢|辛苦了))?[。！!]*$')
+_NO_PREDICTION = re.compile(r'先?(?:不要|不用|别|不想|先不|不必)(?:再|给我|帮我)*(?:预测|推算|测算)(?:运[气势]?|未来)?[了吧]?(?=[，,。！？!?；;]|$)')
+_READING_REQUIREMENTS = re.compile(
+    r'(?:需要|要不要|得|必须)(?:我|先|再|提供|填写|准备|提交|补充|输入|上传){0,4}(?:哪些|什么|啥|多少)(?:出生|个人|生辰)?(?:资料|信息|数据|材料)'
+    r'|(?:在?哪里|在哪儿?|怎么)(?:才能|可以|能|去)?(?:查到?|查看|打开?|关闭?|开通|设置)(?:这个功能)?[啊呀呢吗？?。！!]*$')
+_FACT_REQUEST = re.compile(
+    r'(?:我|只|先|就|请|想|要|麻烦|你|帮我|给我|替我)*'
+    r'(?:核对|核实|查查?|列出?|排出?|确认|告诉我|显示|看看?)(?:一?下)?'
+    r'(?:(?:我(?:自己|本人)?|本人)的?)?(?:大运(?:年?表|列表|时间表)|[年月日时]柱|日主|日元|四柱)'
+    r'[吧呢吗？?。！!]*')
+
+
+def _reading_inquiry(question):
+    """A question about inputs is not consent. A ban on predictions can coexist with a facts lookup."""
+    if (_READING_REQUIREMENTS.search(question) and (_READING_TOPICS.search(question) or _OUTLOOK_TOPIC.search(question))
+            and not re.search(r'合盘|合婚', question)):
+        return True
+    if (_READING_TOPICS.search(question)
+            and re.search(r'(?:教我|学会|学习)(?:怎么|如何)?(?:看懂|读懂|看|读|解读|理解|排)', question)):
+        return True
+    if not _NO_PREDICTION.search(question):
+        return False
+    remaining = _NO_PREDICTION.sub('', question).strip('，,。！？!?；; ')
+    import dao_context
+    lookup = re.sub(r'核对|核实|确认', '查', remaining)
+    return not (_FACT_REQUEST.fullmatch(remaining) or dao_context._OWN_LOOKUP.fullmatch(lookup))
+
+
+# Require an actual reading predicate. “运” by itself also appears in
+# ordinary words like 运动、运输 and 运营.
+_OUTLOOK_TOPIC = re.compile(
+    r'运[气势程]|流[日月年]|(?<![大搬货客转托空海航春])运(?=如何|怎样|咋|怎么|好|顺|呢|吗|[啊呀吧，,。！？!?；;]|$)')
+_LOOK = r'(?:查(?:一?查)?|看(?:一?看)?|瞧(?:一?瞧)?|算(?:一?算)?|测测?|问问?|复盘|分析|梳理|捋(?:一?捋)?|解读|想听|想知道)(?:一?下)?'
+# A calendar convention modifies the verb, and a relationship noun
+# describes the topic. Neither fills the slot for a second chart owner.
+_CALENDAR_METHOD = r'(?:按(?:照)?|用|依照|根据|照)(?:公|阳|农|阴)历'
+_RELATION_TOPIC = re.compile(r'(看|讲|聊|问|查|分析|侧重|关注|的)(?:同事|同学|朋友|室友|家人|亲友)(?=关系|相处|互动)')
+_OTHER_TASK = re.compile(
+    rf'(?:{_LOOK}|讲讲?|说说|只说|换成?|轮到|改问|改看|说的是|回到)(?:{_OTHER_OWNER}|{_NAMED_OTHER})'
+    rf'|(?:^|[，,。；;])(?:那|还是|现在|这次)?{_OTHER_OWNER}(?:自己|一个人)?呢?[？?。！!]*$'
+    rf'|{_OTHER_OWNER}[^我，,。！？!?；;]{{0,24}}?(?:{_OUTLOOK_TOPIC.pattern})')
 _PROXY_READING = re.compile(
     r'[替帮给]([^，,。；;！？!?]{1,16}?)(?:看|查|算|分析|解读)'
     rf'[^，,。；;！？!?]*?(?:运|{_READING_TOPICS.pattern})[^，,。；;！？!?]*[。！？!?]*$')
-_END_READING = re.compile(
-    r'(?:(?:合盘|合婚|解读|分析)(?:就|先)?(?:停在这[儿里]?|到此为止|到这[儿里]?)'
-    r'|(?:不用|不要|不必|别)(?:接着|继续|再)(?:分析|解读|推演|看盘))'
-    r'[了吧]*(?:[，,。](?:够了|谢谢))?[。！!]*$')
+_SINGLE_ONLY = re.compile(
+    r'(?:只|单独|单|仅)(?:想|要|再)?(?:看|查|问|讲|说|算|分析|解读|排|列)+'
+    r'(?:一下)?(?:我(?:本人|个人|自己|一个人)?|自己|本人)(?=的|[，,。；;]|$)')
+_DROP_PAIR = re.compile(
+    r'(?:合盘|合婚|两个人的事)(?:就|先)?(?:结束|收尾|不用再看了?|不看了?|放放|停[了下]?|到这[儿里]?|到此为止)'
+    r'|(?:先|就)?(?:结束|暂停|停止)(?:合盘|合婚)')
+_PAUSE_OTHER = re.compile(
+    r'^(?:我|这次|现在|先)*(?:[^，,。！？；;]{1,8}的(?:先)?(?:放下|放放|搁置|暂停)'
+    r'|(?:不再?|不用|别)(?:替|帮|给)[^，,。！？；;]{1,8}?(?:代?问|咨询)了?'
+    r'|[^，,。！？；;]{1,8}说(?:先|暂时)?(?:不用|不再?|别)(?:看|问|算)了'
+    r'|(?:[^，,。！？；;]{1,8}的)?(?:代问|转述|原?话|语音|留言)(?:[说讲]完了?|结束了?|到此为止))[，,。；;]')
+_DROP_OTHER = re.compile(
+    rf'(?:那|这次|现在|先)*(?:(?:不(?:要|用|必)?|别|不是)(?:再|加|算|看|查|问|讲|说|管|考虑|分析|解读|拿|用)*'
+    rf'(?:给|替|帮)?{_OTHER_OWNER}(?:的?[^我，,。；;]{{0,8}})?|(?:把)?{_OTHER_OWNER}(?:那份|的事)?(?:先)?(?:放下|不用看了?|不看了?|不算了?))')
 _DIRECTION = (r'(?:(?:应该|该|要|先|优先|重点|全力){0,3}(?:选(?:择)?|做|主攻|专攻|梭哈|押注|把精力先?放在))'
               r'(?:什么|哪一?个)(?:方向|方案|项目)?上?')
 _RELAYED_READING = re.compile(
@@ -735,40 +848,298 @@ def _period_intent(question):
     return 'self' if speaker and not memory_events._WITNESS.search(lead) else 'implicit'
 
 
-def reading_barrier(question):
+def _unresolved_recipient(text):
+    """Resolve the object after the verb, including the inner possessor in 我的…的运势."""
+    for clause in re.split(r'[，,。；;！？!?\n]+', text):
+        verb = re.search(rf'(?:过|讲|说)一[遍次]|{_LOOK}(?:一[遍次])?', clause)
+        if verb:
+            before, after = clause[:verb.start()], clause[verb.end():]
+            after = after.removeprefix('的是')
+            # The reflexive in “某人想知道自己的…” refers to that speaker.
+            if (before and verb[0].startswith('想') and after.startswith('自己')
+                    and not re.fullmatch(r'(?:我|本人|自己|这次|现在|也|还|只|就|再)+', before)):
+                return True
+        else:
+            after = re.sub(r'^(?:(?:应该)?是|[改换][成为])', '', clause)
+        obj = re.match(rf'([^的]{{0,8}}(?:的[^的]{{1,8}})?)的(?:运[气势程]|财运|{_LIFE_TOPIC}运|日主|四柱|命盘|八字)', after)
+        if not obj:
+            continue
+        # Dates and manner phrases are not names. A first-person possessive
+        # only establishes ownership when nothing else occupies this slot.
+        target = re.sub(r'^(?:我(?:自己|本人|个人)?|自己|本人)的?', '', obj[1])
+        # Only the noun before the first date can own it. A suffix like
+        # 月底 or 年尾 describes the period, not another person.
+        periods = (_YEAR_WORD, _MONTH_WORD, advisory_days._DATE)
+        start = min((m.start() for p in periods if (m := p.search(target))), default=len(target))
+        if not verb and not obj[1].startswith(('我的', '本人的')):
+            # Without a verb, require a dated subject, a familiar form of
+            # address or a direct question about the possessor's outlook.
+            if re.search(_OWNER, obj[1]):
+                continue
+            if start == len(target) and not re.match(_NAMED_OTHER, after):
+                tail = after[obj.end():]
+                if not re.fullmatch(_OUTLOOK, tail) or (not tail and clause != text.rstrip('。？！!?')):
+                    continue
+        target = target[:start]
+        if (not re.fullmatch(r'[一-鿿]{2,6}', target) or re.search(_LOOK, target)
+                or re.fullmatch(_LIFE_TOPIC + r'(?:上|方面)?|' + _CALENDAR_METHOD + r'|[公农阴阳]历|整个|整体|个人', target)
+                or _READING_TOPICS.search(target) or re.search(_RECENT + r'|未来|接下来|[年月天周日季岁]', target)):
+            continue
+        return True
+    return False
+
+
+def _own_outlook(text):
+    """The requester and the chart owner need not be the same person."""
+    import memory_events
+    text = _RELATION_TOPIC.sub(r'\1', text)
+    if (_reading_inquiry(text) or _RELAYED_SPEAKER.search(text) or _unresolved_recipient(text)
+            or not _OUTLOOK_TOPIC.search(text) or memory_events._THIRD.search(text) or re.search(_OTHER_OWNER, text)
+            or re.search(r'大运|(?:没|不|别)(?:再|要|用)?(?:问|算|看|查)|[转复]述|代问|这句话', text)
+            or advisory_days._QUOTES.search(text)):
+        return False
+    for part in re.split(r'[，,。；;！？!?\n]+', text):
+        topic = _OUTLOOK_TOPIC.search(part)
+        if not topic or advisory_days._OUTLOOK_MENTION.search(part):
+            continue
+        # “我想看…” and “帮我查…” identify the speaker, not the owner.
+        # Look for a first-person object or possessive in the actual request.
+        lead = part[:topic.start()]
+        # In 给我 + method + verb + period, the period immediately fills
+        # the object slot. A name or a question about the method must not.
+        if part.startswith('给我') and (method := _METHOD.match(part[2:])):
+            verb = re.compile(_LOOK).match(part, 2 + method.end())
+            if verb and any(p.match(part, verb.end()) for p in (_YEAR_WORD, _MONTH_WORD, advisory_days._DATE)):
+                return True
+        owners = re.finditer(r'我(?:本人|个人|自己|一个人|的)|本人|自己|我(?=今|明|这|下|近|最近|从|将来|未来|[12]\d{3})', lead)
+        if any(re.search(_LOOK, lead[:owner.start()])
+               or re.match(r'如何|怎么样|好不好|顺不顺|咋样|呢', part[topic.end():]) for owner in owners):
+            return True
+    return False
+
+
+def _after_proxy(question):
+    """Only an explicit switch of owner cancels a pending proxy turn."""
+    pause = _PAUSE_OTHER.match(question)
+    if pause:
+        task = question[pause.end():]
+        if ((_BACK_TO_SELF.match(task) and _READING_TOPICS.search(task)) or _OWN_TABLE.search(task) or _LUCK_SOURCE.search(task)
+                or re.search(rf'{_OWNER}(?:八字|四柱|命盘|本命|原局|运势|大运)', task)):
+            return task
+    return question
+
+
+def _single_task(question):
+    """Drop a cancelled comparison or background person only for a clear solo request."""
+    import dao_context
+    import memory_events
+    if not re.search(r'[，,。；;！？!?\n].', question):
+        return question
+    if (advisory_days._QUOTES.search(question) or dao_context._GROUP.search(question)
+            or _REFUSE_PROFILE.search(question) or dao_context._refused_source(question) or dao_context.DECLINE_CHART.search(question)
+            or _RELAYED_SPEAKER.search(memory_events._THIRD.sub('他', question))):
+        return question
+    question = _after_proxy(question)
+    if (_RELAYED_READING.search(memory_events._THIRD.sub('他', question))
+            or re.search(r'转述|代问|原话|语音|留言|让我问|[说问][：:，,]|(?:帮|替)(?!我问)[^，。！？]{1,8}问|翻译|改写|润色', question)):
+        return question
+    parts = [part.strip() for part in re.split(r'[，,。；;！？!?\n]+', question) if part.strip()]
+    for index in range(len(parts) - 1, 0, -1):
+        if _BACK_TO_SELF.match(parts[index]) and not any(
+                re.search(r'拒绝|禁止|不许|不准|不授权|不用我|不要用我|别用我', t) for t in parts[:index]):
+            return '，'.join(parts[index:])
+    for index in range(len(parts) - 1, -1, -1):
+        part = parts[index]
+        if not (_LUCK_SOURCE.search(part) or _OWN_TABLE.search(part) or _own_outlook(part)
+                or (_METHOD.match(part) and re.search(rf'{_OWNER}(?:命?盘|八字|四柱|生辰)', part))
+                or _SINGLE_ONLY.search(part) or _BACK_TO_SELF.match(part)
+                or re.search(rf'(?:{_LOOK}|给|帮|替)(?:我自己|我本人|本人)', part)
+                or (re.search(rf'{_LOOK}{_OWNER}', part) and _READING_TOPICS.search(part))):
+            continue
+        # A trailing period or detail still belongs to the main request.
+        # Keep it for both the calendar and any later change of recipient.
+        tail = [t for t in parts[index+1:] if not (
+            _DROP_OTHER.fullmatch(memory_events._THIRD.sub('他', t)) or _DROP_PAIR.fullmatch(t))]
+        request = '，'.join([part, *tail])
+        for earlier in parts[:index]:
+            if (_DROP_OTHER.fullmatch(memory_events._THIRD.sub('他', earlier)) or _DROP_PAIR.search(earlier)
+                    or dao_context._DECLINE_PAIR.search(earlier)):
+                continue
+            if (dao_context._PAIR.search(earlier) or re.search(r'代问|替.+问|别|不[要用许]|拒绝|禁止|问$', earlier)
+                    or (not re.search(r'问我(?:自己|本人)', earlier) and re.search(_LOOK, earlier) and (_READING_TOPICS.search(earlier) or _OUTLOOK_TOPIC.search(earlier)))):
+                return question
+        if not any(memory_events._THIRD.search(t) or re.search(_OTHER_OWNER, t) or _DROP_PAIR.search(t)
+                   or dao_context._DECLINE_PAIR.search(t) for t in parts if t != part):
+            return question
+        if (not (mentions_period(request) or _DAY_ANCHOR.search(request))
+                and (mentions_period(question) or _DAY_ANCHOR.search(question)) and not _DROP_PAIR.search(question)
+                and not any(_third_report(t) == 'independent' for t in parts[:index])):
+            return question
+        return request
+    return question
+
+
+def _elliptical_reading(text):
+    """Only an uninterrupted series of ownerless follow-ups may inherit a chart owner."""
+    if (_BACK_TO_SELF.match(text) or _SELF_SPEAKER.search(text)
+            or re.search(r'我(?:的|自己|本人|个人)|本人|^(?:那么?)?我(?!们|俩|想|要|还|再|也)|[给替帮]我排', text)
+            or _own_outlook(text) or _END_READING.search(text) or _reading_inquiry(text)):
+        return False
+    return bool(_OUTLOOK_TOPIC.search(text) or _MONTH_FOLLOW.fullmatch(text) or continues_topic(text)
+                or re.search(r'大运|交运|看盘|解盘', text)
+                or (mentions_period(text) and re.search(_LOOK + r'|呢[？?。]*$', text))
+                or (re.match(r'那(?:如果|要是|换成)', text) and re.search(_LIFE_TOPIC, text)))
+
+
+def _other_owner_before(recent):
+    for row in reversed(recent):
+        if row['role'] != 'user':
+            continue
+        text = row['content']
+        if _prior_luck_owner_excluded(text):
+            return True
+        if _third_report(text) == 'independent' and not _READING_TOPICS.search(text):
+            continue
+        if not _elliptical_reading(text):
+            return False
+    return False
+
+
+# Device possession is independent of the target of a reading. A speaker
+# asking about themselves may still be using somebody else's account.
+_HANDOFF = re.compile(
+    r'(?:^|[，,。！？；;])(?:现在|我|刚刚?|已(?:经)?|先|又)*'
+    r'(?:把(?:我的?)?手机(?:借|转?交|递)?|手机(?:借|转?交|递)|借手机)给了?[^，,。！？；;]{1,10}(?:[，,。！？；;]|$)')
+_BORROWER = re.compile(
+    rf'我就?是{_ACCOUNT_OWNER}的(?=[一-鿿])|我(?:并)?不是{_ACCOUNT_OWNER}'
+    r'|(?:我|^(?=借[到了用]))(?:是|现在|刚刚?|正在|才|已经)*借(?:到|用|来|了)?[^，,。！？；;]{0,8}手机(?!给|号)'
+    r'|(?:我用的|这部|这个)?手机是(?:我)?借来?的')
+_OWNER_RETURN = re.compile(
+    # An owner declaration must open the message or directly follow a physical return.
+    r'^(?:(?:[^，,。！？；;：:说问没不]{1,8}把)?手机(?:[拿接递交]回来?|还给我)了[，,。；;])?'
+    r'(?:现在)?(?:我(?:又|已|刚)?(?:(?:拿|接)回了?手机|把手机(?:拿|接)回来?)了?'
+    rf'|(?:我就?是(?:原来的)?|(?:又是)?我这个|换回|现在是){_ACCOUNT_OWNER}(?:本人)?'
+    r'(?:在(?:打字|说话|操作|提问))?)(?=[，,。！；;]|$)')
+
+
+def speaker_change(text):
+    """An explicit handover or return, independent of the chart being discussed."""
+    if '手机' not in text and not re.search(_ACCOUNT_OWNER, text):
+        return None
+    text = advisory_days._QUOTES.sub('', text).strip()
+    if feng_shui.TRANSLATION.search(text) or light_dialogue.writing_task(text):
+        return None
+    # Keep a first-person handoff preceding reported speech, never the quote.
+    if relay := _RELAYED_SPEAKER.search(text):
+        text = text[:relay.start()]
+    if _BORROWER.search(text) or _HANDOFF.search(text):
+        return 'guest'
+    if _OWNER_RETURN.match(text):
+        return 'owner'
+    return None
+
+
+@dataclass
+class SpeakerState:
+    """Track the source of a turn separately for each conversation."""
+    guest: bool = False
+    translating: bool = False
+    quote_next: bool = False
+
+    def observe(self, text):
+        """Return whether this turn can supply the account owner's preferences."""
+        if self.quote_next:
+            self.quote_next = False
+            return False
+        if feng_shui.STOP_TRANSLATION.search(text):
+            self.translating = False
+            text = feng_shui.active_request(text)
+        elif not self.translating and ongoing_translation(text, [text]):
+            self.translating = True
+        if self.translating:
+            return False
+        if speaker := speaker_change(text):
+            self.guest = speaker == 'guest'
+        # A relayed first-person statement is neither a handover nor a preference.
+        self.quote_next = bool(_QUOTE_INTRO.search(text) and _NEXT_QUOTE.search(text))
+        return not self.guest
+
+
+def different_speaker(question, previous):
+    state = SpeakerState()
+    for text in previous:
+        state.observe(text)
+    state.observe(question)
+    return state.guest
+
+
+def reading_barrier(question, recent=(), *, guest=None):
     """A tool proposal cannot grant access to a chart or change its owner."""
     import dao_context
     import memory_events
 
-    if dao_context._PAIR.search(question) and not dao_context._DECLINE_PAIR.search(question):
-        return 'pair'
-    period = _period_intent(question)
-    if period == 'ordinary':
+    if guest is None:
+        guest = different_speaker(question, (r['content'] for r in recent if r['role'] == 'user'))
+    if guest or _REFUSE_PROFILE.search(question) or _RELAYED_SPEAKER.search(memory_events._THIRD.sub('他', question)):
+        return 'other'
+    # Keep refusals and a recipient stated in a separate clause before
+    # removing context. A source belongs to a chart, not necessarily its reader.
+    if _EXCLUDE_SELF.search(question):
+        return 'other'
+    if '大运' in question:
+        for proxy in _SEPARATE_RECIPIENT.finditer(question):
+            if not (_SELF_BENEFICIARY.fullmatch(proxy[1]) or _READING_TOPICS.search(proxy[1])):
+                return 'other'
+    original = question
+    question = _single_task(question)
+    if _CONCEPT_QUERY.match(question) and not _OUTLOOK_TOPIC.search(question):
+        return 'theory'
+    if _PROFILE_EDIT.match(question) or _END_READING.search(question):
         return 'ordinary'
-    subject = memory_events._THIRD.sub('他', question)
+    if (dao_context._PAIR.search(question) or _JOINT_CHARTS.search(question)) and not dao_context._DECLINE_PAIR.search(question):
+        return 'pair'
+    if advisory_days._OUTLOOK_MENTION.search(question) and not advisory_days.day_request(question):
+        return 'ordinary'
+    subject = memory_events._THIRD.sub('他', _RELATION_TOPIC.sub(r'\1', question))
     # A person in the background clause need not own the requested chart.
     # A quote or a relayed question still belongs to its original speaker.
     target = subject
-    if re.search(r'大运|交运|换运', subject):
-        if _RELAYED_READING.search(subject) or re.match(
-                r'(?:这|下面|以下)是(?!我(?:自己)?的|本人的)[^，。！？：:]{1,12}的(?:问题|原话|留言)[：:,，]', subject):
+    previous = next((r['content'] for r in reversed(recent) if r['role'] == 'user'), '')
+    if previous and not _BACK_TO_SELF.match(question) and not _SELF_SPEAKER.search(previous):
+        if _NEXT_QUOTE.search(_after_proxy(previous)) and (original == question or not _PAUSE_OTHER.match(original)):
             return 'other'
-        if '大运' in subject:
-            for recipient in _LUCK_RECIPIENT.finditer(subject):
-                name = recipient[1] or _AGES.sub('', recipient[2])
-                if name and not re.fullmatch(r'(?:我(?:自己)?|本人)(?:详细|未来|接下来)?', name):
-                    return 'other'
+        if _elliptical_reading(question) and _other_owner_before(recent):
+            return 'other'
+    if (_RELAYED_READING.search(subject) or _OTHER_TASK.search(subject)
+            or _unresolved_recipient(question)
+            or (re.search(r'(?:代问|托我问|让我问|[帮替][^，,。！？]{1,8}问|原话[：:])', subject)
+                and not re.search(r'[帮替]我问', subject))):
+        return 'other'
+    if _reading_inquiry(question):
+        return 'ordinary'
+    period = _period_intent(question)
+    if period == 'ordinary':
+        return 'ordinary'
+    proxy = _PROXY_READING.search(question)
+    if proxy and not (_SELF_BENEFICIARY.fullmatch(proxy[1])
+                      or re.fullmatch(r'我从月初?(?:到|至)月[底末]', _MONTH_WORD.sub('月', proxy[1]))
+                      or (proxy[1].startswith('我') and _METHOD.fullmatch(proxy[1][1:]))):
+        return 'other'
+    if '大运' in subject:
+        for recipient in _LUCK_RECIPIENT.finditer(subject):
+            name = recipient[1] or _AGES.sub('', recipient[2])
+            if name and not (_SELF_BENEFICIARY.fullmatch(name) or _TABLE_SCOPE.fullmatch(name)):
+                return 'other'
     if (not advisory_days._QUOTES.search(question)
             and not re.search(r'说|转述|代问|让我问|问[，,。！？!?]', subject)):
         target = re.split(r'[，,。；;！？!?\n]\s*(?=(?:帮我|给我|请|看看?|算算?|分析|解读|那){0,3}'
                           r'(?:我的|我自己的|本人的?)(?:命盘|八字|大运|起运|交运))', subject)[-1]
     if (_OTHER_READING.search(subject) or dao_context._GROUP.search(question)
-            or re.search(r'(?:他|对方|另一个|另一张|别人|别的).{0,14}(?:大运|起运|交运|八字|命盘)', target)
-            or re.search(r'(?:别|不要|不准|不用|不许)(?:再)?(?:查|读|取|用|看)(?:取|看)?我(?:的)?(?:信息|资料|生辰|档案)', question)):
+            or re.search(r'(?:他|对方|另一个|另一张|别人|别的).{0,14}(?:大运|起运|交运|八字|命盘)', target)):
         return 'other'
     if '大运表' in question and re.search(r'什么是|是什么|什么意思|怎么说|翻译|英文|英语|怎么读|怎么写', question):
         return 'theory'
-    if not period and not _READING_TOPICS.search(question) and (
+    if not period and not _READING_TOPICS.search(question) and not _own_outlook(question) and (
             _QUANTITY.search(question) or _third_report(question) == 'independent'):
         return 'ordinary'
     if _TERM_QUESTION.fullmatch(question):
@@ -837,7 +1208,8 @@ def reading_anchor(question, prior, recent):
     import memory_events
 
     start = visible_reading(prior, recent)
-    if start is None or memory_events._CUT.search(question) or dao_context._STOP.search(question):
+    if (start is None or memory_events._CUT.search(question) or dao_context._STOP.search(question)
+            or reading_barrier(prior['question']) == 'other'):
         return None
     bridged = False
     for row in recent[start + 2:]:
@@ -862,6 +1234,7 @@ def reading_anchor(question, prior, recent):
     return anchor
 
 
+_QUOTE_INTRO = re.compile(r'原话|语音|转写|转文字|转述|留言|转发')
 _NEXT_QUOTE = re.compile(
     r'(?:下一?[句条段]|接下来|下[面边]).{0,24}(?:原话|语音|代问|转写|转文字|转述|留言|的问题|问的)'
     r'|转发.{0,16}(?:原话|问题|消息|留言)|把.{0,16}(?:原话|问题|消息|留言)(?:复制|转发|发|贴)(?:给)?你'
@@ -871,14 +1244,21 @@ _AGE = r'(?:\d{1,3}|一?百|[一二三四五六七八九]?十[一二三四五六
 _AGES = re.compile(
     rf'(?<![\d零一二两三四五六七八九十百])(?:从)?({_AGE})(?:(?:周?岁)?(?:到|至|[-~～—–])({_AGE}))?周?岁'
     r'(之后|以后|起|开始|之前|以前|之间)?')
-# “给谁排” and “排谁的” both identify the recipient. The method and
-# ordering following the recipient do not form part of a name.
+_EXCLUDE_SELF = re.compile(
+    rf'(?:(?:没(?:有)?|不是?)(?:在|要|想)?(?:看|算|查|问|给|替|帮){_OWNER}'
+    rf'|{_OWNER}(?:这回|这次|暂时|先)*(?:不|不用|别)(?:查|看|算|排|问)了?)(?=[，,。！？；;]|$)')
+_SEPARATE_RECIPIENT = re.compile(
+    r'(?:^|[，,。；;])(?:这次|现在|麻烦|请|是|要|想)*[给替帮为]([^，,。！？；;排列表查算讲看]{1,8}?)的?(?=[，,。！？；;]|$)')
+# Separate the recipient in 给谁排 or 排谁的 from the requested table range.
 _LUCK_RECIPIENT = re.compile(
-    r'(?:给|替|为)([^，。！？、,]{1,10}?)(?=按|重新|从头|排|列|整理|梳理)'
-    r'|(?:排|列|整理|梳理|把)(?:一下|一[张份]|出)?([^，。！？、,]{1,24}?)的大运')
+    r'(?:给|替|为|帮)([^，。！？、,]{1,10}?)(?=按|重新|从|重?[排列]|整理|梳理|把)'
+    r'|(?:排|列|整理|梳理|把)(?:一?下|一?[张份]|出)?([^，。！？、,]{1,24}?)的大运')
+_TABLE_RANGE = r'(?:详细|未来|接下来|完整|一生|全部|各步|每一?步)'
+_TABLE_SCOPE = re.compile(rf'(?:{_OWNER})?{_TABLE_RANGE}?')
+_OWN_TABLE = re.compile(rf'(?:把|排|列|整理|梳理)(?:一?下|一?[张份]|出)?{_OWNER}{_TABLE_RANGE}?的?大运')
 _SELF_SPEAKER = re.compile(
     r'(?:^|[，,。；;])(?:接下来|下面|下一?[句条])?是?(?:我(?:接下来)?自己|我本人|本人)(?:来?问|的问题)[。！!\s]*$')
-_BACK_TO_SELF = re.compile(r'^(?:现在|这次)?(?:改问|换回|说回|问回|回到)(?:我自己|我本人|本人)[，,。；;]?')
+_BACK_TO_SELF = re.compile(r'^(?:现在|这次)?(?:(?:改问|改查|改看|改算|换回?|换到|换成|说回|问回|回到|轮到)(?:我自己|我本人|本人)|轮到我了)[，,。；;]?')
 _WHEN_LUCK = r'(?:什么时候|啥时候|何时|几时|哪一?[年月日天]|几号|几月几号)'
 _WHICH_LUCK = r'(?:哪一?步|什么|啥|哪一?个|第几步)'
 _LUCK_PERIOD = rf'(?:{_WHICH_LUCK}大运|大运(?:是|走到?)?{_WHICH_LUCK})'
@@ -893,14 +1273,14 @@ _DIRECT_PERIOD = re.compile(
     rf'(?:请|麻烦你?)?(?:帮我|给我)(?:查查?|看看?|算算?|核对)(?:一?下)?'
     rf'(?:现在|目前|眼下|当前|正在)(?:在|正)?走的?是?{_LUCK_PERIOD}[啊呢吗？?。]*')
 _LUCK_SOURCE = re.compile(
-    r'(?:按(?:照)?|照|用|根据)(?:我|本人)的?(?:存好|保存|已存|已保存)?的?(?:生辰|出生资料|资料|档案|八[字自]|命盘)')
+    r'(?:按(?:照)?|照|用|根据)(?:我(?:自己|本人)?|本人)的?(?:存好|保存|已存|已保存)?的?(?:生辰|出生资料|资料|档案|八[字自]|命盘)')
 
 
 # “我” may be the beneficiary or a possessive. Only accept an entire
 # first-person phrase with an optional chart source and verb modifiers.
 _SELF_BENEFICIARY = re.compile(
-    rf'(?:我(?:自己|本人)?|本人|自己)(?:{_LUCK_SOURCE.pattern})?'
-    r'(?:再|先|重新|直接|顺便)?(?:(?:好好|仔细|详细|认真|简单|具体|大概|快速)地?)?')
+    rf'(?:我(?:自己|本人|(?:这个)?{_ACCOUNT_OWNER})?|本人|自己)(?:{_LUCK_SOURCE.pattern}|{_CALENDAR_METHOD}|(?:按(?:照)?|用|从|根据)(?:命?盘|八字|四柱))?'
+    r'(?:再|先|重新|直接|顺便|按月|逐月|按年|逐年)?(?:(?:好好|仔细|详细|认真|简单|具体|大概|快速|重点)地?)?')
 
 
 def _prior_luck_owner_excluded(previous):
@@ -918,6 +1298,52 @@ def _prior_luck_owner_excluded(previous):
         r'(?:聊|问|看)(?:我的?)?他(?=[，,。！？]|$)|(?:让|手机给)(?:我的?)?他'
         r'|(?:我是|现在是)他|他(?:的?(?:出生|资料|问题)|发给我的问题)'
         r'|(?:提?问|看)的人是(?!我自己|本人|我[。，,！!]|我$)|不问我自己', subject))
+
+
+_PAUSE_READING = re.compile(
+    r'(?:大运表?|命盘|排盘|[这那]张表)(?:的事)?(?:暂时|先)?(?:放下|放一边|搁置|不看)'
+    r'|(?:先不|暂时不|不要|不用|别)(?:再|继续|接着)?(?:看|算|排|讲|分析|聊)(?:大运|命盘|运势)')
+
+
+def pauses_reading(question):
+    """A pause followed by another reading changes the scope, not the task."""
+    text = advisory_days._QUOTES.sub('', question)
+    pause = _PAUSE_READING.search(text)
+    if not pause:
+        return False
+    rest = text[pause.end():].lstrip('了吧，,。！；; ')
+    return not (_READING_TOPICS.search(rest) or _OUTLOOK_TOPIC.search(rest)
+                or re.search(_OWN_SOURCE, rest) or _BACK_TO_SELF.match(rest))
+
+
+def other_reading_window(nearby, bound_owner=None):
+    """Remove owner lookups as pairs, retaining details supplied for the other person."""
+    import dao_context
+
+    keep = []
+    owner = False
+    for index, row in enumerate(nearby):
+        if row['role'] != 'user':
+            continue
+        text = row['content']
+        pair = nearby[index:index + 2]
+        if len(pair) == 2 and pair[-1]['role'] != 'assistant':
+            pair = pair[:1]
+        # Direct profile readbacks do not have a personal_readings row.
+        # Check the deterministic reply too. Free-form questions vary.
+        readback = len(pair) == 2 and re.search(
+            r'档案中的生日是|你的日主是|你保存的出生地是|出生时间是当地|保存的出生地经度是|'
+            r'记录的时区是|你在设置里填的排运性别是|你的用户名是', pair[-1]['content'])
+        proxy = (_prior_luck_owner_excluded(text) or _NEXT_QUOTE.search(_after_proxy(text))
+                 or dao_context._PAIR.search(text))
+        owner = row is bound_owner or readback or (not proxy and (
+            _READING_TOPICS.search(text) or _own_outlook(text) or dao_context._OWN_LOOKUP.fullmatch(text)
+            or re.search(r'(?:我(?:自己|本人)?|本人)(?:的|哪天|什么时候|哪年)?(?:生日|出生|档案|个人资料|用户名)', text)
+            or re.search(r'(?:我(?:自己|本人)?|本人)(?:是|生于|出生于)?\d{2,4}年[^。！？,，]{0,12}(?:出生|生的)', text)
+            or owner and _elliptical_reading(text)))
+        if not owner:
+            keep.extend(pair)
+    return keep
 
 
 def single_luck_request(question, routes):
@@ -945,6 +1371,13 @@ def reading_plan(question, routes, prior, previous_mode):
     if single_luck_request(question, routes):
         return dict(routes, reading_action='new'), None
     action = routes.get('reading_action')
+    # The semantic route already selected the owner's chart. A bare
+    # personal/self proposal still needs a period when the user explicitly
+    # asked to use that record. A life decision alone grants no access.
+    if (not action and routes.get('route') == 'personal' and routes.get('chart_request') == 'self'
+            and _LUCK_SOURCE.search(question) and mentions_period(question)
+            and light_dialogue.life_choice(question) and not re.search(r'简历|履历|履职|面试材料', question)):
+        return dict(routes, reading_action='new', reading_focus=personal_focus(question, {}, [])), None
     period = _period_intent(question)
     current = _CURRENT_OUTLOOK.fullmatch(question) or period == 'self'
     explicit = (_CHART_REQUEST.fullmatch(question) or _DAILY_READING.fullmatch(question)
@@ -988,6 +1421,10 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
         saved_pillars = (profile or {}).get('pillars') or {}
         available = [k for k in ('year','month','day','hour') if reading_context.valid_pillar(saved_pillars.get(k))]
         routing = ROUTING
+        if app:
+            routing += ('\n普通聊天若在选餐、选饮料、选食材或询问忌口，JSON 另给 meal_for。'
+                        '结合 recent，以谁实际吃喝为准，本人用 self，代别人用 other，明确询问本人饮食偏好用 recall。'
+                        '说“帮我”未必是自己吃。拒用偏好、创作、讲知识和仅提到食物时用 skip，其余任务省略此字段。')
         if light_dialogue.incident(outlook_task(question) if app else question):
             routing += ('\n只担心一次意外有无预兆时选 chat。另问自己这阵子的运或承接前文求解读时按所问判断。'
                         '若是台词或翻译、代写，仍按原任务标 text_task。')
@@ -1048,24 +1485,32 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
             text_task = bool(ongoing_translation(question, (r['content'] for r in reversed(nearby) if r['role'] == 'user')))
     # Apply the account boundary before any early return to the ordinary writer.
     if not text_task and not test_chart:
-        active = advisory_days.active_text(question)
-        # The final task overrides a stale personal proposal, including one
-        # returned as plain JSON when no tool was offered for a comparison.
-        if app and _END_READING.search(active):
-            return {'route':'chat', 'chart_request':'none'}, False, False
-        period = _DATED_OTHER.search(active) if app else None
-        proxy = _PROXY_READING.search(active) if app else None
-        if app and (_INDIVIDUAL_OTHER.search(active)
-                    or (proxy and not _SELF_BENEFICIARY.fullmatch(proxy[1]))
-                    or (period and (_YEAR_WORD.match(period[1]) or _MONTH_WORD.match(period[1])))):
-            return {'route':'chat', 'chart_request':'other'}, False, False
-        # A first-person question in an announced quotation belongs to its
-        # speaker. Only the immediately preceding user can announce this turn.
+        task = _single_task(active) if app else question
+        switched = task != active or _BACK_TO_SELF.match(task)
+        active = advisory_days.active_text(task)
+        if app:
+            if _PROFILE_EDIT.match(active):
+                return {'route':'chat', 'chart_request':'other', 'setup_requested':True}, False, False
+            barrier = reading_barrier(feng_shui.active_request(question), nearby)
+            if barrier == 'theory':
+                return {'route':'theory', 'chart_request':'none'}, False, False
+            if (_END_READING.search(active) or barrier == 'other'
+                    or (barrier == 'ordinary' and _OTHER_TASK.search(active))):
+                return {'route':'chat', 'chart_request':'other'}, False, False
+            own = _own_outlook(active) or (_METHOD.search(active) and asks_personal_reading(active)
+                                           and not re.search(r'大运|起运|交运|换运', active))
+            if subject == 'other' and own and not switched and re.search(rf'{_LOOK}{_OWNER}', active):
+                previous = next((r['content'] for r in reversed(nearby) if r['role'] == 'user'), '')
+                switched = _OTHER_TASK.search(previous)
+            if (reading_tools and not barrier and own and not advisory_days._QUOTES.search(question)
+                    and (subject != 'other' or switched)
+                    and (route != 'personal' or subject != 'self' or routes.get('reading_action') == 'schedule')
+                    and not (routes.get('delivery_language') or routes.get('setup_requested'))):
+                return {'route':'personal', 'chart_request':'self', 'reading_action':'new',
+                        'reading_focus':personal_focus(active, {}, nearby)}, factual, text_task
         if (app and routes.get('reading_action') in ('new', 'schedule') and not _BACK_TO_SELF.match(question)
                 and re.search(r'大运|交运|换运', question)):
             previous = next((r['content'] for r in reversed(nearby) if r['role'] == 'user'), '')
-            if _NEXT_QUOTE.search(previous) and not _SELF_SPEAKER.search(previous):
-                return {'route':'chat', 'chart_request':'other'}, factual, text_task
             # A direct request can omit the subject after ordinary conversation.
             # Preserve a previously named chart owner until the speaker changes.
             if _DIRECT_PERIOD.fullmatch(question):

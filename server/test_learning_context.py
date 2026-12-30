@@ -9,6 +9,27 @@ def history(*questions):
 
 
 class SubjectTests(unittest.TestCase):
+    def test_same_turn_reference_needs_one_compatible_person(self):
+        earlier = history('我姐今年工作运怎么样？')
+        for q, kind, name, continuity in (
+                ('我姐想问她不换岗、继续留任的话会怎样？', 'other', '姐姐', 'continue'),
+                ('我哥也想问。先不看哥哥，接着讲我姐姐，能涨薪吗？', 'other', '姐姐', 'continue'),
+                ('室友决定跟我创业，我俩合盘看看。', 'pair', '室友', 'switch'),
+                ('我朋友也要创业，把我和她的八字放一起看。', 'pair', '朋友', 'switch')):
+            with self.subTest(q=q):
+                owner, change, _ = context.resolve_subject(q, earlier)
+                self.assertEqual((owner.kind, owner.person, change), (kind, name, continuity))
+        for q in ('我同事和我姐姐也要过来，把她和我的盘放一起看好吗？',
+                  '我哥哥也要过来，把她和我的盘放一起看好吗？',
+                  '我姐想知道她或我，谁更合适？',
+                  '我弟跟我老公都在公司，他有机会升职吗？'):
+            self.assertEqual(context.resolve_subject(q, [])[1], 'clarify')
+
+    def test_explicit_chart_question_establishes_self(self):
+        earlier = history('按我一人的盘看去异地创业顺不顺。')
+        owner, change, _ = context.resolve_subject('继续只看我的盘，我会顺利吗？', earlier)
+        self.assertEqual((owner.kind, change), ('self', 'continue'))
+
     def test_ambiguous_pronoun_blocks_personal_lookup_until_selected(self):
         for intro, name in [
             ('大姐与二姐的生日都填了吗？', '二姐'),
@@ -435,3 +456,100 @@ class SubjectTests(unittest.TestCase):
         for target in ('我个人', '我丈夫一个人'):
             owner = context.resolve_subject(f'那只说{target}的理财习惯呢？', prior)[0]
             self.assertEqual(owner.topic, '理财习惯')
+
+    def test_role_name_and_activity_have_separate_boundaries(self):
+        pair = history('我跟搭档小宁合个盘吧。')
+        owner, continuity, _ = context.resolve_subject('只看她一个人，带项目的事业运如何？', pair)
+        self.assertEqual((owner.person, continuity), ('小宁', 'switch'))
+        owner = context.resolve_subject('小方想开小超市，帮她看看财运。', [])[0]
+        self.assertEqual(owner.person, '小方')
+        for name, expected in [('小雨', 'continue'), ('小陆', 'switch')]:
+            owner, continuity, _ = context.resolve_subject(
+                f'还是同事{name}，他明年能升职吗？', history('替同事小雨看看工作运。'))
+            self.assertEqual((owner.person, continuity), ('同事' + name, expected))
+
+    def test_end_or_new_task_and_excluded_owner(self):
+        prior = history('给我看看明年的财运。')
+        for tail, expected in [('谢谢你', 'end'), ('教我做道菜', 'switch')]:
+            self.assertEqual(context.resolve_subject('财运先说到这里，' + tail + '。', prior)[1], expected)
+        owner, continuity, _ = context.resolve_subject('不加我堂哥，继续说我下半年的财运。', prior)
+        self.assertEqual((owner.kind, continuity), ('self', 'continue'))
+
+    def test_period_is_not_the_owner_of_a_lookup(self):
+        for noun, kind in [('明天', 'self'), ('陈舟', 'other')]:
+            owner = context.resolve_subject(f'帮我查一下{noun}的流日。', [])[0]
+            self.assertEqual(owner.kind, kind)
+
+    def test_role_disambiguates_same_name(self):
+        prior = history('帮我看老师林远今年的财运。')
+        for role, expected in [('老师', 'continue'), ('学生', 'switch')]:
+            question = f'学生和老师都叫林远，这次只看{role}林远的健康。'
+            subject, action, _ = context.resolve_subject(question, prior)
+            self.assertEqual((subject.person, subject.topic, action), (role + '林远', '健康', expected))
+
+    def test_solo_choice_requires_an_identifiable_partner(self):
+        prior = history('两位学员小陈和大林平常合作，合盘看搭配。')
+        result = context.run(dict(question='就从他开始吧。', history=prior), 1)
+        self.assertEqual(result['actual']['continuity'], 'clarify')
+        self.assertIn('小陈还是大林', result['output'])
+        self.assertEqual(context.resolve_subject('那只看大林呢？', prior)[0].person, '大林')
+        mine = history('我和小陈合盘看合作。')
+        self.assertEqual(context.resolve_subject('按我和他的合盘继续分析吧。', mine)[1], 'continue')
+        self.assertEqual(context.resolve_subject('伙伴不参与了，看我独自经营的财运。', mine)[0].kind, 'self')
+
+    def test_closing_a_topic_need_not_end_the_reading(self):
+        prior = history('我想按盘看学画能不能坚持。')
+        for tail, expected in [('剩下的我自己考虑', 'end'), ('接着看我的财运', 'continue')]:
+            self.assertEqual(context.resolve_subject('绘画就说到这里就好，' + tail, prior)[1], expected)
+
+    def test_activity_and_date_belong_to_the_selected_reader(self):
+        prior = history('看看我的事业运。')
+        for question in ['人还是我，岗位换了一份，能干好吗？', '照旧看明天全天的演出运。',
+                         '她想看今年，我想先看看我在明年一整年的求职运气。']:
+            subject, action, _ = context.resolve_subject(question, prior)
+            self.assertEqual((subject.kind, action), ('self', 'continue'))
+        self.assertEqual(context.resolve_subject('请按八字看张平的财运。', prior)[0].person, '张平')
+        self.assertTrue(context.non_owner('我要给我学生看看明年的财运。', prior))
+
+    def test_new_speaker_activity_and_final_veto(self):
+        prior = history('请看看我哥的工作运。')
+        switch = '哥哥这边先聊到这。接下来问我自己，'
+        result = context.run(dict(question=switch + '我开工作室的运势怎么样？', history=prior), 1)
+        self.assertEqual(result['actual'], dict(subject='self', continuity='switch'))
+        self.assertIn('开工作室', result['output'])
+        self.assertTrue(result['evidence']['profile_revision'])
+        self.assertEqual(context.resolve_subject(switch + '算了不讲了。', prior)[1], 'end')
+        self.assertTrue(context.non_owner(switch + '小孙的运势如何？', prior))
+        self.assertTrue(context.non_owner('现在不问我自己，继续看我哥的财运。', prior))
+
+    def test_same_person_can_change_topic_and_retract_a_field(self):
+        prior = history('请看我最近的工作。')
+        result = context.run(dict(question='工作那段先到这儿吧，接着看我报名比赛的运气。', history=prior), 1)
+        self.assertEqual(result['actual'], dict(subject='self', continuity='continue'))
+        self.assertIn('报名比赛', result['output'])
+        self.assertNotIn('工作', result['output'])
+        owner, _, _ = context.resolve_subject('我当时有没有选择闰月？不是查生日。', [])
+        self.assertEqual((owner.kind, owner.topic), ('self', '闰月'))
+
+    def test_role_prefix_can_be_omitted_but_not_replaced(self):
+        prior = history('看同事小林今年的工作运。')
+        owner, move, _ = context.resolve_subject('看小林今年的财运。', prior)
+        self.assertEqual((owner.person, move), ('同事小林', 'continue'))
+        owner, move, _ = context.resolve_subject('看学生小林今年的财运。', prior)
+        self.assertEqual((owner.person, move), ('学生小林', 'switch'))
+        pair = context.resolve_subject('我和爱人老为了钱争执，看看我们的合盘。', [])[0]
+        self.assertEqual(pair.person, '爱人')
+
+    def test_compare_alternatives_after_a_personal_question(self):
+        prior = history('帮我看妹妹的事业运。')
+        q = '她留在本地，会更好些吗？'
+        owner, move, _ = context.resolve_subject(q, prior)
+        self.assertEqual((owner.person, move), ('妹妹', 'continue'))
+        self.assertNotEqual(context.resolve_subject(q, [])[0].kind, 'self')
+        owner, move, _ = context.resolve_subject('她的先放一下，我准备考证，我自己复习会顺些吗？', prior)
+        self.assertEqual((owner.person, owner.topic, move), ('本人', '考证', 'switch'))
+        self.assertEqual(context.resolve_subject('改天再算吧。', prior)[1], 'end')
+
+    def test_unrelated_comparative_question_drops_topic(self):
+        owner, move, _ = context.resolve_subject('我换一种颜色，会更好些吗？', history('看我的工作运。'))
+        self.assertEqual((owner.kind, move), ('none', 'switch'))

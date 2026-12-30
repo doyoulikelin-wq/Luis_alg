@@ -53,8 +53,8 @@ _PAIR_FOLLOW = re.compile(
     r'(?:另外?一[个位]|对方)(?:不清楚)?|反过来|反着看|谁看谁|[这那]样算(?:靠谱|准)|(?:我俩)?能(?:不能)?先?[看算])[呢吗啊呀吧]*')
 
 
-class EmptyModelAnswer(Fault):
-    """Provider reported success but returned no visible JSON answer."""
+class InvalidJSONAnswer(Fault):
+    """A completed answer was empty or could not be parsed as JSON."""
 
 
 def dedupe(rows):
@@ -315,6 +315,11 @@ def answer_instructions(data):
     professional = data['route'] in ('theory','personal') and 'chart_limit' not in data
     renli = data.get('answer_mode') == 'renli' and data['route'] == 'chat'
     system = _renli_instructions(data) if renli else PERSONA + (PROFESSIONAL if professional else '')
+    if data.get('dietary_preferences'):
+        system += ('\ndietary_preferences 是本人说过的饮食偏好，只用于选择合适的菜品和食材。'
+                   '先按本轮要求选好合适的食物，回答只写用到的食材、做法或理由。'
+                   '用户本轮没提的忌口名称不要出现在回复中，连“不放、避开、换掉”的备注也省去。'
+                   '本人明确询问自己的偏好或变更记录时，直接回答所问的内容。')
     if data['route'] == 'chat' and not renli and not language:
         system += ('\n日常问题直接给可执行的简短回答，先检查用户的限制和必要条件。'
                    '数量、用具和步骤要前后一致。避免引入未说明的特殊材质，盛过食物的用具仍要洗，别让生熟食混用。')
@@ -445,6 +450,32 @@ _MISSING_LAYER = re.compile(
     rf'|(?:你的?)?({_LAYERS})(?:干支)?(?:这次|本轮|这轮|目前|现在)?{_ABSENT}')
 
 
+_NATAL_ASSERTION = re.compile(r'你的([年月日时]柱|日主|日干|日元)(?:是|为|[：:])([^。！!]{1,2})[。！!]?')
+_UNSUPPORTED_APOLOGY = re.compile(
+    r'(?:(?:抱歉|对不起|你说得对)[，,])?我?(?:刚才|之前|前面|上一轮|上次)我?(?:说|算|写|看|报|弄)错了')
+
+
+def _confirmed_natal(question, prior, chart):
+    """Only a single, explicit self-check of the exact assertion in the prior reply."""
+    if chart.get('status') != 'ready' or not (claim := _NATAL_ASSERTION.fullmatch(prior.strip())):
+        return
+    label, value = claim.groups()
+    if not re.fullmatch(rf'(?:请|麻烦)?(?:帮我|你)?(?:再|重新)?(?:核对|核实|复查|校验|确认)(?:一下|下|一遍)?'
+                        rf'我(?:本人|自己)?的{label}[吧吗呢。？！!?]*', question.strip()):
+        return
+    slot = next((k for k, name in reading_context._POSITIONS.items() if label == name), 'day')
+    pillar = chart.get('natal', {}).get('pillars', {}).get(slot, {}).get('ganzhi')
+    if not reading_context.valid_pillar(pillar):
+        return
+    expected = pillar
+    if not label.endswith('柱'):
+        expected = pillar[0]
+        if len(value) == 2:
+            expected += reading_context._ELEMENTS[reading_context._STEMS.index(expected) // 2]
+    if expected == value:
+        return label, value
+
+
 def _review_claims(data, checks, emit):
     question = data['question']
     if (data['route'] not in ('personal', 'theory') and data.get('answer_mode') != 'renli'):
@@ -465,7 +496,10 @@ def _review_claims(data, checks, emit):
 
     rows = feng_shui.current_thread(data.get('memory', {}))
     prior = rows[-1]['content'] if rows and rows[-1]['role'] == 'assistant' and rows[-1].get('is_current', True) else ''
-    if known or _READING_CONTEXT.search(prior):
+    confirmed = _confirmed_natal(question, prior, chart) if data['route'] == 'personal' and checks else None
+    if confirmed:
+        checks['confirmed_natal'] = confirmed
+    if confirmed or known or _READING_CONTEXT.search(prior):
         verify = re.search(r'核实|重算|核对|复查|说错|算错|不对|有误|纠正|你确定|是不是错|你记错', question)
         return _ClaimReview(known, prior, checks, emit, verify)
 
@@ -473,6 +507,7 @@ def _review_claims(data, checks, emit):
 class _ClaimReview:
     """Hold candidate sentences only. Ordinary text can stream from the first chunk."""
     def __init__(self, known, prior, checks, emit, verify):
+        self.confirmed = (checks or {}).get('confirmed_natal')
         self.known, self.prior, self.checks = known, prior, checks
         self.emit, self.verify = emit, verify
         self.fallback = None
@@ -480,8 +515,14 @@ class _ClaimReview:
         self.inside = False
         self.shown = self.changed = False
 
-    def check(self, text):
+    def check(self, text, opening):
         line = text.rstrip().rstrip('。！!')
+        if opening and self.confirmed:
+            label, value = self.confirmed
+            if _UNSUPPORTED_APOLOGY.fullmatch(line):
+                return '核对过了，和上一答一致。'
+            if re.fullmatch(rf'(?:我)?(?:目前|现在|暂时)?(?:无法|不能|没法)(?:确认|核实)(?:你的)?{label}', line):
+                return f'你的{label}是{value}。'
         if self.known and (missing := _MISSING_LAYER.fullmatch(line)):
             labels = re.split('[、和及]', missing[1] or missing[2])
             if all(label in self.known for label in labels):
@@ -520,7 +561,7 @@ class _ClaimReview:
                         prefix.startswith(_EARLIER) or any(p.startswith(prefix) for p in _EARLIER))):
                     self.pending = piece
                     break
-                reviewed = self.check(start) if len(start) <= 48 else start
+                reviewed = self.check(start, not self.shown and not output) if len(start) <= 48 else start
                 if reviewed != start:
                     self.changed = True
                     piece = piece[:len(piece) - len(start)] + reviewed if reviewed else ''
@@ -543,7 +584,7 @@ class _ClaimReview:
             self.feed('', final=True)
         if self.emit and not self.changed:
             return message
-        self.inside = False
+        self.inside = self.shown = False
         result = self.render(message, final=True).strip()
         if not result and self.changed:
             # Only a verified fact can replace a complete answer.
@@ -599,7 +640,7 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
         except Fault as error:
             if getattr(error, 'model_issue', None) in ('refusal', 'truncated'):
                 raise
-            if not isinstance(error,EmptyModelAnswer) and not (
+            if not isinstance(error, InvalidJSONAnswer) and not (
                     error.code == 'model_response' and data.get('chart_reading',{}).get('status') == 'ready'):
                 raise
             # No text reached the client. Collect the normal text stream and

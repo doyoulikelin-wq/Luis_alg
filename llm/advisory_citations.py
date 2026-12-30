@@ -90,6 +90,9 @@ class CitedProse:
                 elif (self.direct_claim.search(sentence)
                       or re.search(r'《[^《》]+》(?:中|里|里头|的|有)?[：:\s]*$',sentence[:offset])):
                     return None
+                elif not self.sent and not sentence[:offset].strip() and self.checks and self.checks.get('confirmed_natal'):
+                    # Keep a quoted opening distinct from the assistant's own retraction.
+                    rendered.append(sentence[offset:end + 1])
                 else:
                     # Ordinary emphasis, an example, or user wording has no textual attribution.
                     rendered.append(literal)
