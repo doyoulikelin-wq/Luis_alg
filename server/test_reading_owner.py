@@ -358,6 +358,68 @@ class ReadingOwnerTests(unittest.TestCase):
                 self.check_turn(text, False)
                 self.assertFalse(self.turns.routed[-1].get('reading_tools'))
 
+    def test_return_to_another_chart_keeps_their_details_only(self):
+        self.turns.route = dict(route='chat', chart_request='other')
+        self.turns.ask('一起练琴的前辈是1986年出生的，先讲他的工作。')
+        self.turns.route = dict(route='profile', fields=['date'])
+        self.assertIn('2000年', self.turns.ask('我的档案里生日填的是几月几号？')['content'])
+        self.turns.route = dict(route='personal', chart_request='self', reading_focus=['chart'])
+        for q in ('咱们转回前辈那张盘，他做合伙人顺吗？', '刚才那位前辈，他自己的事业运往哪走？'):
+            payload = self.check_turn(q, False)
+            self.assertFalse(self.turns.routed[-1].get('reading_tools'))
+            for view in (self.turns.routed[-1]['recent'], payload['memory']):
+                self.assertIn('1986年', str(view))
+                self.assertNotIn('2000年', str(view))
+        self.check_turn('换回我自己的那张盘，我的工作运如何？', True)
+        self.assertFalse(routing._unresolved_recipient('帮我看看这张盘。'))
+
+    def test_relayed_message_cannot_end_a_device_loan(self):
+        self.turns.route = dict(route='personal', chart_request='self', reading_focus=['chart'])
+        self.turns.ask('我借用了朋友的手机。')
+        self.turns.ask('我复述一下她的语音。')
+        self.turns.ask('我是号主本人。')
+        self.check_turn('按我的八字看我能不能创业。', False)
+        self.assertFalse(self.turns.routed[-1].get('reading_tools'))
+        self.check_turn('我把手机拿回来了，按我的八字看我能不能创业。', True)
+
+    def test_repeated_verb_does_not_become_the_chart_owner(self):
+        self.turns.route = dict(route='personal', chart_request='self', reading_focus=['chart'])
+        for text in ('我想听听自己这个八字的整体分析。', '想听一听我那张盘的事业运。',
+                     '看一下我填的这份八字。'):
+            self.check_turn(text, True)
+        for text in ('我想听听同桌那张盘的事业运。', '换回师傅那个八字。'):
+            self.check_turn(text, False)
+
+    def test_complete_proxy_question_allows_a_new_explicit_account_chart(self):
+        self.turns.route = dict(route='personal', chart_request='self', reading_focus=['chart'])
+        prior = '我堂弟让我帮他问问，八字里看工作一般看什么？'
+        for text in ('那就换成我自己吧，按我的八字看看工作上有哪些长处？',
+                     '先聊聊我本人，从我的命盘看，我的优势在哪？'):
+            self.turns.ask(prior)
+            self.check_turn(text, True)
+            self.assertTrue(self.turns.routed[-1]['reading_tools'])
+        for text in ('还是帮堂弟看，按他的八字看看工作优势。', '那事业运呢？',
+                     '按我的命盘看我适合做什么？别用我的档案。'):
+            self.turns.ask(prior)
+            self.check_turn(text, False)
+            self.assertFalse(self.turns.routed[-1].get('reading_tools'))
+
+    def test_proxy_and_account_owner_are_independent(self):
+        self.turns.route = dict(route='personal', chart_request='self', reading_focus=['chart'])
+        request = '先聊聊我本人，从我的命盘看，我适合换工作吗？'
+        prior = '替同学问问，八字里的日主是什么意思？'
+        for notice in ('替同学问一下。', '我能替同学问八字吗？', prior + '下一句是她的原话。'):
+            self.turns.ask(notice)
+            self.check_turn(request, False)
+            self.assertFalse(self.turns.routed[-1].get('reading_tools'))
+        self.turns.ask('我是机主的室友，正在借她的手机。')
+        self.turns.ask(prior)
+        self.check_turn(request, False)
+        self.assertFalse(self.turns.routed[-1].get('reading_tools'))
+        self.turns.ask('手机还给我了，我是机主。')
+        self.turns.ask(prior)
+        self.check_turn(request, True)
+
     def test_proxy_can_end_only_with_an_explicit_new_owner(self):
         self.turns.route = dict(route='chat', chart_request='other')
         self.turns.ask('校友发来一句话让我帮忙问你。')

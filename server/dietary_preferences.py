@@ -24,13 +24,13 @@ _CHOICE = re.compile(
     r'(?:吃|喝|煮|包|炒|点|买|做|放|换|配|调|蒸|备|拌)(?:点|些|个)?(?:哪|啥|什么|点|些|个)|'
     r'(?:哪|什么|啥).{0,4}(?:馅|好吃|好做|下饭)|(?:怎么|怎样|如何|咋).{0,4}(?:做|煮|包|调|搭|配|点菜)|'
     r'(?:帮我|给我|为我|安排|设计|来|定|列|写|出).{0,8}(?:菜单|食谱|菜谱|清单|[早午晚中夜][餐饭])')
-_PREFERENCE = re.compile(r'忌口|饮食(?:偏好|习惯)|吃饭习惯|口味|食物过敏|(?:我|本人).{0,12}(?:爱|喜欢|不能|不)[吃喝]|'
+_PREFERENCE = re.compile(r'[吃喝]不惯|忌口|饮食(?:偏好|习惯)|吃饭习惯|口味|食物过敏|(?:我|本人).{0,12}(?:爱|喜欢|不能|不)[吃喝]|'
                          r'(?:吃|喝|菜|食物|食材).{0,8}(?:避开|不碰|不沾|忌)|(?:不碰|不沾|避开).{0,8}(?:菜|食物|食材)')
 # The requested output may describe food without choosing any for the diner.
 _NON_MEAL = re.compile(
     r'提醒|备忘|(?:代写|写|拟)(?:一|几)?[条句段封]|'
     r'包装|外袋|图案|调色|发票|订单号|小说|广告|文案|剧本|虚构|故事|台词|扮演|练习题|题目|选择题|道题|翻译|译成|改写|润色|转述|例句|引用|'
-    r'下拉菜单|菜单栏|界面|按钮|排版|模板|招牌|标题|起名|取名|名字|标语|口号|价格|成本|证件|'
+    r'下拉菜单|菜单栏|界面|按钮|排版|模板|招牌(?!菜)|标题|起名|取名|名字|标语|口号|价格|成本|证件|'
     r'阴影|构图|比喻|成语|造句|含义|什么意思|知识|由来|典故|怎么读|拼音|吃点亏|吃点苦|包[包车场月裹]|背包|红包|承包')
 _NO_USE = re.compile(r'(?:别|不要|不用|不许|不必|无需|不想|不准|禁止).{0,6}(?:根据|依据|照着|按照|套用|参考|考虑|结合|沿用|管|用)'
                      r'|(?:别|不要|不用|不必|无需)(?:再)?把[^，,。；;！？!?]{1,12}(?:算[进在]|计入)'
@@ -53,6 +53,11 @@ _ATTITUDE = re.compile(_SELF + r'(?:不喜欢|讨厌|不爱|喜欢|偏爱|爱)(?
 _AVOID = re.compile(r'避开|挑[出掉]|去掉|不放|不加|拿掉')
 _PAIRING = re.compile(r'(?:常|总|每次|长期|搭|拿|用|喜欢)[^，,。；;！!]{0,6}?(?:配|拌|蘸|加|煮|炒|烤|吃|喝)([一-龥]{1,7})(?=[，,。；;！!]|$)')
 _INVERTED = re.compile(_SELF + r'(?:' + _MEASURE + r'([一-龥]{1,8})|([一-龥]{1,8}?)' + _MEASURE + r')(?:都|也)不[吃喝碰沾]')
+# Keep a flavour statement tied to the food named by its speaker. A
+# preference about a smell, colour or design alone isn't a dietary fact.
+_UNACCUSTOMED = re.compile(_SELF + r'[吃喝]不惯([一-龥]{1,7}?)(?:的?味(?:道|儿)?)?')
+_FOOD_FIRST = re.compile(r'(?:用)?([一-龥]{1,7}?)(?:(?:[做制煮调](?:成|出来)?|味[道儿]?)的([一-龥]{1,6}))?'
+                         + _SELF + r'(?:都)?(?:不爱|不喜欢|不太喜欢|不)[吃喝]')
 _FACT = re.compile(_SELF +
     r'(?:(?P<verb>(?:不能|不太能|不喜欢|不爱|讨厌|不太|不|只|喜欢|爱|偏爱|忌|可以|能|开始)[吃喝]|[吃喝]不了|不碰|不沾|的?忌口(?:是(?:不吃|不碰)?)?|对|吃)'
     r'(?:的(?:只|就)?(?:是|有))?(?P<item>[\u3400-\u9fff、]{1,36}?)'
@@ -194,7 +199,7 @@ def dietary_turn(text):
         return True
     return bool(_reassigned(text) or (_LEVEL_CHANGE.search(text) and _LEVEL_EDIT.search(text))
                 or _SCOPED.search(text) or _INVERTED.search(text)
-                or re.search(r'不吃|不碰|不沾|不太吃|(?:不|不能|不爱|不喜欢|喜欢|只|爱|偏爱|讨厌)喝|喝不了|纯素|素食|不太能吃|不能吃|不爱吃|不喜欢吃|吃不了|喜欢吃|爱吃|讨厌吃|忌口|吃素|吃辣|只吃|食物过敏|'
+                or re.search(r'[吃喝]不惯|不吃|不碰|不沾|不太吃|(?:不|不能|不爱|不喜欢|喜欢|只|爱|偏爱|讨厌)喝|喝不了|纯素|素食|不太能吃|不能吃|不爱吃|不喜欢吃|吃不了|喜欢吃|爱吃|讨厌吃|忌口|吃素|吃辣|只吃|食物过敏|'
                           r'我对.{1,12}过敏|口味(?:偏好|改|调|换)|我(?:的)?口味|我(?:喜欢|偏爱|爱|吃得|平时吃得).{0,3}清淡', text))
 
 
@@ -282,6 +287,8 @@ _PREPARE = re.compile(
     r'|' + _INGREDIENT_LIST + r'|(?:什么|啥|哪[样种些])菜(?!单)'
     r'|([搭配调拌])一\1|(?:哪种|什么|啥).{0,4}(?:好喝|好吃|顺口|佐餐|下饭)')
 _RECALL_FOOD = re.compile(r'记得|记不记得|想得起来|回忆|回想|说过|提过|聊过|(?:之前|以前|上次)我?说')
+# Recalling an earlier preference is distinct from scheduling a reminder.
+_REMIND_TASTE = re.compile(r'提醒(?=(?:一下|下)?我(?:以前|之前|原来|曾经|上次|说过|提过|讲过|的)[^，。！？]{0,12}(?:忌口|口味|饮食偏好))')
 _NO_RECALL = re.compile(r'(?:别|不必|不要|不用|不许|无需|不准|禁止)(?:再|去|帮我|替我|继续)*(?:回忆|回想|调取|翻查)')
 _INGREDIENT_QUERY = re.compile(r'[吃喝点买]([一-龥]{1,7}?)(?:' + _HABIT + r'){0,3}(?:不[要用]?|别|只)[加放配蘸沾].{0,3}(?:哪|什么|啥)')
 _DINING_DETAIL = re.compile(r'爱[吃喝蘸]|喜欢|习惯|讲究|加[糖奶冰]|去掉|不[放加碰沾蘸用]|避开|忌口|口味')
@@ -308,10 +315,13 @@ def preference_recall(text):
     """Only an explicit question permits naming an otherwise silent preference."""
     if _SILENT_CHOICE.search(text) or _NO_RECALL.search(text):
         return False
-    if _pair_recall(text) or re.search(r'我(?:喜欢|爱|不(?:爱|喜欢|能)?)的?[吃喝碰](?:哪|什么|啥)', text):
+    if _REMIND_TASTE.search(text) or _pair_recall(text):
+        return True
+    if re.search(r'我(?:刚才?|之前|以前|上次)?(?:说过?|提过)?(?:[吃喝]不惯|(?:喜欢|爱|不(?:爱|喜欢|能)?)的?[吃喝碰])(?:哪|什么|啥)', text):
         return True
     return bool((_PREFERENCE.search(text) or _DINING_DETAIL.search(text))
-                and _ASK_DETAIL.search(text) and not _CHOICE.search(text))
+                and _ASK_DETAIL.search(text) and (not _CHOICE.search(text)
+                or _RECALL_FOOD.search(text) and re.search(r'(?:什么|哪些|啥)(?:饮食|吃饭|口味|忌口)', text)))
 
 
 def _food_topic(text):
@@ -341,9 +351,9 @@ def _food_topic(text):
 def meal_request(question):
     """Recognise active food selection or deliberate recall, before deciding who eats."""
     text = questions._QUOTE.sub('', question)
-    if _NON_MEAL.search(text) or _MEDICINE.search(text):
+    if _NON_MEAL.search(_REMIND_TASTE.sub('', text)) or _MEDICINE.search(text):
         return False
-    if _pair_recall(text):
+    if _REMIND_TASTE.search(text) or _pair_recall(text):
         return True
     if (_PREFERENCE.search(text) and not _CANCEL_CHOICE.search(text)
             and re.search(r'记得|记不记得|回忆|说过|提过|什么|哪些|哪种|啥|[？?]', text)):
@@ -381,6 +391,35 @@ def possible_meal(question):
         return False
     return any(_food_topic(part) or re.search(r'烘焙|法棍|贝果|吐司|可颂|面点|面团|馍|果酱|酱料', part)
                for part in re.split(r'[，,。；;！？!?\n]', question))
+
+
+_SERVING_CHOICE = re.compile(r'(?:哪一?|[挑选点订]一)[份道盒杯碗盘](?=好|合适|呢|吧|呀|啊|[，,。！？!?]|$)')
+_ALTERNATIVES = re.compile(r'[、和或]|还是')
+_OWN_PORTION = re.compile(r'我(?:本人|自己|一个人)[吃喝]')
+
+
+def candidate_choice(question, previous):
+    """Only allow the router to resolve a choice with actual dining context."""
+    if not allows(question) or _MEDICINE.search(question) or _CANCEL_CHOICE.search(question):
+        return False
+    if not (_SERVING_CHOICE.search(question) or _ALTERNATIVES.search(question)
+            and (_CHOICE.search(question) or re.search(r'[帮替给]我[定订选挑点]', question))):
+        return False
+    if _food_topic(question) or _OWN_PORTION.search(question):
+        return True
+    return bool(previous and allows(previous) and not _MEDICINE.search(previous)
+                and not _CANCEL_CHOICE.search(previous) and _food_topic(previous)
+                and (diner(question) == 'self' or diner(previous) == 'self'
+                     or '我' in previous and _MEAL_CONTEXT.search(previous)
+                     or re.search(r'我(?:该|要|想)?[点选挑订]', question)))
+
+
+def menu_matches(question, active):
+    # A bare choice between two unfamiliar names can also be a change of
+    # subject. Require a named food, serving unit or an actual dining verb.
+    return bool(_food_topic(question) or _SERVING_CHOICE.search(question)
+                or _OWN_PORTION.search(question)
+                or any(term in question for key in active for term in key.split(':')))
 
 
 def meal_followup(question, recent):
@@ -450,7 +489,7 @@ def diner(text):
 def allows(question):
     question = _EXCLUDE_DINER.sub('', question)
     return not (diner(question) == 'other' or _REMOVE.search(question) or _NO_USE.search(question) or _NO_RECALL.search(question)
-                or questions._QUOTE.search(question) or _NON_MEAL.search(question)
+                or questions._QUOTE.search(question) or _NON_MEAL.search(_REMIND_TASTE.sub('', question))
                 or re.search(r'(?:假[设如]|如果|要是)我(?:不[吃喝碰]|忌口)', question))
 
 
@@ -673,6 +712,17 @@ class DietaryMemory:
                 dish = None
                 if own:
                     clause = re.sub(r'^(?:也|还|并且|而且|反倒|反而|但是|但|改为)(?:我)?', '我', clause)
+                if flavour := _UNACCUSTOMED.fullmatch(clause) or _FOOD_FIRST.fullmatch(clause):
+                    item = flavour[1]
+                    dish_name = flavour[2] if flavour.re is _FOOD_FIRST else None
+                    culinary = bool(dish_name or re.search(r'味[儿道]?$', clause))
+                    if (not _OTHER.search(clause) and not _MEDICINE.search(clause)
+                            and (not dish_name or _food_topic(dish_name) or _ingredient(dish_name))
+                            and _ingredient(item, culinary_context=culinary)):
+                        self.record(item, clause, False)
+                        recorded.add(item)
+                        own = True
+                    continue
                 if (attitude := _ATTITUDE.fullmatch(clause)) and not re.fullmatch(_TASTE, attitude[1]):
                     # A name or colour alone is not a dietary statement.
                     context = parts[index + 1] if index + 1 < len(parts) else ''

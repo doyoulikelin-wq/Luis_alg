@@ -37,6 +37,21 @@ class ScheduleTurns(unittest.TestCase):
         self.number += 1
         return self.app.send(text, key=str(self.number))['message']
 
+    def test_dated_reading_after_profile_then_change_topic_and_month(self):
+        self.route = dict(route='profile', chart_request='self', fields=['date'])
+        self.assertIn('2000年', self.ask('我档案里的生日是哪天？')['content'])
+        self.route = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['month'])
+        self.ask('知道了，排一下我二〇二八年四月的工作运。')
+        self.assertEqual(self.writers[-1]['chart_reading']['periods']['month']['requested_period'], '2028年4月')
+        self.route['reading_action'] = 'continue'
+        self.ask('沿用这个时段，我的感情运呢？')
+        self.assertEqual(self.writers[-1]['prior_reading']['period_target'], '2028年4月')
+        self.assertEqual(self.writers[-1]['chart_reading']['periods']['month']['requested_period'], '2028年4月')
+        self.route['reading_action'] = 'new'
+        self.ask('四月听完了，改看二〇二八年八月，我的事业运如何？')
+        self.assertEqual(self.writers[-1]['chart_reading']['periods']['month']['requested_period'], '2028年8月')
+        self.assertEqual(set(self.writers[-1]['calendar_now']['civil_months']), {'2028-08'})
+
     def test_proxy_keeps_their_own_details_across_my_profile_lookup(self):
         self.ask('我妹妹是1998年出生的。')
         self.route = dict(route='profile', fields=['date'])

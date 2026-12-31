@@ -48,6 +48,16 @@ class FactTests(unittest.TestCase):
                 self.assertTrue(diet.dietary_turn(text))
                 self.assertEqual(self.facts(text), [text])
 
+    def test_flavour_and_fronted_food_are_owner_facts(self):
+        first = '我吃不惯榴莲的味儿'
+        second = '榴莲做的蛋糕我也不爱吃'
+        self.assertEqual(self.facts(first), [first])
+        self.assertEqual(self.facts(second), [second])
+        for split in ('，', '。'):
+            self.assertEqual(self.facts(first + split + '红茶味的冰糕我不喜欢吃'), [first, '红茶味的冰糕我不喜欢吃'])
+        self.assertEqual(self.facts('我妹妹吃不惯榴莲的味道。', '今天红茶我不喝。',
+                                    '我不喜欢香水的味儿。', '我吃不惯安眠药的味道。'), [])
+
     def test_dish_specific_choices(self):
         for text, request in (('我喝奶茶一向不加珍珠','帮我挑杯奶茶'),
                               ('我吃米粉从来都不放香菜','还记得我吃粉不加什么吗？')):

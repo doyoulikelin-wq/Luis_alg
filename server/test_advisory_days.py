@@ -296,10 +296,45 @@ class RequestedDays(unittest.TestCase):
                 self.assertEqual(segments[-1]['until_exclusive'],
                                  f'{year + month // 12}-{month % 12 + 1:02}-01T00:00:00+08:00')
 
+    def test_month_clarification_before_first_chart(self):
+        self.routing = dict(route='personal', chart_request='self', reading_action='continue', reading_focus=['month'])
+        history = [dict(role='user', content='想按我的八字看看事业。'),
+                   dict(role='assistant', content='你想看哪段时间？'),
+                   dict(role='user', content='按自然月算。'),
+                   dict(role='assistant', content='好。')]
+        for q in ('本月结束后紧接着那一个月我财运怎样？', '过完这个月，再往后那一个月，我事业运如何？',
+                  '下月我工作运咋样？', '下个月我的事业运怎么样？'):
+            with self.subTest(q=q):
+                state = {}
+                self.ask(q, recent=history, reading_state=state, on_mode=lambda mode: None, on_reading=lambda **kw: None)
+                self.assertEqual(state['current']['period_target'], '2027年1月')
+                window = self.payloads[-1]['chart_reading']['periods']['month']['civil_window']['segments']
+                self.assertEqual(window[0]['starts_at'], '2027-01-01T00:00:00+08:00')
+                self.assertEqual(window[-1]['until_exclusive'], '2027-02-01T00:00:00+08:00')
+        with patch.object(advisory, 'analyze', return_value={}):
+            self.ask('这个月我的工作运怎么样？', recent=history, reading_state={},
+                     on_mode=lambda mode: None, on_reading=lambda **kw: None)
+        window = self.payloads[-1]['chart_reading']['periods']['month']['civil_window']['segments']
+        self.assertEqual(window[0]['starts_at'], '2026-12-01T00:00:00+08:00')
+        self.assertEqual(window[-1]['until_exclusive'], '2027-01-01T00:00:00+08:00')
+        answer = self.ask('下月我工作运咋样？', recent=history, profile=None, missing_birth=('出生日期',),
+                          reading_state={}, on_mode=lambda mode: None, on_reading=lambda **kw: None)
+        self.assertIn('出生日期', answer)
+        history.extend([dict(role='user', content='换个话题，改一封邮件。'), dict(role='assistant', content='好。')])
+        for q in ('过完本月，再往后那一个月我姐财运怎么样？', '紧接着那一个月呢？', '下个月我老板运势如何？',
+                  '这个月过完，紧接着那一个月我工作安排怎么样？', '本月结束后紧接着那一个月我出差。我工作运怎么样？'):
+            with self.subTest(q=q):
+                state = {}
+                self.ask(q, recent=history, reading_state=state, on_mode=lambda mode: None, on_reading=lambda **kw: None)
+                self.assertNotIn('current', state)
+                self.assertNotIn('chart_reading', self.payloads[-1])
+
     def test_adjacent_month_preserves_comparisons_and_non_month_requests(self):
         now = CalendarClock.now(ZoneInfo('Asia/Shanghai'))
         for text, expected in (
                 ('比较这个月和下个月', [(2026, 12), (2027, 1)]),
+                (advisory_context.period_text('2028年四月，换成八月'), [(2028, 8)]),
+                (advisory_context.period_text('四月，改看八月和四月的比较'), [(2026, 4), (2026, 8)]),
                 ('本月和下个月各有一场展会，两个整月分别看', [(2026, 12), (2027, 1)]),
                 ('这个月开始跑业务，请看那一整个月', [(2026, 12)]),
                 ('三月我去旅游，紧接着那一个月内会回来', [(2026, 3)]),

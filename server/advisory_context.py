@@ -100,6 +100,15 @@ def outlook_period(text):
                 and re.search(r'(?:先|只|单独|单|就)[查算看问]', task)
                 and not re.search(r'比较|对比|分别|各自|一起|[和与及、]', lead + task)):
             event = True
+        # Replacing an earlier month is not a comparison. Keep the year
+        # attached to the new target, even when the first date was undated.
+        if (_MONTH_WORD.search(lead) and (month := _MONTH_WORD.search(task))
+                and re.match(r'(?:现在|接下来|再)?(?:换|改)(?:成|为|看|问)', task)
+                and not re.search(r'对比|比较|相比|分别|各自|一起', text)):
+            if (month['number'] and not _YEAR_WORD.search(task) and (year := _YEAR_WORD.match(lead))
+                    and _MONTH_WORD.fullmatch(lead[year.end():])):
+                return task[:month.start()] + year[0] + task[month.start():]
+            return task
         # A separately named month inside the requested interval supersedes
         # the background month. Bare edges still need their original anchor.
         named_month = (_MONTH_WORD.search(lead) and _MONTH_WORD.search(task) and MONTH_RANGE.search(task))
@@ -200,7 +209,8 @@ _MONTH_WORD = re.compile(r'(?P<number>1[0-2]|0?[1-9]|十一|十二|十|[一二�
 _MONTH_MOVE = re.compile(
     r'份?(?:结束|过完)?[，,\s]*'
     r'(?:(?:(?:再)?(?:往[前后]|向[前后]|顺延|推迟|提前)(?:再)?[挪移推延]?|再过)的?(?:那一?|[一1])'
-    r'|(?:之[前后]|以[前后]|[前后]面)(?:紧挨着|紧接着)?的?那一?)'
+    r'|(?:之[前后]|以[前后]|[前后]面)(?:紧挨着|紧接着)?的?那一?'
+    r'|后?(?:紧接着|紧随其后)的?那一?)'
     r'个(?:自然|公历)?月(?!内|里|以来|之内|时间)')
 # A narrated event can separate the date from the following month.
 # Bind a single named month, without skipping over another date.

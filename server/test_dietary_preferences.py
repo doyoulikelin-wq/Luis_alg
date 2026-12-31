@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import sqlite3
 import unittest
 
+import dietary_preferences as diet
 import memory_events
 import storage
 
@@ -29,6 +30,41 @@ class DietTests(unittest.TestCase):
         view = memory_events.Recall(self.con, 'a', 'new', question, self.now, None)
         self.history = storage.memory(self.con, 'a', 'new', question+terms, 'pending', recall=view)
         return view.dietary_preferences
+
+    def test_adjacent_menu_requires_owner_options_and_matching_route(self):
+        self.say('我吃不惯榴莲的味道，榴莲做的蛋糕我也不爱吃。')
+        self.say('我到了甜品店，想吃点冰的。')
+        question = '榴莲冻和杨枝甘露，帮我挑一个。'
+
+        def choose(text):
+            view = memory_events.Recall(self.con, 'a', 'a', text, self.now, None)
+            archive = storage.memory(self.con, 'a', 'a', text, 'pending', recall=view)
+            self.assertNotIn('榴莲', str(archive))
+            for hint in (None, 'skip', 'other'):
+                self.assertFalse(view.meal_preferences('self', hint))
+            return view.meal_preferences('self', 'self')
+
+        self.assertIn('榴莲', str(choose(question)))
+        self.assertFalse(choose('给同事带的，' + question))
+        self.assertFalse(choose('摄影和书法，帮我挑一个。'))
+        self.say('甜品是给我姐姐点的。')
+        self.assertFalse(choose(question))
+        self.assertFalse(choose('榴莲冻、杨枝甘露，换你来给我点，你点哪个？'))
+        self.assertIn('榴莲', str(self.preferences('你记得我吃不惯什么味道吗？')))
+
+    def test_menu_can_be_in_the_previous_turn_but_a_reminder_is_not_a_schedule(self):
+        self.say('我不吃鱼。')
+        self.say('菜单上写了两道招牌菜。')
+        for q in ('你建议我点哪一道？', '我要选哪份好？', '你建议我选哪份合同？'):
+            view = memory_events.Recall(self.con, 'a', 'a', q, self.now, None)
+            storage.memory(self.con, 'a', 'a', q, 'pending', recall=view)
+            self.assertEqual(view.meal_preferences('self', 'self'), [] if '合同' in q else ['我不吃鱼'])
+            self.assertEqual(view.meal_preferences('self', 'other'), [])
+        question = '提醒我以前提过的口味偏好。'
+        self.assertTrue(diet.preference_recall(question))
+        self.assertEqual(self.preferences(question), ['我不吃鱼'])
+        self.assertTrue(diet.preference_recall('你记得我平常有什么口味偏好吗？'))
+        self.assertEqual(self.preferences('提醒我明天挑一份晚餐。'), [])
 
     def test_forwarded_quote_cannot_claim_phone_or_set_a_preference(self):
         self.say('下面是朋友的原话。')

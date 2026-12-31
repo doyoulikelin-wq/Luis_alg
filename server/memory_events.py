@@ -463,6 +463,7 @@ class Recall:
         self.diet = None
         self.dietary_preferences = []
         self.needs_meal_intent = False
+        self.candidate_menu = False
         self.clear_diet = not translating and diet.clears_diet(question)
         if not translating and diet.meal_request(question):
             planning = re.search(r'帮我写.{0,5}(?:清单|菜谱|食谱|菜单)', question)
@@ -524,6 +525,9 @@ class Recall:
             # reading of the user's intent from the router.
             self.diet = diet.DietaryMemory(self.question, True)
             self.needs_meal_intent = True
+        elif diet.candidate_choice(self.question, recent[0] if recent else ""):
+            self.diet = diet.DietaryMemory(self.question, True)
+            self.candidate_menu = True
         return self.diet
 
     def meal_topic(self):
@@ -534,6 +538,8 @@ class Recall:
     def meal_preferences(self, chart_subject, purpose=None):
         # Classification can only narrow this turn's local projection.
         if purpose in ('other', 'skip') or self.needs_meal_intent and purpose not in ('self', 'recall'):
+            return []
+        if self.candidate_menu and purpose != 'self':
             return []
         # A routing hint about somebody else's chart may describe the
         # background. Only override it with an explicit first-person diner.
@@ -577,7 +583,8 @@ class Recall:
         if prior_diner == 'other':
             self.diet.allowed = False
         else:
-            self.dietary_preferences = self.diet.preferences(prior_text)
+            if not self.candidate_menu or diet.menu_matches(self.question, self.diet.active):
+                self.dietary_preferences = self.diet.preferences(prior_text)
         self.diet.done = True
 
     def select(self, rows, expanded, clean):
