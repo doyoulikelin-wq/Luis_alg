@@ -38,6 +38,74 @@ def observation_zone(context):
         return None
 
 
+# A fixed offset describes a civil clock, not a location or a DST rule.
+_CLOCK_ZONE = re.compile(
+    r'(?P<beijing>北京时间)|(?P<ew>[东西])(?P<number>\d{1,2}|十[一二三四]?|[一二两三四五六七八九])(?:时)?区'
+    r'|(?:UTC|GMT)\s*(?P<sign>[+＋\-−])\s*(?P<hours>\d{1,2})(?:[:：](?P<minutes>\d{2}))?(?![\d.])'
+    r'|(?P<iana>(?:Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific)/[A-Za-z_]+(?:/[A-Za-z_]+)?)')
+_ZONE_REQUEST = re.compile(r'(?:按|以|用|换成|改成|折算成|切换到)(?:我(?:这里|这儿|这边)?的?|当地|目的地)?$')
+_ZONE_LOCATION = re.compile(r'(?:我|这里|这边|现在|当地|目的地).{0,9}(?:在|是|到了|位于|处于|到|用)$')
+
+
+def calendar_clock(question, recent, now):
+    """Resolve one user-selected civil zone; retain the device instant."""
+    def selected(text, history):
+        text = re.sub(r'“[^”]*”|「[^」]*」|"[^"]*"', '', text)
+        choices, requested = set(), set()
+        for m in _CLOCK_ZONE.finditer(text):
+            lead = re.split(r'[。！？，,；;!?]', text[:m.start()])[-1]
+            if re.search(r'不要|不用|别按|不是|假设|如果|出生|朋友|同事|他|她', lead):
+                continue
+            explicit = _ZONE_REQUEST.search(lead)
+            if history and not _ZONE_LOCATION.search(lead) and not (
+                    explicit and re.search(r'以后|今后|接下来|一直|都按', text)):
+                continue
+            if m['beijing']:
+                name = 'Asia/Shanghai'
+            elif m['iana']:
+                name = m['iana']
+            else:
+                offset = _count(m['number'] or m['hours'])
+                if m['ew'] == '西' or m['sign'] in ('-', '−'):
+                    offset = -offset
+                # IANA's Etc/GMT signs follow POSIX, opposite to UTC offsets.
+                name = f'Etc/GMT{-offset:+d}' if offset else 'UTC'
+                if m['minutes'] not in (None, '00') or not -12 <= offset <= 14:
+                    name = None
+            (requested if explicit else choices).add(name)
+        return requested or choices
+
+    names = selected(question, False)
+    if not names and re.search(r'按设备|按手机|回国了|不在那|离开了', question):
+        return now
+    if not names:
+        for row in reversed(recent):
+            if row['role'] == 'user':
+                if re.search(r'换个话题|换人了|不在那|离开了|回国了|按设备|按手机', row['content']):
+                    break
+                names = selected(row['content'], True)
+                if names:
+                    break
+    if not names:
+        return now
+    if len(names) != 1:
+        return None
+    zone = observation_zone({'timezone': names.pop()})
+    return now.astimezone(zone) if zone else None
+
+
+def calendar_basis(question, recent, now, calendar_zone=None):
+    """Fields for routing and ordinary answers, independent of device observations."""
+    base = now.astimezone(calendar_zone) if calendar_zone else now
+    local = calendar_clock(question, recent, base)
+    if local is None:
+        return {'timezone_basis':'unresolved', 'date':None, 'timezone':None, 'at':None}
+    if local.tzinfo == now.tzinfo:
+        return {}
+    return dict(at=local.isoformat(), timezone=local.tzinfo.key, date=local.date().isoformat(),
+                timezone_basis='user_calendar' if local.tzinfo != base.tzinfo else 'current_city')
+
+
 def observation_label(at, context, now, today=False, flow_hour=None):
     observed = instant(at)
     zone = observation_zone(context)
@@ -410,10 +478,15 @@ def _festival_years(text, recent, now):
 def calendar_context(question, recent, now):
     """Public calendar facts, independent of the selected chart and any GX observation."""
     text = period_text(question)
+    facts = calendar_basis(question, recent, now)
+    if facts:
+        if not facts['timezone']:
+            return facts
+        now = now.astimezone(ZoneInfo(facts['timezone']))
     if not (_YEAR_WORD.search(text) or _MONTH_WORD.search(text) or any(name in text for name in reading_context.TERM_NAMES)
             or re.search(r'节气|交节|春节|除夕|干支|流[年月]|[子丑寅卯辰巳午未申酉戌亥]月|年柱|月柱|什么年|什么月',text)):
-        return {}
-    facts = {kind:term_window(now,kind) for kind in ('year','month')}
+        return facts
+    facts.update({kind:term_window(now,kind) for kind in ('year','month')})
     if re.search('过半|一半|大半|半个?月|月中|进度|过了几天|剩[下余多几]',text):
         facts['month_progress'] = month_progress(now,facts['month'])
     targets = calendar_targets(text,recent,['year','month'],now)
@@ -482,7 +555,7 @@ def other_observation_day(question, now):
     from advisory_days import needs_day_anchor
     if needs_day_anchor(question):
         return True
-    if re.search(r'明天|明日|后天|昨天|昨日|前天|[上下](?:个?月|周|星期)|去年|明年',question):
+    if re.search(r'明天|明日|明儿|后天|昨天|昨日|昨儿|前天|[上下](?:个?月|周|星期)|去年|明年',question):
         return True
     for date in _DATE.finditer(question):
         year, month, day = date.groups()[:3] if date.group(2) else date.groups()[3:]
@@ -493,6 +566,10 @@ def other_observation_day(question, now):
 
 def narrative_facts(profile, native, observation, focuses, routes, question, recent, now, report, *, analyze, clock):
     device_zone = observation_zone(observation)
+    local = calendar_clock(question, recent, now)
+    changed_zone = local is not None and local.tzinfo != now.tzinfo
+    if changed_zone:
+        now = local
     zone = now.tzinfo
     question = period_text(question)
     span = civil_lookup(question)
@@ -531,7 +608,7 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
         unavailable.append('month')
     short = [k for k in periods if k in ('day','hour')]
     if short:
-        if other_observation_day(question,now):
+        if local is None or changed_zone or other_observation_day(question,now):
             unavailable.extend(k for k in short if k not in unavailable)
         elif 'hour' in short and _OTHER_TIME.search(question) and 'hour' not in unavailable:
             unavailable.append('hour')
@@ -539,7 +616,7 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
               and not (monthly_years and key == 'month')
               and (key not in unavailable or key == 'luck')]
     flow = observed_at = None
-    if (set(usable) & _NARRATIVE_PERIODS.keys() and isinstance(native,dict) and native.get('samples')
+    if (local and not changed_zone and set(usable) & _NARRATIVE_PERIODS.keys() and isinstance(native,dict) and native.get('samples')
             and profile and profile.get('hour_known') is True):
         # Only use a supplied flow when GX matched the sample back to this
         # account's saved pillars and independently echoed its time and pillars.
@@ -563,7 +640,8 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
         facts.pop('observation',None)
     if periods:
         facts['calendar_timezone'] = zone.key
-        facts['timezone_basis'] = 'device_observation' if device_zone else 'beijing_fallback'
+        facts['timezone_basis'] = ('unresolved' if local is None else 'user_calendar' if changed_zone
+                                   else 'device_observation' if device_zone else 'beijing_fallback')
     if facts['status']=='ready':
         if 'chart' in focuses:
             facts['reading_notes'] = reading_notes.references(facts['natal'])

@@ -830,6 +830,16 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         recent = [r for r in memory['archive'] if r['is_current']]
     calendar_now = {'at':clock.isoformat(), 'timezone':clock.tzinfo.key, 'date':clock.date().isoformat(),
                     'timezone_basis':'device_observation' if device_zone else 'beijing_fallback'}
+    if reading_state and reading_state.get('current_only'):
+        calendar_now.update(advisory_context.calendar_basis(question, (), clock))
+        # No semantic decision may widen a source restriction or turn a
+        # calendar mention into a request to look up an account reading.
+        if on_mode:
+            on_mode('renli')
+        return _chat_answer(question, {'current_thread': []}, None, calendar_now, {}, (), False,
+                            on_delta, on_progress, renli=True,
+                            guidance='只根据用户本条消息明确提供的材料回答，不调用或推测历史对话、个人档案、记忆或命盘。'
+                                     '直接完成当前任务，缺少必要信息时只问本题需要的内容。')
     original_question = question
     guest = bool(reading_state and reading_state.get('guest'))
     if guest:
@@ -842,6 +852,8 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         companion = dietary_preferences = daily_fortune = None
         profile = native = username = None
     nearby = advisory_routing.task_window(question, recent, 12)
+    # Use the same civil date for routing and early answers as the reading tools.
+    calendar_now.update(advisory_context.calendar_basis(question, nearby, clock, calendar_zone))
     card_time = instant(daily_fortune['observed_at']) if daily_fortune else None
     question, resumed, acknowledgement = advisory_routing.resume_question(question, recent, previous_mode=previous_mode)
     if acknowledgement and not recent:

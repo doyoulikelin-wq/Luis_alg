@@ -8,7 +8,8 @@ import chart_questions
 import reading_context
 import shape_context
 import shape_knowledge
-from advisory_context import DAILY_DETAIL, activity_outlook, calendar_request, civil_lookup, instant, outlook_period
+from advisory_context import (DAILY_DETAIL, _CLOCK_ZONE, activity_outlook, calendar_clock,
+                              calendar_request, civil_lookup, instant, outlook_period)
 from almanac import DAYS
 from dao_feedback import _count
 from luck_periods import BRANCHES, shift_months
@@ -32,7 +33,7 @@ def wants_accessory(question):
     return bool(_STYLE.search(question) and not _NO_STYLE.search(question) and not _RECIPIENT.search(question))
 
 
-_OFFSETS = {'大后天': 3, '大前天': -3, '本日': 0, '后日': 2, **chart_questions._DAY_OFFSETS}
+_OFFSETS = {'今儿': 0, '明儿': 1, '昨儿': -1, '大后天': 3, '大前天': -3, '本日': 0, '后日': 2, **chart_questions._DAY_OFFSETS}
 _WORD = '|'.join(['明后两天', '明后天', '明后日', '今明两天', '今明天', *_OFFSETS])
 _NUMBER = r'(?:\d{1,4}|[一二两三四五六七八九十]{1,3}|几)'
 _SPAN = re.compile(rf'(最近|近|这|接下来|往后|之后|以后|后面|未来|接着|起|开始|连续)(?:看|连续)?的?({_NUMBER})[天日]')
@@ -281,11 +282,11 @@ def day_request(text, *, classified=False):
 def _resolve(text, clock, prior, classified=False):
     if not text or _EXCLUDE.search(text) or OTHER_PERSON.search(text) or shape_knowledge.text_task(text):
         return None
-    if '北京时间' in text:
-        clock = clock.astimezone(ZoneInfo('Asia/Shanghai'))
+    # A zone offset such as UTC-08:00 is not an appointment at eight.
+    text = _CLOCK_ZONE.sub('', text)
     original = text
     text = _civil_text(day_request(text, classified=classified))
-    if not text or re.search(r'出生|生于|生人|生日', text):
+    if not text or re.search(r'出生|生于|(?<!陌)生人|生日', text):
         return None
     recheck = bool(_RECHECK.search(text))
     short = _FOLLOW.fullmatch(_without_dates(text))
@@ -365,6 +366,13 @@ def resolve(question, recent, clock, *, classified=False, personal_window=False)
         text = activity_outlook(text)
     if not text or (personal_window and civil_lookup(text)):
         return None
+    local = calendar_clock(question, recent, clock)
+    if local is None:
+        if (classified or _TOPIC.search(text)) and (_DATE.search(text) or needs_day_anchor(text)):
+            return '请明确要按哪个时区看，或告诉我当地的公历日期。'
+        return None
+    requested_zone = local.tzinfo != clock.tzinfo
+    clock = local
     reference = (personal_window and re.search(r'(?:这|那)一?[天日]|当天', text)
                  and re.search(r'请|帮我|[查算看]|如何|怎么|[吗？?]', text)
                  and len(list(_DATE.finditer(text))) == 1)
@@ -399,7 +407,7 @@ def resolve(question, recent, clock, *, classified=False, personal_window=False)
         return '请核对公历日期，支持 1901 至 2100 年，每次可看 1 至 31 天。指定时刻时，请一次只选一个时点。'
     # Leave today's verified observation, home card and live hour on their normal path.
     if (result and result.dates == (clock.date(),) and not result.dated_origin and not result.hour
-            and not explicit_day
+            and not explicit_day and not requested_zone
             and result.clock.tzinfo == clock.tzinfo
             and not re.search(r'黄历|建除|日值|值神|[0-9][日号]|[0-9][/.-][0-9]', text)):
         return None
@@ -529,6 +537,8 @@ def answer(question, request, profile, *, compose, on_progress, stream, missing_
     windows = target.get('windows', [target])
     advice = _advice(question, request, facts, compose, on_progress, stream)
     zone = '北京时间' if request.clock.tzinfo.key == 'Asia/Shanghai' else request.clock.tzinfo.key
+    if zone.startswith('Etc/GMT'):
+        zone = 'UTC' + request.clock.strftime('%z')[:3] + ':00'
     first = '可以提前排，按历法连续纪日。' if request.recheck else ''
     if request.hour:
         point = facts['periods']['hour']

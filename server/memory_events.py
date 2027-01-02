@@ -12,6 +12,40 @@ import light_dialogue
 import storage as db
 
 
+# Source limits govern retrieval. A request not to mention something only
+# governs the response, and a quoted instruction belongs to the material.
+_CURRENT = (r'(?:本(?:轮|条|次|段)|这一?(?:轮|条|段|句话|句|次|份)|当前|眼前|下面|以下|上面)'
+            r'(?!(?:的)?(?:会话|对话|聊天记录|档案))')
+_GIVEN = r'(?:(?:我)?(?:现在|刚刚?|刚才)?(?:给|发|贴|写|提供|说)(?:出|来|给你|的)*)'
+_MATERIAL = r'(?:消息|信息|输入|材料|内容|文字|文本|描述|条件|数据|话|问题|情境|情况|图片|截图|为准)'
+_ONLY = re.compile(
+    r'(?<![不别非勿仅])(?<!不要)(?<!不用)(?:只|仅仅?|单单?|光)(?:允许|可以|能|许|需要|需|准|限于?|就)?'
+    r'(?:根据|依据|基于|参考|考虑|使用|采用|依照|按照|围绕|看|用|按|读|靠|从|凭|以|就|听)'
+    r'(?:我在?|我的|' + _GIVEN + r')?' + _CURRENT +
+    r'(?:里|中|内|的)?(?:' + _GIVEN + r'|' + _MATERIAL + r'|(?=[，,。；;：:！!？?\s]|$))|'
+    r'(?<!不)(?:范围|依据|来源|材料|信息|只|仅)(?:只|仅)?限(?:于)?' + _CURRENT)
+_HISTORY = (r'(?:历史(?:消息|对话|聊天|记录)?|聊天记录|过往(?:记录|对话|聊天)|旧(?:消息|记录|对话|聊天|建议)|'
+           r'(?:之前|以前|先前|过去|前面|上轮|上一轮|上次)(?:的|(?:聊|说|讲|提|谈)(?:过|到)?的?)?'
+           r'(?:聊天|对话|消息|内容|信息|记录|建议|话|事情?|情况|经历)|'
+           r'前文|上文|上下文|记忆)')
+_PROFILE = r'(?:(?:个人|账号|账户|生辰)?档案|个人资料|账号资料|账户资料|已保存的?资料|(?:命|八字|星|生辰)?盘|生辰资料)'
+_SOURCE = r'(?:任何|我的?|本人的?|账号中?的?|已保存的?|你(?:保存|记住)的?|过往的?)*(?:' + _HISTORY + '|' + _PROFILE + ')'
+_SOURCES = _SOURCE + r'(?:(?:和|与|或|以及|、|跟|及)' + _SOURCE + r')*'
+_NO_LOOKUP = (r'(?:禁止|不允许|不准|不许|不要|不用|无需|不得|不能|请勿|别|勿|不)(?:再|去|你|帮我|替我|主动)*'
+              r'(?:查阅?|查询|查找|查看|调取|调用|读取|检索|访问|搜[索寻]?|翻[看阅查]?|回看|'
+              r'参考|依赖|参照|结合|依据|根据|使用|利用|沿用|采纳|带入|用|看|读|套用|考虑|引入|加载)')
+_DENIED = re.compile(_NO_LOOKUP + _SOURCES + '|' + _SOURCES + r'(?:都|一律|也|请|，|,)*' + _NO_LOOKUP)
+
+
+def current_turn_only(question):
+    """Restrict the entire turn only if both source classes are excluded."""
+    request = questions._QUOTE.sub('，', re.sub(r'\s+', '', question))
+    if _ONLY.search(request):
+        return True
+    denied = '，'.join(m[0] for m in _DENIED.finditer(request))
+    return bool(re.search(_HISTORY, denied) and re.search(_PROFILE, denied))
+
+
 # Only broad, neutral prompts may leave the private thread. Never interpolate
 # the original utterance (or any model guess) into a home-screen greeting.
 _FALL = re.compile(light_dialogue._EVENTS['fall'].pattern + r'|[摔跌绊滑]了?一?[跤次]|脚下[一打]滑|扭了?[下脚]|磕了?一下|崴了?脚')

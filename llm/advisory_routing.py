@@ -296,7 +296,7 @@ def ordinary_request(question, *, photo=False):
         if (re.search(r'(?:只想|就想|我想|我们就|只).{0,4}聊聊', final)
                 and not (_DAY_SUBJECT.search(final) or re.search(_CONCEPT, final))):
             return True
-    if _READING_TOPICS.search(question):
+    if _READING_TOPICS.search(question) or _OWN_CHART_TASK.search(question):
         # Declining one method still permits an explicit request for the other.
         return feng_shui.declines_reading(question, _READING_TOPICS)
     return feng_shui.excluded(question)
@@ -1623,6 +1623,53 @@ _PROFILE_TOPIC = re.compile(
     r'历法|闰月|时辰|日主|日元|日干|[年月日时三四]柱|八字|干支|个人资料|基本信息|我.{0,5}(?:填|存|录入)的')
 
 
+_OWN_CHART_TASK = re.compile(
+    rf'(?:^|[，,。；;])(?:请你?|帮我|给我|麻烦你?|我想|想|就|只|还[是要]|再|继续|这次|先)*'
+    rf'(?:{_LOOK}|排排?|推演|翻(?:一?翻|阅)?|参照|对照|按(?:照)?|用|结合|根据|从|照){_OWNER}(?:本命盘|命盘|八字|四柱|盘(?=[上里，,。！？!?；;]|$|看|查|问|推|算|说|讲|分析|解读))')
+_PERIOD_MODIFIER = re.compile(
+    rf'{_LOOK}|{_LIFE_TOPIC}运势?|{_LIFE_TOPIC}|{_CALENDAR_OUTLOOK.pattern}|{_OWNER}|'
+    r'公历|阳历|自然月|整月|全年|整个|照旧|不变|还是|继续|接着|时间|月份|年份|改为|改成|换成|换到|改到|'
+    r'怎么样|如何|怎样|咋样|好不好|[那就再先按用只换改想说讲聊是的份吧呢啊呀，,。！？!?；;\s]')
+
+
+def _period_refinement(text):
+    """Only a date and reading modifiers can fill a still-open period slot."""
+    text = period_text(text)
+    rest, months = _MONTH_WORD.subn('', text)
+    rest, years = _YEAR_WORD.subn('', rest)
+    if months > 1 or years > 1 or _PERIOD_MODIFIER.sub('', rest):
+        return None
+    return 'month' if months else 'year' if years else None
+
+
+def _pending_personal(nearby):
+    """Recover a user instruction only. Assistant prose never supplies a chart or a date."""
+    import dao_context
+
+    for end in range(len(nearby), 1, -2):
+        user, reply = nearby[end-2:end]
+        if user['role'] != 'user' or reply['role'] != 'assistant':
+            break
+        text = user['content'].strip()
+        if (reading_barrier(text, nearby[:end-2]) or ordinary_request(text) or pauses_reading(text)
+                or dao_context._STOP.search(text) or dao_context._refused_source(text)
+                or _proposal_scope(text, None) in ('relay', 'withhold', 'text_task', 'foreign')):
+            break
+        if (asks_personal_reading(text) or _OWN_CHART_TASK.search(text)
+                or _CHART_REQUEST.fullmatch(text) or _CURRENT_OUTLOOK.fullmatch(text)):
+            return True
+        # Defining a term in the previous request preserves that request,
+        # but cannot supply a new subject, time period or computed result.
+        gloss = re.fullmatch(r'(?:对|嗯|是的|没错)?[，,]?(?:我(?:说|指|提到)的|所谓的?)[“「]?([一-鿿]{2,8}?)[”」]?(?:指的?|就)?是[^？?。！!；;]+[。！!]?', text)
+        if (gloss and end >= 4 and nearby[end-4]['role']=='user'
+                and gloss[1] in nearby[end-4]['content']):
+            continue
+        if not (_period_refinement(text) or re.fullmatch(
+                rf'(?:只|先|按|就|还是|用|看|说|聊)*(?:公历|阳历|自然月|{_LIFE_TOPIC})(?:算|为准)?[吧。！!]*', text)):
+            break
+    return False
+
+
 def _proposal_scope(active, prior):
     """A proposed operation cannot itself supply the task or its subject."""
     task = _single_task(active)
@@ -1655,7 +1702,8 @@ def _proposal_scope(active, prior):
                      r'(?:是|填|改)谁的|怎么(?:才能|可以)?(?:找到|打开)入口', outside):
             return 'ordinary'
         return 'profile'
-    if (_READING_TOPICS.search(outside) or _OUTLOOK_TOPIC.search(outside)
+    if (_OWN_CHART_TASK.search(outside) or _DIRECT_PERIOD.fullmatch(outside)
+            or _READING_TOPICS.search(outside) or _OUTLOOK_TOPIC.search(outside)
             or light_dialogue._READING.search(outside) or light_dialogue._READING_CUE.search(outside)
             or _GX_DETAIL.search(outside) or _GX_SCORE.search(outside) or _METHOD.search(outside) or _BACK_TO_SELF.match(outside)
             or re.search(r'顺不顺|顺吗|会不会顺|好不好过|顺利|手气|发财|财气|运道|有福|会不会旺|旺我|运好|运差|'
@@ -1673,11 +1721,24 @@ def _proposal_scope(active, prior):
 def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, *,
              resumed, test_chart, missing_birth, model_json, catalog, previous_mode=None, app=False,
              reading_tools=False, prior=None, owner=None):
-    barrier = scope = None
+    barrier = scope = refinement = None
     if app and not test_chart:
         owner = owner or resolve_reading_owner(question, nearby)
         barrier = owner.barrier
         scope = _proposal_scope(feng_shui.active_request(question), prior)
+        if (reading_tools and not barrier and not resumed and scope in ('ordinary', 'followup', 'reading', 'profile')):
+            task = _single_task(feng_shui.active_request(question))
+            period = _period_refinement(task)
+            if period and (_own_outlook(task) or prior or _pending_personal(nearby)):
+                refinement = period
+                scope = 'followup'
+            elif period and nearby and scope == 'followup' and not re.search(_OWNER, task):
+                # A bare date after an unrelated exchange cannot start a chart.
+                scope = 'ordinary'
+            elif _OWN_CHART_TASK.search(task) and not re.search(r'大运|起运|交运|换运', task):
+                scope = 'reading'
+                if _MONTH_WORD.search(period_text(task)):
+                    refinement = 'month'
         if scope == 'ordinary' and daily_fortune and re.search(r'首页|主页|简报|宜忌', question):
             scope = 'card'
         if barrier or scope in ('relay', 'text_task', 'ordinary', 'withhold', 'foreign'):
@@ -1791,6 +1852,10 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
             if (_END_READING.search(active) or barrier == 'other'
                     or (barrier == 'ordinary' and _OTHER_TASK.search(active))):
                 return {'route':'chat', 'chart_request':'other'}, False, False
+            if (refinement and route in ('personal', 'chat') and subject != 'other'
+                    and not (routes.get('delivery_language') or routes.get('setup_requested'))):
+                return {'route':'personal', 'chart_request':'self', 'reading_focus':[refinement],
+                        'reading_action':'continue' if prior else 'new'}, factual, False
             # A profile reply bypasses the writer. It needs its own affirmative
             # field request even if the proposal says the account is the target.
             if route == 'profile' and (barrier or subject == 'other' or scope != 'profile'):
@@ -1805,8 +1870,9 @@ def classify(question, nearby, profile, calendar_now, daily_fortune, card_time, 
                 if light_dialogue.life_choice(active) or light_dialogue.incident(active):
                     return dict(route='chat', chart_request='other'), False, False
                 return dict(route='chat', chart_request='other', account_context='withhold'), False, False
-            own = _own_outlook(active) or (_METHOD.search(active) and asks_personal_reading(active)
-                                           and not re.search(r'大运|起运|交运|换运', active))
+            own = (_own_outlook(active) or (not re.search(r'大运|起运|交运|换运', active)
+                   and ((scope == 'reading' and _OWN_CHART_TASK.search(active))
+                        or (_METHOD.search(active) and asks_personal_reading(active)))))
             if subject == 'other' and own and not switched and re.search(rf'{_LOOK}{_OWNER}', active):
                 previous = next((r['content'] for r in reversed(nearby) if r['role'] == 'user'), '')
                 switched = _OTHER_TASK.search(previous)

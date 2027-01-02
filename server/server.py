@@ -250,6 +250,7 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
         question = chat_images.DEFAULT_QUESTION if len(images) == 1 else chat_images.MULTI_DEFAULT_QUESTION
     else:
         question = required(body, 'content', 6000).strip()
+    current_only = memory_events.current_turn_only(question)
     client=required(body,'client_id',80)
     if not re.fullmatch(CLIENT_ID,client):raise Fault(400,'invalid_client_id','发送标识无效。')
     background = stream is not None and body.get('continue_in_background') is True
@@ -265,7 +266,7 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 if account['id'] != acct: raise Fault(404,'not_found','会话不存在。')
                 prior=db.turn_messages(con,thread,client)
                 reference=image_chart.reference(body)
-                requested_shape=body.get('shape_context')
+                requested_shape=None if current_only else body.get('shape_context')
                 if isinstance(requested_shape,dict):
                     allowed = ripple_chat.FIELDS if ripple_chat.is_card(requested_shape) else shape_context.FIELDS
                     if set(requested_shape)-allowed: shape_context.invalid()
@@ -281,9 +282,9 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                         BACKGROUND_TURNS[turn_key] = (client, stream)
                 if 'profile_revision' in body and body['profile_revision'] != profile_revision(account['profile']):
                     raise Fault(409,'profile_changed','生辰资料刚刚更新，请刷新后重试。')
-                profile=json.loads(account['profile']) if account['profile'] else None
-                revision=profile_revision(account['profile'])
-                missing=advisory.missing_birth_fields(profile)
+                profile=json.loads(account['profile']) if not current_only and account['profile'] else None
+                revision=None if current_only else profile_revision(account['profile'])
+                missing=() if current_only else advisory.missing_birth_fields(profile)
                 if missing and requested_shape is not None:
                     raise Fault(422,'incomplete_profile',advisory.birth_notice(missing))
                 if missing and profile:
@@ -291,10 +292,13 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     if profile.get('date_known') is False:
                         for key in ('calendar','year','month','day','leap_month'):profile.pop(key,None)
                 shape, captured = turn_router.validate_attachment(requested_shape, profile, revision)
-                recent = db.recent_answers(con, thread)
+                recent = [] if current_only else db.recent_answers(con, thread)
                 previous_mode = recent[0]['answer_mode'] if recent else None
-                route = turn_router.select(con, thread, question, profile, revision, missing, body, shape, captured,
-                                           recent=recent)
+                if current_only:
+                    route = turn_router.Route('image' if images else 'chat', ordinary=True)
+                else:
+                    route = turn_router.select(con, thread, question, profile, revision, missing, body, shape, captured,
+                                               recent=recent)
                 now=db.stamp();uid=prior[0]['id'] if prior else str(uuid.uuid4())
                 if not prior:
                     con.execute("INSERT INTO messages VALUES (?,?,?,'user',?,'[]',?)",(uid,thread,client,question,now))
@@ -304,11 +308,11 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     if reference:
                         con.execute('INSERT INTO image_references(user_message,reference_json) VALUES(?,?)',
                                     (uid,json.dumps(reference)))
-                if not prior and 'shape_context' in body:
+                if not prior and not current_only and 'shape_context' in body:
                     con.execute('INSERT INTO shape_turns(user_message,shape_json) VALUES(?,?)',
                                 (uid,json.dumps(shape,ensure_ascii=False)))
-                chart = admin_chat.chart_snapshot(profile, {} if missing else body)
-                if (not missing and route.kind == 'chat' and dao_context.uses_account_pair(question)
+                chart = admin_chat.chart_snapshot(profile, {} if current_only or missing else body)
+                if (not current_only and not missing and route.kind == 'chat' and dao_context.uses_account_pair(question)
                         and (not route.ordinary or dao_context.pasted_natal_request(question))):
                     chart['pair_revision'] = revision
                 attempt=admin_chat.begin_attempt(con,uid,token,request_ip,started_at,chart)
@@ -325,14 +329,14 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 db.own_thread(con,acct,thread)
                 if db.archive_version(con,acct)!=archive_version:
                     raise Fault(409,'memory_changed','会话记忆刚刚更新，请重新发送。')
-                if fresh['profile']!=account['profile']:raise Fault(409,'profile_changed','资料刚刚更新，请重新发送。')
+                if not current_only and fresh['profile']!=account['profile']:raise Fault(409,'profile_changed','资料刚刚更新，请重新发送。')
             # A pending chat/vision intent can still redirect, including a layout
             # question covered by an earlier translation instruction.
             answer_mode = 'tianji' if route.local or route.kind in ('city', 'ripple') else None
             def on_mode(mode):
                 nonlocal answer_mode
                 answer_mode = mode
-            recall = memory_events.Recall(con, acct, thread, question, advisory.instant(started_at),
+            recall = None if current_only else memory_events.Recall(con, acct, thread, question, advisory.instant(started_at),
                                           advisory.observation_zone(body.get('observation_context')),
                                           translating=bool(route.translation))
             def companion(today):
@@ -340,10 +344,10 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 return impression_insight.for_reply(recall.preferences(con, acct, state), today)
             # Use the untrimmed local turns before relevance filtering. A
             # missing handover in the writer's context cannot change the speaker.
-            guest = route.kind == 'chat' and advisory_routing.different_speaker(
+            guest = not current_only and route.kind == 'chat' and advisory_routing.different_speaker(
                 question, db.speaker_history(con, thread, recent))
             reading_state = {'guest': guest}
-            eligible = (route.kind == 'chat' and not guest and not missing and not route.translation and not route.ordinary
+            eligible = (not current_only and route.kind == 'chat' and not guest and not missing and not route.translation and not route.ordinary
                         and not (images or route.image_chart or recall.veto)
                         and not (dao_context._PAIR.search(question) or dao_context._GROUP.search(question))
                         and not advisory_days.OTHER_PERSON.search(question)
@@ -357,6 +361,8 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     reading_state['prior'] = previous
 
             def lookup(terms):
+                if current_only:
+                    return {'current_thread': []}
                 # Expanded retrieval terms cannot restore a reading withheld on the original question.
                 bind = eligible and not recall.reset and terms == question
                 context = db.memory(con, acct, thread, terms, uid, recall=recall,
@@ -365,16 +371,18 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     reading_state['meal_topic'] = True
                 return context
 
-            options={'username':account['username'], 'lookup': lookup,
-                     'companion': companion,
+            options={'username':None if current_only else account['username'], 'lookup': lookup,
+                     'companion': None if current_only else companion,
                      'on_mode': on_mode, 'previous_mode': previous_mode,
                      'observation_context': body.get('observation_context'), 'missing_birth': missing}
-            if route.kind == 'chat':
+            if current_only:
+                options['reading_state'] = {'current_only': True}
+            elif route.kind == 'chat':
                 options['same_pair_profile'] = same_pair_profile
                 options['reading_state'] = reading_state
                 # Only the chat writer needs these, after generate() looks up the archive.
                 options['dietary_preferences'] = recall.meal_preferences
-            if not missing and 'daily_fortune' in body and body.get('profile_revision') == revision:
+            if not current_only and not missing and 'daily_fortune' in body and body.get('profile_revision') == revision:
                 options['daily_fortune'] = current_daily_fortune(
                     body['daily_fortune'], body.get('observation_context'), advisory.instant(started_at))
             zone = (advisory.observation_zone(options['observation_context'])
@@ -423,7 +431,9 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 with streaming.request_scope(stream) as writer:
                     if spirit is not None:
                         writer['spirit'] = spirit
-                    route, text, citations, detail = turn_router.generate(route, question, profile, body, options)
+                    generation_body = ({k: body[k] for k in ('image_jpeg', 'image_jpegs') if k in body}
+                                       if current_only else body)
+                    route, text, citations, detail = turn_router.generate(route, question, profile, generation_body, options)
                 view = build_view()
             if stream is not None:
                 stream.check_connection()
@@ -444,7 +454,7 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                 now=db.stamp();aid=str(uuid.uuid4());con.execute("INSERT INTO messages VALUES (?,?,?,'assistant',?,?,?)",(aid,thread,client,text,json.dumps(citations,ensure_ascii=False),now))
                 # Local readings can finish without calling the chat writer.
                 con.execute('INSERT INTO answer_modes(answer,answer_mode) VALUES(?,?)', (aid, answer_mode or 'tianji'))
-                if answer_mode == 'renli':
+                if answer_mode == 'renli' and recall is not None:
                     recall.completed(con, text)
                 ripple_chat.remember(con,aid,revision,route.reading)
                 db.save_detail(con, aid, detail, kind='feng_shui' if route.kind == 'feng_shui' else 'professional')
