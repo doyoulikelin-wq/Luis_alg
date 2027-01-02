@@ -316,6 +316,7 @@ def text_agreement(memory):
 
 OWN = '癸癸风水规则'
 SHORT_LIMIT = 100
+TOGETHER_NOTICE = '这段判断的条件不能省，请点「详细推演」看原文。'
 
 # A corridor behind a desk and a mirror on a wardrobe are not entrance questions.
 # Only match a classic when both its subject and the specific point are present.
@@ -412,17 +413,22 @@ def _plain(text):
 
 
 def decision_paragraph(detail, *, by_line=False):
+    """Select the verdict and its qualifications before formatting any excerpt."""
     if by_line:
         # Join soft wraps within a sentence, preserving blank lines and separate schedule rows.
         detail = re.sub(r'(?<=[，、])[ \t]*\r?\n[ \t]*', '', detail)
         detail = re.sub(r'(?<=[一-鿿])[ \t]*\r?\n[ \t]*(?=[一-鿿][^\n]*[。！？])', '', detail)
     paragraphs = re.split(r'\n+' if by_line else r'\n\s*\n', detail.strip())
-    opening = _plain(paragraphs[0])
+    opening = paragraphs[0]
     for paragraph in paragraphs[1:]:
-        if not opening.endswith(('：', ':')) and not _CONTINUES.match(paragraph):
+        if not opening.rstrip().endswith(('：', ':')) and not _CONTINUES.match(paragraph):
             break
-        opening = _plain(opening + ' ' + paragraph)
-    return opening
+        opening += '\n' + paragraph
+    # The App recognizes a brief by its literal boundary in the original detail.
+    # Compact only when a separate, intact opening cannot serve as that brief.
+    if len(paragraphs) > 1 and '\n' not in opening and len(opening) <= SHORT_LIMIT:
+        return opening
+    return _plain(opening)
 
 
 def has_condition(text):
@@ -460,7 +466,7 @@ def checked_excerpt(opening, limit=SHORT_LIMIT):
                     and not re.search(r'[他她它其]|[这那](?!里)', tail)
                     and not _CONTINUES.match(middle) and not has_condition(middle)):
                 return first + tail
-    return '这段判断的条件不能省，请点「详细推演」看原文。'
+    return TOGETHER_NOTICE
 
 
 def summarize(detail):

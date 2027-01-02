@@ -25,10 +25,19 @@ def memory(con, account, thread, question, current_id, *, recall=None, on_visibl
     # All prior messages are candidates across the owner's entire archive. Recent
     # turns remain in conversation order and lexical retrieval uses Chinese n-grams.
     turn_column = 'm.client_id,' if recall is not None else ''
+    if recall and recall.edits:
+        for uid, text in list(recall.edits.items()):
+            state = memory_preferences(con, account, {'impression': {'id': uid, 'source': text}})
+            recall.edits[uid] = state['impression']['source'] if state['impression'] else ''
+    # An independently selected excerpt may refer to only the withdrawn
+    # part of a still-visible message. Authorize it against the same view.
+    if recall and recall.film_source and not con.execute(
+            'SELECT 1 FROM memory_messages WHERE id=? AND instr(content,?)', recall.film_source).fetchone():
+        recall.film_source = None
     owned = f"""SELECT m.rowid AS seq,m.id,m.conversation,{turn_column}m.role,
                coalesce(m.content || char(10) || d.detail, m.content) AS content,m.created_at,
                EXISTS(SELECT 1 FROM chat_images i WHERE i.user_message=m.id) AS photo
-               FROM messages m JOIN conversations c ON c.id=m.conversation
+               FROM memory_messages m JOIN conversations c ON c.id=m.conversation
                LEFT JOIN feng_shui_details d ON d.answer=m.id WHERE c.account=? AND m.id<>?"""
     # Preserve every original turn across every private conversation when the
     # whole account fits. The budget includes per-row JSON and metadata overhead.
@@ -102,7 +111,8 @@ def memory(con, account, thread, question, current_id, *, recall=None, on_visibl
     if recall and recall.film_source and recall.film_source[0] not in skip:
         # This exact owner statement can have zero lexical overlap with the request.
         row = con.execute(owned + ' AND m.id=?', (account, current_id, recall.film_source[0])).fetchone()
-        selected[row['seq']] = row
+        if row:
+            selected[row['seq']] = row
 
     def excerpt(row, limit):
         value = clean(row)

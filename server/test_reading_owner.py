@@ -21,6 +21,137 @@ class ReadingOwnerTests(unittest.TestCase):
         self.assertEqual('saved_profile' in payload, own)
         return payload
 
+    def test_first_person_on_a_borrowed_device_or_account(self):
+        self.turns.route = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['year'])
+        for declaration in ('我现在登录的是朋友的账号', '我用的是同事的手机', '我正在用室友的平板'):
+            with self.subTest(declaration=declaration):
+                self.check_turn(declaration + '，按我的八字查运势。', False)
+                self.assertFalse(self.turns.routed[-1].get('reading_tools'))
+                self.assertFalse(self.turns.routed[-1]['profile_saved'])
+                self.check_turn('改问我自己，查一下我明年的财运。', False)
+                self.check_turn('现在是机主本人，查一下我明年的财运。', True)
+
+    def test_possession_needs_a_device_as_the_object_of_the_loan(self):
+        for text in ('我借钱买了电脑。', '我没借过他的手机。', '我正用自己的平板。', '假如我借了别人的设备。'):
+            self.assertIsNone(routing.speaker_change(text), text)
+        for text in ('我借到了一台电脑。', '我用的不是自己的账户。', '这部手机不是我的。', '同事把平板借给我了。'):
+            self.assertEqual(routing.speaker_change(text), 'guest', text)
+        self.assertIsNone(routing.reading_barrier('我用手机给别人发消息，按我的八字查运势。'))
+        self.assertEqual(routing.reading_barrier('我用别人的手机发消息，按我的八字查运势。'), 'other')
+
+    def test_named_transfers_keep_their_direction_across_omitted_subjects(self):
+        self.turns.route = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['year'])
+        for handover in ('我叫陆雪，借陈乔的平板来问个事。', '周琦把他的手机借给我了。',
+                         '我是成欣，手机是方远借给我的。', '我叫夏原，现在用的是王灿的账户。',
+                         '现在拿着手机的是章琪。', '我叫郭阳，刚从杨琪那借了这部手机。'):
+            with self.subTest(handover=handover):
+                self.turns.ask(handover)
+                self.turns.ask('先聊点别的。')
+                self.check_turn('那明年的事业运呢？', False)
+                self.assertFalse(self.turns.routed[-1].get('reading_tools'))
+                self.check_turn('陈乔把手机还给我了，查我的事业运。', True)
+
+    def test_anecdote_unrelated_object_and_reported_return_do_not_change_the_speaker(self):
+        for text in ('我借过室友的手机。', '我借了同学的手机拍了几张照片。', '我借了他的手机充电器。',
+                     '同事借过我的手机。', '我是方玲，这台平板是方玲的。', '我现在用的是自己的手机。', '我本人拿着手机。',
+                     '我是宁宇，借陈群的雨伞。', '季晨说，我已经拿回设备了。', '如果殷晴把手机还给我了，能查吗？'):
+            self.assertIsNone(routing.speaker_change(text), text)
+        self.assertEqual(routing.speaker_change('这部手机已经还给机主了。'), 'owner')
+
+    def test_writing_scope_preserves_a_preceding_loan_until_a_direct_return(self):
+        self.turns.ask('请写一条留言：我借了同学的手机。')
+        self.turns.route = dict(route='profile', fields=['date'], chart_request='self')
+        self.assertIn('2000年1月1日', self.turns.ask('查我的出生日期。')['content'])
+        self.turns.route = dict(route='chat')
+        self.turns.ask('我借了朋友的手机，帮我写假条。')
+        for statement in ('她说，我已经拿回手机了。', '写一句台词：我已经拿回手机了。', '我还没拿回手机。'):
+            self.turns.ask(statement)
+        self.turns.route = dict(route='profile', fields=['date'], chart_request='self')
+        self.assertNotIn('2000年', self.turns.ask('查我的出生日期。')['content'])
+        self.assertNotIn('2000年', str([self.turns.routed[-1], self.turns.writers[-1]]))
+        self.assertIn('2000年1月1日', self.turns.ask('我已经拿回手机了，查我的出生日期。')['content'])
+
+    def test_relay_has_a_recipient_but_does_not_transfer_the_device(self):
+        self.turns.route = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['year'])
+        for text in ('我替朋友转达，按我的八字查运势。', '我只是转达同事的问题，看看我今年的运势。',
+                     '“按我的八字查运势。”'):
+            self.check_turn(text, False)
+            self.assertFalse(self.turns.routed[-1].get('reading_tools'))
+        self.turns.ask('我帮室友转述一下。')
+        self.check_turn('按我自己的八字看看明年运势。', False)
+        self.assertFalse(self.turns.routed[-1].get('reading_tools'))
+        self.check_turn('换回我本人，查查我明年的运势。', True)
+
+    def test_speaking_style_is_not_a_speaker_change_or_a_quote_notice(self):
+        self.turns.route = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['year'])
+        for text in ('查我明年的工作运，用白话说。', '简短点说，按我的八字看明年的财运。',
+                     '我下一年的事业运怎么样？挑重点说。'):
+            with self.subTest(text=text):
+                self.check_turn(text, True)
+                self.assertTrue(self.turns.routed[-1]['reading_tools'])
+        self.check_turn('再按我的八字看看明年的运势。', True)
+
+    def test_inline_and_announced_speech_cover_only_the_quoted_turn(self):
+        self.turns.route = dict(route='personal', chart_request='self', reading_action='new', reading_focus=['year'])
+        query = '按我的八字看看我明年的财运。'
+        for text in ('室友说，' + query, '同事说“' + query + '”'):
+            self.check_turn(text, False)
+            self.assertFalse(self.turns.routed[-1].get('reading_tools'))
+            self.check_turn(query, True)
+        self.check_turn('同学说“我明年财运好”，帮我核对自己的八字。', True)
+        self.turns.ask('同事说：')
+        self.check_turn(query, False)
+        self.assertFalse(self.turns.routed[-1].get('reading_tools'))
+        self.check_turn(query, True)
+
+    def test_reported_owner_cannot_end_a_loan_or_supply_preferences(self):
+        state = routing.SpeakerState()
+        self.assertFalse(state.observe('我现在用的是室友的设备，帮我写一份申请。'))
+        for statement in ('我替朋友转达。', '我是机主本人。', '下面是例句：我已经拿回设备了。',
+                          '如果我拿回设备了，能直接查资料吗？', '我喜欢吃苹果。'):
+            self.assertFalse(state.observe(statement), statement)
+            self.assertTrue(state.guest)
+        self.assertTrue(state.observe('我已经拿回自己的设备了。'))
+        self.assertTrue(state.observe('我喜欢吃香蕉。'))
+
+    def test_replayed_owner_is_authoritative_after_the_router_window_moves_on(self):
+        previous = ['我把平板交给同事了。'] + ['继续聊。'] * 7
+        question = '按我的八字查运势。'
+        guest = routing.different_speaker(question, iter(previous))
+        self.assertTrue(guest)
+        recent = [dict(role='user', content=text) for text in previous[-6:]]
+        owner = routing.resolve_reading_owner(question, recent, guest=guest)
+        self.assertEqual(owner.barrier, 'other')
+
+        def propose_self(system, data, purpose):
+            self.assertNotIn('reading_tools', data)
+            self.assertNotIn('prior_reading', data)
+            self.assertFalse(data['profile_saved'])
+            return dict(route='personal', chart_request='self', reading_action='new')
+
+        routes, factual, _ = routing.classify(
+            question, recent, {'pillars': {'day': '戊午'}}, {}, None, None, resumed=False,
+            test_chart=None, missing_birth=(), model_json=propose_self, catalog=(), app=True,
+            reading_tools=True, prior={'focus': ['year']}, owner=owner)
+        self.assertEqual(routes, {'route': 'chat', 'chart_request': 'other'})
+        self.assertFalse(factual)
+        self.assertFalse(routing.different_speaker('我把平板拿回来了。', previous))
+
+    def test_text_task_cannot_carry_a_stale_reading_proposal(self):
+        def propose_self(system, data, purpose):
+            self.assertNotIn('reading_tools', data)
+            return dict(route='personal', chart_request='self', reading_action='new', delivery_language='en')
+
+        for text in ('我用的是朋友的手机，请翻译这句话。', '翻译成英语：我用的是同学的账户。'):
+            routes, _, writing = routing.classify(
+                text, [], {}, {}, None, None, resumed=False, test_chart=None, missing_birth=(),
+                model_json=propose_self, catalog=(), app=True, reading_tools=True)
+            self.assertTrue(writing)
+            self.assertEqual(routes['route'], 'chat')
+            self.assertEqual(routes['chart_request'], 'text_task')
+            self.assertNotIn('reading_action', routes)
+            self.assertEqual(routes['delivery_language'], 'en')
+
     def test_explicit_relative_supersedes_my_intervening_chart(self):
         self.turns.route = dict(route='chat', chart_request='other')
         self.turns.ask('我堂姐是1998年出生的，先帮她看看工作运。')

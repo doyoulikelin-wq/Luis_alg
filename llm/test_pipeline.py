@@ -174,12 +174,14 @@ class ChatPipelineTest(unittest.TestCase):
         con.executescript("""
             CREATE TABLE conversations(id TEXT, account TEXT);
             CREATE TABLE messages(id TEXT,conversation TEXT,role TEXT,content TEXT,created_at TEXT);
+            CREATE VIEW memory_messages AS SELECT rowid AS rowid,* FROM messages WHERE id <> 'withdrawn';
             CREATE TABLE chat_images(user_message TEXT PRIMARY KEY);
             CREATE TABLE feng_shui_details(answer TEXT PRIMARY KEY,detail TEXT);
             INSERT INTO feng_shui_details VALUES ('2','展开内容');
             INSERT INTO conversations VALUES ('a1','a'),('a2','a'),('b1','b');
             INSERT INTO messages VALUES ('1','a1','user','甲','1'),('2','a2','assistant','乙','2'),
-                                        ('3','b1','user','丙','3'),('new','a1','user','丁','4');
+                                        ('3','b1','user','丙','3'),('new','a1','user','丁','4'),
+                                        ('withdrawn','a1','user','撤回的偏好','5');
             CREATE TABLE lab_turns(session_id TEXT,revision INTEGER,seq INTEGER,status TEXT,
                                    user TEXT,assistant TEXT,created_at TEXT,answered_at TEXT,detail TEXT);
             INSERT INTO lab_turns(session_id,revision,seq,status,user,assistant,created_at,answered_at)

@@ -29,6 +29,21 @@ CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, account TEXT NOT 
 CREATE INDEX IF NOT EXISTS threads_account ON conversations(account,updated_at);
 CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, client_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, citations TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(conversation,client_id,role));
 CREATE INDEX IF NOT EXISTS archive_conversation ON messages(conversation);
+-- Only ranges into a surviving message, never a copy of a withdrawn value.
+-- An empty array hides the entire message, including any joined answer details.
+CREATE TABLE IF NOT EXISTS memory_invalidations (
+ source TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ kept TEXT NOT NULL, mask_note INTEGER NOT NULL DEFAULT 1);
+CREATE VIEW IF NOT EXISTS memory_messages AS
+ SELECT m.rowid AS rowid,m.id,m.conversation,m.client_id,m.role,
+        CASE WHEN i.source IS NULL THEN m.content ELSE (
+          SELECT group_concat(fragment,'') FROM (
+            SELECT substr(m.content,json_extract(value,'$[0]'),json_extract(value,'$[1]')) AS fragment
+            FROM json_each(i.kept) ORDER BY key
+          )
+        ) END AS content,m.citations,m.created_at
+ FROM messages m LEFT JOIN memory_invalidations i ON i.source=m.id
+ WHERE i.source IS NULL OR i.kept <> '[]';
 CREATE TABLE IF NOT EXISTS answer_modes (
  answer TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
  answer_mode TEXT NOT NULL CHECK(answer_mode IN ('renli','tianji')));
@@ -51,6 +66,14 @@ CREATE TABLE IF NOT EXISTS impression_notes (
  text TEXT, source TEXT, confirmed INTEGER NOT NULL DEFAULT 0, welcomed INTEGER NOT NULL DEFAULT 0,
  edited_at TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS impression_current ON impression_notes(account) WHERE text IS NOT NULL;
+-- A new edit or answer is an independent statement, even in the same second.
+CREATE TRIGGER IF NOT EXISTS memory_note_edit AFTER UPDATE OF text ON impression_notes
+ BEGIN UPDATE memory_invalidations SET mask_note=0 WHERE source=NEW.user_message; END;
+CREATE TABLE IF NOT EXISTS memory_answer_invalidations (
+ account TEXT NOT NULL, question_id TEXT NOT NULL, PRIMARY KEY(account,question_id),
+ FOREIGN KEY(account,question_id) REFERENCES impression_questions(account,question_id) ON DELETE CASCADE);
+CREATE TRIGGER IF NOT EXISTS memory_answer_edit AFTER UPDATE OF answer ON impression_questions
+ BEGIN DELETE FROM memory_answer_invalidations WHERE account=NEW.account AND question_id=NEW.question_id; END;
 CREATE TABLE IF NOT EXISTS memory_mentions (
  source TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS chat_images (
@@ -191,6 +214,36 @@ def archive_version(con, account):
     return row[0] if row else 0
 
 
+def delete_conversation(con, account, thread):
+    """Run inside the authenticated delete transaction, before the FK cascade."""
+    from memory_retention import preserve_withdrawals
+    own_thread(con, account, thread)
+    preserve_withdrawals(con, account, thread)
+    con.execute('DELETE FROM conversations WHERE id=? AND account=?', (thread, account))
+    con.execute('INSERT INTO archive_versions VALUES(?,1) ON CONFLICT(account) '
+                'DO UPDATE SET revision=revision+1', (account,))
+
+
+def memory_preferences(con, account, state):
+    """Project confirmed settings for recall, leaving the settings screen intact."""
+    if state.get('answers'):
+        hidden = {r[0] for r in con.execute(
+            'SELECT question_id FROM memory_answer_invalidations WHERE account=?', (account,))}
+        if hidden:
+            state = dict(state, answers=[a for a in state['answers'] if a['id'] not in hidden])
+    if note := state.get('impression'):
+        row = con.execute("""SELECT m.content,(SELECT content FROM memory_messages WHERE id=m.id)
+            FROM memory_invalidations i
+            JOIN messages m ON m.id=i.source JOIN conversations c ON c.id=m.conversation
+            WHERE i.source=? AND i.mask_note AND c.account=?""", (note.get('id'), account)).fetchone()
+        if row:
+            original, visible = row
+            projected = (dict(note, source=visible, text=visible)
+                         if visible and note['source'] in (original, visible) else None)
+            state = dict(state, impression=projected)
+    return state
+
+
 # Each message remains one row, including in paginated administrator reports.
 IMAGE_COLUMNS = """i.user_message AS image_id,
     (SELECT group_concat(id) FROM (
@@ -273,7 +326,7 @@ def recent_answers(con, thread):
     return con.execute("""SELECT a.answer_mode, u.content AS question, u.id AS user_id, m.id AS answer_id,
         i.user_message IS NOT NULL AS photo, s.shape_json <> 'null' AS shape
         FROM messages m LEFT JOIN answer_modes a ON a.answer=m.id
-        LEFT JOIN messages u ON u.conversation=m.conversation AND u.client_id=m.client_id AND u.role='user'
+        JOIN memory_messages u ON u.conversation=m.conversation AND u.client_id=m.client_id AND u.role='user'
         LEFT JOIN chat_images i ON i.user_message=u.id
         LEFT JOIN shape_turns s ON s.user_message=u.id
         WHERE m.conversation=? AND m.role='assistant' ORDER BY m.rowid DESC LIMIT ?""",
@@ -287,15 +340,12 @@ def speaker_history(con, thread, recent):
             if row['question']:
                 yield row['question']
         return
-    # A translated line can look like a handover. Keep the instructions
-    # before it, even if they fall outside the six visible exchanges.
-    if con.execute("""SELECT 1 FROM messages WHERE conversation=? AND role='user'
-                      AND (instr(content,'手机') OR instr(content,'机主') OR instr(content,'号主') OR instr(content,'账号'))
-                      LIMIT 1""", (thread,)).fetchone():
-        for (text,) in con.execute("""SELECT u.content FROM messages u
-                JOIN messages a ON a.conversation=u.conversation AND a.client_id=u.client_id AND a.role='assistant'
-                WHERE u.conversation=? AND u.role='user' ORDER BY u.rowid""", (thread,)):
-            yield text
+    # Replay the original speaker sequence, not a second vocabulary of
+    # device names. This iterator is only used to establish ownership.
+    for (text,) in con.execute("""SELECT u.content FROM messages u
+            JOIN messages a ON a.conversation=u.conversation AND a.client_id=u.client_id AND a.role='assistant'
+            WHERE u.conversation=? AND u.role='user' ORDER BY u.rowid""", (thread,)):
+        yield text
 
 
 def translation_requests(con, thread, recent):
@@ -370,10 +420,19 @@ def memory(con, account, thread, question, current_id, *, recall=None, on_visibl
     # All prior messages are candidates across the owner's entire archive. Recent
     # turns remain in conversation order and lexical retrieval uses Chinese n-grams.
     turn_column = 'm.client_id,' if recall is not None else ''
+    if recall and recall.edits:
+        for uid, text in list(recall.edits.items()):
+            state = memory_preferences(con, account, {'impression': {'id': uid, 'source': text}})
+            recall.edits[uid] = state['impression']['source'] if state['impression'] else ''
+    # An independently selected excerpt may refer to only the withdrawn
+    # part of a still-visible message. Authorize it against the same view.
+    if recall and recall.film_source and not con.execute(
+            'SELECT 1 FROM memory_messages WHERE id=? AND instr(content,?)', recall.film_source).fetchone():
+        recall.film_source = None
     owned = f"""SELECT m.rowid AS seq,m.id,m.conversation,{turn_column}m.role,
                coalesce(m.content || char(10) || d.detail, m.content) AS content,m.created_at,
                EXISTS(SELECT 1 FROM chat_images i WHERE i.user_message=m.id) AS photo
-               FROM messages m JOIN conversations c ON c.id=m.conversation
+               FROM memory_messages m JOIN conversations c ON c.id=m.conversation
                LEFT JOIN feng_shui_details d ON d.answer=m.id WHERE c.account=? AND m.id<>?"""
     # Preserve every original turn across every private conversation when the
     # whole account fits. The budget includes per-row JSON and metadata overhead.
@@ -447,7 +506,8 @@ def memory(con, account, thread, question, current_id, *, recall=None, on_visibl
     if recall and recall.film_source and recall.film_source[0] not in skip:
         # This exact owner statement can have zero lexical overlap with the request.
         row = con.execute(owned + ' AND m.id=?', (account, current_id, recall.film_source[0])).fetchone()
-        selected[row['seq']] = row
+        if row:
+            selected[row['seq']] = row
 
     def excerpt(row, limit):
         value = clean(row)

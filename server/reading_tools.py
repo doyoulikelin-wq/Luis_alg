@@ -14,6 +14,7 @@ _NAME = 'request_reading'
 _ACTIONS = ('new', 'continue', 'apply', 'verify', 'schedule')
 _ROUTES = ['chat', 'personal', 'profile', 'theory', 'feng_shui']
 _PHOTO_ROUTES = ['image', 'feng_shui']
+_ACCOUNT_CONTEXT = ['normal', 'guest', 'relay', 'withhold', 'unclear']
 _SUBJECTS = ['self', 'other', 'text_task', 'none']
 _FIELDS = {
     'reading_action': {
@@ -57,6 +58,7 @@ def recovery_format(*, photo, reading, daily):
         fields = {
             'route': {'type': 'string', 'enum': _ROUTES},
             'chart_request': {'type': 'string', 'enum': _SUBJECTS},
+            'account_context': {'type': 'string', 'enum': _ACCOUNT_CONTEXT},
             'reading_focus': _FIELDS['reading_focus'],
             'reading_scope': {'type': 'string', 'enum': ['none', *sorted(_SCOPES)]},
             'period_reference': {'type': 'string', 'enum': ['active', 'different']},
@@ -83,6 +85,8 @@ def validate_route(result, *, photo, reading):
     # A malformed owner must never fall through to the account holder's chart.
     if 'chart_request' in result and result['chart_request'] not in _SUBJECTS:
         raise ValueError('invalid chart subject')
+    if result.get('account_context', 'normal') not in _ACCOUNT_CONTEXT:
+        raise ValueError('invalid account context')
     if 'reading_scope' in result and result['reading_scope'] not in ('none', *_SCOPES):
         raise ValueError('invalid reading scope')
     if 'reading_focus' in result:

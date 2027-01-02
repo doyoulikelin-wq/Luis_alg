@@ -84,8 +84,8 @@ def remote(url, token, payload, timeout, upstream):
 
 
 def model_json(system, payload, purpose):
-    # The dialogue and photo classifiers share this transport with unrelated tasks
-    # (e.g. notes). Only reclassify a question, never replay an answer or a note.
+    # Only classifiers retry here. compose owns the answer contract and the
+    # single recovery budget shared with its checked text writer.
     classifier = None
     if purpose == 'routing' and 'question' in payload and 'recent' in payload:
         classifier = 'dialogue' if 'catalog' in payload or 'reading_tools' in payload else 'photo'
@@ -129,11 +129,12 @@ def _json_request(system, payload, purpose, classifier, *, repair):
         usage_meter.record_usage(call, raw.get('usage'))
     refused = check_model_error(raw) == 'refusal'
     if not refused and isinstance(raw, dict) and raw.get('error'):
-        # Unknown provider errors are not malformed classifications.
-        raise Fault(502, 'model_response', '模型未返回完整答复，请重试。')
+        fault = Fault(502, 'model_response', '模型未返回完整答复，请重试。')
+        fault.model_issue = 'upstream'
+        raise fault
     finish = None
     issue = 'refusal' if refused else 'invalid_format'
-    fault = Fault(502, 'model_response', '模型未返回完整答复，请重试。')
+    completed_answer = False
     try:
         choice = raw['choices'][0]
         finish = choice['finish_reason']
@@ -142,25 +143,43 @@ def _json_request(system, payload, purpose, classifier, *, repair):
         if finish == 'length':
             issue = 'truncated'
             raise ValueError('length')
-        message = choice['message']
-        if finish == 'tool_calls' or message.get('tool_calls'):
+        message = choice.get('message')
+        if (finish in ('tool_calls', 'function_call') or message.get('tool_calls')
+                or message.get('function_call') is not None):
             issue = 'invalid_tool_call'
-            if 'tools' in request and finish == 'tool_calls' and len(raw['choices']) == 1:
+            if 'tools' in request and finish == 'tool_calls' and len(raw['choices']) == 1 and isinstance(message, dict):
                 return reading_tools.route(message)
             raise ValueError('unexpected tool call')
         if finish != 'stop':
             raise ValueError('incomplete model output')
-        content = message['content']
-        result = json.loads(content)
-        if not isinstance(result, dict):
+        if purpose == 'answer':
+            if len(raw['choices']) != 1:
+                raise ValueError('ambiguous completion')
+            # Only the content of a completed, non-tool message is repairable.
+            # Missing or null content and JSON scalars belong to the same case.
+            completed_answer = True
+        content = message.get('content')
+        result = json.loads(content) if isinstance(content, str) else content
+        if completed_answer:
+            # A refusal or tool request carried in structured content is not
+            # an empty answer. Never echo it or try another output format.
+            for part in result if isinstance(result, list) else (result,):
+                if isinstance(part, dict):
+                    if part.get('refusal') or part.get('type') == 'refusal':
+                        issue = 'refusal'
+                        raise ValueError('refusal')
+                    if part.get('tool_calls') or part.get('function_call') is not None:
+                        issue = 'invalid_tool_call'
+                        raise ValueError('unexpected tool call')
+        if not isinstance(content, str) or not isinstance(result, dict):
             raise ValueError('expected JSON object')
         if classifier:
             reading_tools.validate_route(result, photo=classifier == 'photo', reading=reading)
         return result
-    except (KeyError, IndexError, AttributeError, TypeError, ValueError) as error:
+    except (KeyError, IndexError, AttributeError, TypeError, ValueError):
         usage_meter.record_issue(call, issue, finish)
-        if purpose == 'answer' and finish == 'stop' and isinstance(error, json.JSONDecodeError):
-            fault = InvalidJSONAnswer(502, 'model_response', '模型未返回完整答复，请重试。')
+        failure = InvalidJSONAnswer if completed_answer and issue == 'invalid_format' else Fault
+        fault = failure(502, 'model_response', '模型未返回完整答复，请重试。')
         fault.model_issue = issue
         raise fault from None
 
@@ -830,8 +849,9 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
     app = bool(on_mode and on_reading)
     excluded = dao_context.pair_excludes_account(question, nearby)
     active = feng_shui.active_request(question)
-    barrier = (advisory_routing.reading_barrier(active, nearby, guest=(reading_state or {}).get('guest'))
-               if app and not test_chart else None)
+    owner = (advisory_routing.resolve_reading_owner(question, nearby, guest=(reading_state or {}).get('guest'))
+             if app and not test_chart else None)
+    barrier = owner.barrier if owner else None
     paused = app and not test_chart and advisory_routing.pauses_reading(active)
     if paused:
         ordinary = True
@@ -855,8 +875,22 @@ def answer(question, memory, profile, native, lookup=None, observation_context=N
         question, nearby, profile, calendar_now, daily_fortune, card_time, resumed=resumed,
         test_chart=test_chart, missing_birth=missing_birth, model_json=model_json, catalog=CLASSICS,
         previous_mode=previous_mode,
-        app=app, reading_tools=allow_tool, prior=prior,
+        app=app, reading_tools=allow_tool, prior=prior, owner=owner,
     )
+
+    # A semantic veto applies before lookup, memory expansion and every local
+    # fallback. It can narrow the local decision, never authorize a reading.
+    if owner and routes.get('account_context', 'normal') != 'normal':
+        on_mode('renli')
+        window = [] if routes['account_context'] == 'guest' else advisory_routing.other_reading_window(nearby)
+        return _chat_answer(question, {'current_thread': window}, None, calendar_now, routes, (), text_task,
+                            on_delta, on_progress, renli=True,
+                            guidance='只用本轮对话中明确给出的信息，不代入账号资料。能直接回答就回答，确需分清对象时只问一句。')
+
+    if owner and text_task:
+        # The writer needs the material, not the account or earlier readbacks.
+        profile = None
+        memory = {'current_thread': advisory_routing.other_reading_window(nearby)}
 
     withheld_chat_profile = False
     if not text_task and (excluded or barrier == 'other'):

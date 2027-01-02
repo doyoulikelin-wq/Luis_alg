@@ -37,6 +37,15 @@ _WORD = '|'.join(['明后两天', '明后天', '明后日', '今明两天', '今
 _NUMBER = r'(?:\d{1,4}|[一二两三四五六七八九十]{1,3}|几)'
 _SPAN = re.compile(rf'(最近|近|这|接下来|往后|之后|以后|后面|未来|接着|起|开始|连续)(?:看|连续)?的?({_NUMBER})[天日]')
 _POINT = re.compile(rf'(?<!\d)(?!几)({_NUMBER})天[以之]?后')
+_DAY_REF = re.compile(r'[这那]一?[天日]|当天|当日|同一天|同一日|上面说的日子')
+_DAY_MOVE = re.compile(
+    r'(?:往[前后回]|向[前后]|提前|推迟|顺延|倒推|后移|前移)(?:再)?[挪移推延走]?'
+    r'(?P<count>[1-9]\d?|[一二两三四五六七八九十]{1,3})[天日]'
+    r'|(?:[前后]一[天日]|次日|翌日|第二天|隔天|头一天)'
+    r'|(?<!\d)(?P<distance>\d{1,3}|[一二两三四五六七八九十]{1,3})天[以之]?[前后]')
+_SOLAR_DAYS = {'元旦':'1月1日', '劳动节':'5月1日', '国庆节':'10月1日', '圣诞节':'12月25日'}
+_FESTIVAL = re.compile(r'元旦|劳动节|国庆节?|圣诞节?|春节|除夕|端午|中秋|清明|元宵|重阳|七夕|冬至')
+_YEAR_FESTIVAL = re.compile(r'(\d{4}年|今年|明年|去年)的?(元旦|劳动节|国庆节|圣诞节)')
 _DATE = re.compile(
     r'(?<!\d)(?P<year>\d{4}年|今年|明年|去年)?(?P<month>\d{1,2})月'
     r'(?P<day>\d{1,2})(?!\d)(?:日|号|(?=[、,，和与至到~～的\-]|$))'
@@ -110,16 +119,48 @@ def active_text(question):
     return re.sub(r'[，,。]我?没让你(?:算|查|看).*$', '', text)
 
 
+def _civil_text(text):
+    text = calendar_request(text)
+    if re.search(r'农历|阴历|闰月', text):
+        return text
+    return _YEAR_FESTIVAL.sub(lambda m: m[1] + _SOLAR_DAYS[m[2]], text)
+
+
+def needs_day_anchor(text):
+    return bool(_DAY_REF.search(text) or _DAY_MOVE.search(text) or _FESTIVAL.search(text)
+                or re.search(r'农历|阴历|闰月|[上下](?:个?星期|周)|周[一二三四五六日天]|星期[一二三四五六日天]', text))
+
+
 def other_date_mentioned(question):
     """A different date must never silently pick up the active ripple hour."""
     text = active_text(question)
-    return bool(_SPAN.search(text) or _POINT.search(text)
+    return bool(needs_day_anchor(text) or _SPAN.search(text) or _POINT.search(text)
                 or any(m['word'] not in ('今天','今日','本日') for m in _DATE.finditer(text)))
 
 
 def dates_for(text, today, prior=None):
-    text = calendar_request(text)
+    text = _civil_text(text)
+    move = _DAY_MOVE.search(text)
     span = _SPAN.search(text)
+    if move and not _DATE.search(text, move.end()) and not (
+            span and span.start() == move.start() and not _DAY_REF.search(text)
+            and not (prior and len(prior.dates) == 1) and not _DATE.search(text[:move.start()])):
+        # Keep ordinary multi-day ranges on the existing span path. An
+        # explicit move selects one date, even across a month or year.
+        lead = text[:move.start()]
+        if _DATE.search(lead):
+            base = dates_for(lead, today)
+        elif prior and not re.search(r'从现在|从此刻', lead):
+            base = prior.dates
+        elif move['distance'] and not _DAY_REF.search(lead):
+            base = (today,)
+        else:
+            raise AmbiguousStart
+        if len(base) != 1:
+            raise AmbiguousStart
+        steps = _count(move['count'] or move['distance'] or '一')
+        sign = -1 if re.search(r'前|倒推|回|头一天', move[0]) else 1
+        return (base[0] + sign * steps * _ONE,)
     point = _POINT.search(text)
     if span:
         text = text[:span.start()]
@@ -243,26 +284,38 @@ def _resolve(text, clock, prior, classified=False):
     if '北京时间' in text:
         clock = clock.astimezone(ZoneInfo('Asia/Shanghai'))
     original = text
-    text = day_request(text, classified=classified)
+    text = _civil_text(day_request(text, classified=classified))
     if not text or re.search(r'出生|生于|生人|生日', text):
         return None
     recheck = bool(_RECHECK.search(text))
     short = _FOLLOW.fullmatch(_without_dates(text))
     dated_span = short and text.startswith('从') and _SPAN.search(text) and _DATE.search(text)
-    follow = prior and (short or recheck or re.search(
+    reference = _DAY_REF.search(text) or _DAY_MOVE.search(text)
+    topic = bool(_TOPIC.search(text))
+    referenced = reference and (classified or topic or re.search(r'呢|怎样|怎么样|如何|[?？]', text))
+    follow = prior and (short or recheck or referenced or re.search(
         r'那天|这两天|那两天|哪一天|哪天|这几天|那几天|这几个日子|那几日|那一天|'
         r'^(?:那么?)?我?的?(?:宜忌|事业运|财运|感情运|具体运势|流日|日柱|黄历)呢', text))
-    topic = bool(_TOPIC.search(text))
     if not topic and '运气' in text:
         # A prior reading must not turn a new anecdote into a date follow-up.
         if not classified and not asks_luck(text):
             return None
         topic = True
-    if not (topic or dated_span or follow or (short and classified)
+    dated_task = classified and (reference or _DATE.search(text) or _FESTIVAL.search(text))
+    if (not classified and not _DATE.search(text) and _FESTIVAL.search(text)
+            and not re.search(r'运[势气程]|财运|事业运|日柱|流日|黄历|宜忌', text)):
+        return None
+    if not (topic or dated_span or follow or dated_task or (short and classified)
             or (wants_accessory(text) and '五行' in text)):
         return None
-    if re.search(r'农历|阴历|闰月', text) and _DATE.search(text):
+    if re.search(r'农历|阴历|闰月', text) and (_DATE.search(text) or reference):
         raise ValueError
+    if not _DATE.search(text) and (_FESTIVAL.search(text) or
+            (classified and not reference and needs_day_anchor(text))):
+        raise AmbiguousStart
+    if reference and not _DATE.search(text) and not _DAY_MOVE.search(text) and (
+            not prior or len(prior.dates) != 1):
+        raise AmbiguousStart
     dates = dates_for(text, clock.date(), prior)
     hour = ''
     if re.search(r'点|时|[:：]\d', text):
@@ -273,7 +326,7 @@ def _resolve(text, clock, prior, classified=False):
         if clocks:
             hour = clocks[0][0]
     if follow and (not dates or '等到明天' in text or ('这两天' in text and len(prior.dates) == 2)):
-        return Request(prior.dates, clock.astimezone(prior.clock.tzinfo), prior.personal or bool(_PERSONAL.search(text)),
+        return Request(prior.dates, clock.astimezone(prior.clock.tzinfo), prior.personal or (classified and bool(reference)) or bool(_PERSONAL.search(text)),
                        recheck, hour if hour and len(prior.dates) == 1 else prior.hour,
                        dated_origin=prior.dated_origin or prior.dates != (prior.clock.date(),))
     if not dates:
@@ -282,9 +335,25 @@ def _resolve(text, clock, prior, classified=False):
         raise ValueError
     if len(dates) > 31 or any(not 1901 <= d.year <= 2100 for d in dates):
         raise ValueError
-    personal = bool(_PERSONAL.search(text) or (short and classified) or (follow and prior.personal))
+    personal = bool(_PERSONAL.search(text) or ((short or dated_task) and classified) or (follow and prior.personal))
     return Request(dates, clock, personal, recheck, hour,
-                   dated_origin=text != original and other_date_mentioned(original))
+                   dated_origin=bool(reference or (text != original and other_date_mentioned(original))))
+
+
+def _event_day(text, clock):
+    # A plain appointment may supply a date without requesting a reading.
+    # Only an explicit, single user date can serve this purpose.
+    if (_EXCLUDE.search(text) or _OTHER_SUBJECT.search(text)
+            or re.search(r'出生|生于|生日|生人|生辰|农历|阴历|闰月|假如|假设', text)
+            or shape_knowledge.text_task(text)):
+        return None
+    text = _civil_text(text)
+    matches = list(_DATE.finditer(text))
+    if len(matches) != 1 or _SPAN.search(text) or _DAY_MOVE.search(text):
+        return None
+    dates = dates_for(text, clock.date())
+    if len(dates) == 1 and 1901 <= dates[0].year <= 2100:
+        return Request(dates, clock, False, False, dated_origin=True)
 
 
 def resolve(question, recent, clock, *, classified=False, personal_window=False):
@@ -302,19 +371,27 @@ def resolve(question, recent, clock, *, classified=False, personal_window=False)
     explicit_day = personal_window and (reference or re.search(r'一整天|全天|整日', text))
     if reference or (personal_window and DAILY_DETAIL.search(text)):
         classified = True
-    prior = None
+    prior = event = None
     for row in recent:
         if row['role'] != 'user':
             continue
         at = instant(row['at']).astimezone(clock.tzinfo) if row.get('at') else clock
         try:
             # History stores the original utterance, including any dated background.
-            prior = _resolve(active_text(outlook_task(row['content'])), at, prior)
+            source = active_text(row['content'])
+            anchor = prior or (event if _DAY_REF.search(source) or _DAY_MOVE.search(source) else None)
+            prior = _resolve(active_text(outlook_task(source)), at, anchor)
+            event = None if prior else _event_day(source, at)
         except ValueError:
-            prior = None
+            prior = event = None
+    if event and (_DAY_REF.search(text) or _DAY_MOVE.search(text)):
+        if classified or _TOPIC.search(text) or asks_luck(text):
+            prior = event
     try:
         result = _resolve(text, clock, prior, classified)
     except AmbiguousStart:
+        if not _SPAN.search(text):
+            return '你想看的是哪一天？请告诉我具体的公历日期。'
         return '想从哪天开始看？请告诉我起始的公历日期。'
     except ValueError:
         if re.search(r'农历|阴历|闰月', text):

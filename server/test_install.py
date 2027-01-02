@@ -13,7 +13,7 @@ class DeploymentTests(unittest.TestCase):
     def test_runtime_manifest(self):
         command = ['bash', 'install.sh', '--check']
         actual = subprocess.check_output(command, cwd=ROOT, text=True).splitlines()
-        tools = {'check_catalog.py', 'material_excerpts.py', 'material_excerpt_index.json',
+        tools = {'service_replay.py', 'check_catalog.py', 'material_excerpts.py', 'material_excerpt_index.json',
                  'prepare_material_corpus.py'}
         expected = {p.name for p in ROOT.iterdir()
                     if p.suffix in {'.py', '.js', '.json', '.html', '.css'}

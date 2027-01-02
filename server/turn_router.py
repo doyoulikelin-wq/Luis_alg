@@ -158,15 +158,19 @@ def local_display(text):
     return notice + feng_shui.checked_excerpt(opening, feng_shui.SHORT_LIMIT - len(notice)), text
 
 
+_OPENING_LIMIT = 85  # Shared with the writer's first-paragraph contract.
+_SENTENCE_END = ('。', '！', '？', '.', '!', '?')
+
+
 def _opening(text):
-    """Use only a complete, standalone paragraph from the checked writer."""
+    """Return the writer's complete verdict, including any attached qualification."""
     first, gap, rest = text.partition('\n\n')
-    if (not gap or len(first) > 85 or not first.endswith(('。', '！', '？', '.', '!', '?'))
-            or _OPEN_DETAIL.match(first) or re.search(r'[《》“”「」〖〗"\n]', first) or not rest.strip()):
+    if (not gap or len(first) > _OPENING_LIMIT or not first.endswith(_SENTENCE_END)
+            or _OPEN_DETAIL.match(first) or '\n' in first or not rest.strip()):
         return None
-    # A qualification at the start of the next paragraph belongs to the verdict.
-    if feng_shui.decision_paragraph(text) == first:
-        return first
+    decision = feng_shui.decision_paragraph(text)
+    if decision.endswith(_SENTENCE_END) and not re.search(r'[《》“”「」〖〗"]', decision):
+        return decision
 
 
 _VALUE = r'[\d零〇一二两三四五六七八九十百]{1,4}(?:[.点]\d+)?'
@@ -254,13 +258,14 @@ class ReadingDelivery:
             checked = ''.join(self.parts)
             # CitedProse delivers checked sentences, carrying the paragraph break
             # on the first *following* sentence. Never send the break by itself.
-            if re.search(r'\n\n[^\n]*[。！？!?\n]', checked):
+            first, gap, rest = checked.partition('\n\n')
+            if len(first.rstrip()) > _OPENING_LIMIT:
                 self.peek = False
-                if short := _opening(checked):
-                    self.delta(short)
-                    self.shown = short
-            elif len(checked.rstrip()) > 85:
+            elif gap and re.search(r'[。！？!?\n]', rest.lstrip()):
                 self.peek = False
+                if _opening(checked) == first:
+                    self.delta(first)
+                    self.shown = first
 
     def finish(self, question, text):
         if self.parts is None:
@@ -269,7 +274,8 @@ class ReadingDelivery:
             text = review_pair(text)
         text = _without_invite(text, pair=self.pair)
         if self.shown:
-            if not text.startswith(self.shown + '\n\n'):
+            # Recheck both the literal prefix and its boundary against the final prose.
+            if not text.startswith(self.shown + '\n\n') or _opening(text) != self.shown:
                 raise db.Fault(502, 'model_response', '答复不完整，请重试。')
             if len(text) <= feng_shui.SHORT_LIMIT:
                 self.delta(text[len(self.shown):])
@@ -288,11 +294,14 @@ class ReadingDelivery:
         if self.single_pass and not self.theory:
             if self.pair:
                 return _pair_short(question, text), text
-            if short := _opening(text):
-                return short, text
+            if decision := _opening(text):
+                # Only an attached qualification can push a valid lead past the limit.
+                if len(decision) > feng_shui.SHORT_LIMIT:
+                    return feng_shui.TOGETHER_NOTICE, text
+                return decision, text
         # Keep an explicit condition with its verdict, even if a paraphrase could be shorter.
         first = feng_shui.decision_paragraph(text)
-        if (len(first) <= feng_shui.SHORT_LIMIT and first.endswith(('。', '！', '？', '.', '!', '?'))
+        if (len(first) <= feng_shui.SHORT_LIMIT and first.endswith(_SENTENCE_END)
                 and ((self.theory and len(first) >= 16) or feng_shui.has_condition(first))
                 and not re.search(r'[《》“”「」〖〗"]', first)):
             return first, text

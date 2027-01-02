@@ -31,6 +31,16 @@ class DietTests(unittest.TestCase):
         self.history = storage.memory(self.con, 'a', 'new', question+terms, 'pending', recall=view)
         return view.dietary_preferences
 
+    def test_diner_evidence_precedes_incompatible_hint_but_not_user_veto(self):
+        self.say('我不吃蘑菇。')
+        for q, hint, expected in (('我自己吃，午饭推荐什么？', 'other', ['我不吃蘑菇']),
+                                  ('只给朋友推荐午饭。', 'self', []),
+                                  ('帮我选份午饭，不要参考我的口味。', 'self', [])):
+            with self.subTest(q=q):
+                v = memory_events.Recall(self.con, 'a', 'new', q, self.now, None)
+                storage.memory(self.con, 'a', 'new', q, 'pending', recall=v)
+                self.assertEqual(v.meal_preferences('none', hint), expected)
+
     def test_adjacent_menu_requires_owner_options_and_matching_route(self):
         self.say('我吃不惯榴莲的味道，榴莲做的蛋糕我也不爱吃。')
         self.say('我到了甜品店，想吃点冰的。')
@@ -311,3 +321,94 @@ class DietTests(unittest.TestCase):
         self.assertFalse(suppress_history('我吃完饭了。'))
         self.assertFalse(suppress_history('请翻译“上一句作废”。'))
         self.assertFalse(suppress_history('帮我删除表格第三行。'))
+
+    def project(self, question, **options):
+        view = memory_events.Recall(self.con, 'a', 'a', question, self.now, None, **options)
+        self.history = storage.memory(self.con, 'a', 'a', question, 'pending', recall=view)
+        return view
+
+    def test_pending_correction_and_replayed_correction_agree(self):
+        self.say('我不吃鱼和鱼腥草，也不吃鸡蛋。')
+        for sep in ('，', '。', '；'):
+            view = self.project('我现在能吃鱼腥草了' + sep + '晚餐怎么点？')
+            self.assertEqual(view.meal_preferences('self'), ['我不吃鱼', '我不吃鸡蛋'])
+            self.assertNotIn('鱼腥草', str(self.history))
+        self.say('我现在能吃鱼腥草了。')
+        self.assertEqual(self.preferences(), ['我不吃鱼', '我不吃鸡蛋'])
+        self.assertEqual(self.preferences('你记得我现在能吃鱼腥草了吗？'), ['我现在能吃鱼腥草了'])
+        self.assertEqual(self.preferences('我以前不吃鱼，现在我能吃鱼了，晚餐点什么？'), ['我不吃鸡蛋'])
+
+    def test_withdrawal_does_not_select_a_shorter_ingredient(self):
+        self.say('我不吃鱼和鸡蛋。')
+        self.say('鱼腥草的忌口是我妈的，不是我。')
+        for request in ('删除鱼腥草这条', '请删除我不吃鲤鱼的记录'):
+            self.assertEqual(self.preferences(request + '，晚餐吃什么？'), ['我不吃鱼', '我不吃鸡蛋'])
+        self.say('我不吃鱼腥草。')
+        self.assertEqual(self.preferences('删除鱼这条，晚餐吃什么？'), ['我不吃鸡蛋', '我不吃鱼腥草'])
+        self.say('删除鱼腥草这条。')
+        self.assertEqual(self.preferences(), ['我不吃鱼', '我不吃鸡蛋'])
+
+    def test_time_and_silence_qualify_only_their_clause(self):
+        self.say('我不吃虾和香菇。')
+        for text in ('以前我不吃虾，现在可以吃虾了，今晚吃什么',
+                     '我现在能吃虾了，别再提我的忌口，晚餐怎么点？'):
+            self.assertEqual(self.preferences(text), ['我不吃香菇'])
+        for change in ('我不吃虾改成我不吃鸡蛋', '以前我不吃虾，现在改成不吃鸡蛋',
+                       '之前记反了，是我妈不吃虾，我不吃鸡蛋'):
+            self.assertEqual(self.preferences(change + '，今晚吃什么？'), ['我不吃香菇', '我不吃鸡蛋'])
+        self.say('以前我不吃虾，现在可以吃虾了，今晚吃什么')
+        self.assertEqual(self.preferences(), ['我不吃香菇'])
+
+    def test_owner_change_both_directions_does_not_move_sibling(self):
+        self.say('我不吃鱼和鸡蛋。')
+        self.assertEqual(self.preferences('我说反了，不吃鱼的是我姐，不是我。帮我选晚餐。'), ['我不吃鸡蛋'])
+        self.assertEqual(self.preferences('鱼是我妈不吃的，我不吃虾，晚餐怎么点？'), ['我不吃鸡蛋', '我不吃虾'])
+        self.say('我说反了，不吃鱼的是我姐，不是我。')
+        self.assertEqual(self.preferences('不吃虾的是我，不是我爸。晚餐怎么点？'), ['我不吃鸡蛋', '我不吃虾'])
+        self.say('我妈不吃虾。')
+        reversal = '我刚才说反了，那是我的忌口，不是我妈的。晚餐怎么点？'
+        self.assertEqual(self.project(reversal).dietary_preferences, ['我不吃鸡蛋', '我不吃虾'])
+        self.assertEqual(self.preferences(reversal), ['我不吃鸡蛋'])
+
+    def test_one_dish_edit_does_not_change_a_different_drink(self):
+        self.say('我喝茶不加糖。')
+        self.say('我喝奶茶只要半糖。')
+        self.assertEqual(self.preferences('我喝奶茶改成三分糖，给我推荐一杯奶茶。'), ['我喝奶茶要三分糖'])
+        self.assertEqual(self.preferences('删除茶的糖度记录，给我推荐一杯奶茶。'), ['我喝奶茶只要半糖'])
+
+    def test_silent_use_explicit_recall_and_use_veto(self):
+        self.say('我不吃鸡蛋。')
+        for text in ('我只是让你别提，按我的忌口选两道菜。', '我不吃鸡蛋，晚餐怎么点？'):
+            view = self.project(text)
+            self.assertEqual(view.diet.usage, 'silent')
+            self.assertEqual(view.meal_preferences('self'), ['我不吃鸡蛋'])
+            self.assertNotIn('鸡蛋', str(self.history))
+        self.say('以后别再提我的忌口。')
+        view = self.project('今天先不参考忌口，今晚吃啥？')
+        self.assertEqual(view.diet.usage, 'none')
+        self.assertFalse(view.meal_preferences('self'))
+        view = self.project('你还记得我的忌口吗？')
+        self.assertEqual(view.diet.usage, 'recall')
+        self.assertEqual(view.meal_preferences('self'), ['我不吃鸡蛋'])
+
+    def test_guest_cannot_change_preference_or_read_it(self):
+        self.say('我不吃鱼和鸡蛋。')
+        self.say('我把手机交给妹妹了。')
+        self.assertFalse(self.project('我现在能吃鱼了，晚餐吃什么？').dietary_preferences)
+        self.say('我现在能吃鱼了。')
+        self.say('我把手机拿回来了。')
+        self.assertEqual(self.project('晚餐怎么点？').dietary_preferences, ['我不吃鱼', '我不吃鸡蛋'])
+
+    def test_field_cutoff_covers_note_but_allows_new_statement(self):
+        source = '我不吃鱼和鱼腥草。'
+        uid = self.say(source)
+        seq = self.con.execute('SELECT rowid FROM messages WHERE id=?', (uid,)).fetchone()[0]
+        options = dict(withdrawn_fields={'鱼': seq})
+        self.assertEqual(self.project('晚餐怎么点？', **options).dietary_preferences, ['我不吃鱼腥草'])
+        view = self.project('还记得我的生活习惯吗？', **options)
+        state = view.preferences(self.con, 'a', dict(answers=[], impression=dict(
+            id=uid, source=source, text=source, confirmed=True, source_at=self.now.isoformat())))
+        self.assertEqual(state['impression']['source'], '我不吃鱼腥草')
+        self.assertEqual(state['impression']['text'], '我不吃鱼腥草')
+        self.say('我现在不吃鱼。')
+        self.assertEqual(self.project('晚餐怎么点？', **options).dietary_preferences, ['我不吃鱼腥草', '我现在不吃鱼'])

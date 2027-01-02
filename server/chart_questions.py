@@ -497,10 +497,14 @@ def relative_day_answer(question, profile, clock):
     return '\n'.join(lines)
 
 
+def annual_comparison(question):
+    text = re.sub(r'[\s，,]', '', question).removeprefix('请问').rstrip('。？！?!')
+    return _ANNUAL_GROUP.fullmatch(text)
+
+
 def annual_group_answer(question, profile, clock):
     """Compare only newly completed natal triples, one Lichun year at a time."""
-    text = re.sub(r'[\s，,]', '', question).removeprefix('请问').rstrip('。？！?!')
-    match = _ANNUAL_GROUP.fullmatch(text)
+    match = annual_comparison(question)
     if not match or not profile:
         return
     first, second, count, kind = match.groups()

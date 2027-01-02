@@ -112,6 +112,13 @@ def outlook_period(text):
         # A separately named month inside the requested interval supersedes
         # the background month. Bare edges still need their original anchor.
         named_month = (_MONTH_WORD.search(lead) and _MONTH_WORD.search(task) and MONTH_RANGE.search(task))
+        # A narrated date followed by an explicit, larger reading interval
+        # is background, even when expressed as a festival or a day reference.
+        if (_OUTLOOK.search(task) and not _OUTLOOK.search(lead)
+                and (_YEAR_WORD.search(task) or _MONTH_WORD.search(task))
+                and re.search(r'(?:一?整(?:个)?|全)(?:这|上|下|本|明|今)?[一二三四五六七八九十0-9]*[年月]', task)
+                and not re.search(r'比较|对比|分别|各自|一起', text)):
+            return task
         if (event and (_DATE.search(lead) or _RELATIVE_DAY.search(lead) or named_month)
                 and not _OUTLOOK.search(lead) and _OUTLOOK.search(task)
                 and (_YEAR_WORD.search(task) or _MONTH_WORD.search(task) or _OUTLOOK_PERIOD.search(task)
@@ -204,13 +211,14 @@ _NARRATIVE_PERIODS = {
 }
 _YEAR_WORD = re.compile(r'(?P<year>[12]\d{3})\s*年|(?P<relative>前年|去年|今年|本年|明年|后年)')
 _MONTH_WORD = re.compile(r'(?P<number>1[0-2]|0?[1-9]|十一|十二|十|[一二三四五六七八九])\s*月|(?P<relative>上上个?月|下下个?月|上个?月|下个?月|本月|这个月|这月)')
-# The first month in an adjacent-month instruction is an anchor. Consume
-# only a one-month move, leaving comparisons and longer ranges intact.
+# Only directional moves change the anchor. Durations such as 未来两个月
+# and ranges like 一个月内 are not a request for a single displaced month.
 _MONTH_MOVE = re.compile(
     r'份?(?:结束|过完)?[，,\s]*'
-    r'(?:(?:(?:再)?(?:往[前后]|向[前后]|顺延|推迟|提前)(?:再)?[挪移推延]?|再过)的?(?:那一?|[一1])'
-    r'|(?:之[前后]|以[前后]|[前后]面)(?:紧挨着|紧接着)?的?那一?'
-    r'|后?(?:紧接着|紧随其后)的?那一?)'
+    r'(?:(?:再)?(?:(?:往|向)[前后回](?:再)?[挪移推延走]?|顺延|推迟|提前|后移|前移|倒推|再过)的?'
+    r'(?P<count>那一?|[1-9]\d?|十[一二]?|[一二两三四五六七八九])'
+    r'|(?:之[前后]|以[前后]|[前后]面)(?:紧挨着|紧接着)?的?(?:那一?|一)'
+    r'|后?(?:紧接着|紧随其后)的?(?:那一?|一)|[前后上下]一)'
     r'个(?:自然|公历)?月(?!内|里|以来|之内|时间)')
 # A narrated event can separate the date from the following month.
 # Bind a single named month, without skipping over another date.
@@ -223,7 +231,9 @@ _YEAR_OFFSETS = {'前年':-2,'去年':-1,'今年':0,'本年':0,'明年':1,'后�
 
 def _month_step(text, end):
     if move := _MONTH_MOVE.match(text, end):
-        return -1 if '前' in move[0] else 1
+        count = move['count']
+        steps = _count(count) if count and not count.startswith('那') else 1
+        return -steps if re.search(r'前|回|倒推|上一', move[0]) else steps
     if follow := _FOLLOWING_MONTH.match(text, end):
         if not (_MONTH_WORD.search(follow[1]) or _YEAR_WORD.search(follow[1]) or _RELATIVE_DAY.search(follow[1])):
             return 1
@@ -232,6 +242,52 @@ def _month_step(text, end):
 
 def adjacent_month(text):
     return any(_month_step(text, m.end()) for m in _MONTH_WORD.finditer(text))
+
+
+_SELECTED_MONTH = re.compile(r'(?:(?:那个月|刚才|上面|上次|之前)(?:说的|看的|的)|沿用|还是|仍用)$')
+
+
+def continued_month(question, prior):
+    """Only a previously computed civil window can anchor a relative follow-up."""
+    target = prior.get('period_target', '')
+    layer = 'month' if target.endswith('月') else 'year'
+    if not target or not prior.get('summary') or layer not in prior.get('verified', ()):
+        return None
+    text = period_text(question)
+    if (_YEAR_WORD.search(text) or _BY_MONTH.search(text) or _DATE.search(text)
+            or DAILY_DETAIL.search(text) or _RELATIVE_DAY.search(text)
+            or re.search(r'农历|阴历|闰月|比较|对比|相比|分别|各自|大运|流年|全年|从现在', text)):
+        return None
+    year = int(target[:4])
+    named = list(_MONTH_WORD.finditer(text))
+    if len(named) > 1:
+        return None
+    if named and (number := named[0]['number']):
+        # A numbered replacement inherits only the checked year.
+        month = int(number) if number.isdecimal() else _MONTH_NUMBERS.index(number) + 1
+        offset = _month_step(text, named[0].end())
+    elif layer == 'month':
+        month = int(target[5:-1])
+        if named:
+            # Bare 本月 / 下个月 use the observation clock. A possessive or
+            # explicit instruction to keep the selected period binds it.
+            lead = text[:named[0].start()]
+            if not _SELECTED_MONTH.search(lead):
+                return None
+            word = named[0]['relative']
+            offset = word.count('下') - word.count('上')
+        elif move := _MONTH_MOVE.search(text):
+            if re.search(r'(?:别|不|不要|不用|不必)再?$', text[:move.start()]):
+                return None
+            offset = _month_step(text, move.start())
+        elif re.search(r'(?:还是|沿用|仍然?是|同一|刚才|上面|之前|接着)(?:说的|的)?(?:这|那)?(?:一?个|段)?(?:时间|时段|期间|月份?)|那一?个月', text):
+            offset = 0
+        else:
+            return None
+    else:
+        return None
+    year, index = divmod(year * 12 + month - 1 + offset, 12)
+    return year, index + 1
 
 
 def calendar_targets(question, recent, focuses, now):
@@ -369,6 +425,15 @@ def calendar_context(question, recent, now):
         years = _festival_years(text,recent,now)
     if years:
         facts['solar_years'] = {str(y):term_window(now.replace(year=y,month=3,day=1),'year') for y in years}
+    # This public calendar sees plain messages, not the account's checked
+    # period. Do not attach a guessed year to an elliptical replacement
+    # after a shift. The chart supplies the actual civil interval.
+    if (recent and not _YEAR_WORD.search(text) and len(targets.get('month', ())) == 1
+            and (token := _MONTH_WORD.search(text))
+            and (_SELECTED_MONTH.search(text[:token.start()]) or
+                 (token['number'] and any(_MONTH_MOVE.search(row['content'])
+                                          for row in recent if row['role'] == 'user')))):
+        targets.pop('month')
     for year,month in targets.get('month',[]):
         if (year,month) != (now.year,now.month):
             first = now.replace(year=year,month=month,day=1)
@@ -414,6 +479,9 @@ def civil_period(profile, layer, target, now):
 
 
 def other_observation_day(question, now):
+    from advisory_days import needs_day_anchor
+    if needs_day_anchor(question):
+        return True
     if re.search(r'明天|明日|后天|昨天|昨日|前天|[上下](?:个?月|周|星期)|去年|明年',question):
         return True
     for date in _DATE.finditer(question):
@@ -429,7 +497,11 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
     question = period_text(question)
     span = civil_lookup(question)
     periods = [key for key in focuses if key in _NARRATIVE_PERIODS]
-    targets = calendar_targets(question,recent,periods,now)
+    if 'month' in periods and isinstance(routes.get('_continued_month'), tuple):
+        span = ('month', routes['_continued_month'])
+        targets = {'month': [span[1]]}
+    else:
+        targets = calendar_targets(question,recent,periods,now)
     month_only = ((MONTH_RANGE.search(question) or adjacent_month(question)) and not DAILY_DETAIL.search(question)
                   and not re.search(r'流年|全年|整年|大运', question))
     if (len(targets.get('month', [])) == 1
@@ -498,6 +570,12 @@ def narrative_facts(profile, native, observation, focuses, routes, question, rec
         for layer, requested in other_windows.items():
             windows = [civil_period(profile,layer,target,now) for target in requested]
             facts['periods'][layer] = windows[0] if len(windows)==1 else {'status':'comparison','windows':windows}
+        # A named current month already has complete segments. Preserve its
+        # label so that the next turn can move from it like any other month.
+        active = facts['periods'].get('month', {})
+        if (targets.get('month') == [(now.year, now.month)] and active.get('status') == 'ready'
+                and active.get('civil_window')):
+            active['requested_period'] = f'{now.year}年{now.month}月'
         if monthly_years:
             windows = [reading_context.solar_months(year,zone,facts['natal']) for year,_ in monthly_years]
             facts['periods']['month'] = windows[0] if len(windows)==1 else {'status':'comparison','windows':windows}

@@ -133,10 +133,11 @@ def available(con, account, note, *, since=None):
     # The source message anchors a correction too. Never greet with the old wording.
     rows = con.execute("""
         SELECT u.id,u.conversation AS thread,u.content AS text,u.created_at AS at,
-               r.content AS reply,coalesce(a.answer_mode,'renli') AS mode,
+               coalesce(r.content,'') AS reply,coalesce(a.answer_mode,'renli') AS mode,
                (s.source IS NOT NULL OR n.welcomed=1 OR n.text IS NULL AND n.user_message IS NOT NULL) AS seen
-        FROM conversations c JOIN messages u ON u.conversation=c.id AND u.role='user'
-        JOIN messages r ON r.conversation=u.conversation AND r.client_id=u.client_id AND r.role='assistant'
+        FROM conversations c JOIN memory_messages u ON u.conversation=c.id AND u.role='user'
+        JOIN messages completed ON completed.conversation=u.conversation AND completed.client_id=u.client_id AND completed.role='assistant'
+        LEFT JOIN memory_messages r ON r.id=completed.id
         LEFT JOIN answer_modes a ON a.answer=r.id
         LEFT JOIN impression_notes n ON n.user_message=u.id
         LEFT JOIN memory_mentions s ON s.source=u.id
@@ -233,8 +234,8 @@ def _film_source(con, account, hidden, since):
     # Stream completed user turns, including standing translation instructions.
     rows = con.execute('''
         SELECT u.id,u.conversation,u.content,a.answer_mode,u.created_at
-        FROM conversations c JOIN messages u ON u.conversation=c.id AND u.role='user'
-        JOIN messages r ON r.conversation=c.id AND r.client_id=u.client_id AND r.role='assistant'
+        FROM conversations c JOIN memory_messages u ON u.conversation=c.id AND u.role='user'
+        JOIN memory_messages r ON r.conversation=c.id AND r.client_id=u.client_id AND r.role='assistant'
         JOIN answer_modes a ON a.answer=r.id
         WHERE c.account=? AND NOT EXISTS(SELECT 1 FROM chat_images i WHERE i.user_message=u.id)
         ORDER BY u.rowid''', (account,))
@@ -339,13 +340,13 @@ def _names(target, part):
 def _withdrawals(con, account):
     # Look for instructions independently of top-k retrieval. Replay speaker
     # ownership only in threads containing a possible instruction.
-    threads = con.execute("""SELECT m.conversation,m.content FROM messages m JOIN conversations c ON c.id=m.conversation
+    threads = con.execute("""SELECT m.conversation,m.content FROM memory_messages m JOIN conversations c ON c.id=m.conversation
         WHERE c.account=? AND m.role='user' AND m.content GLOB '*[删清移抹忘记存留]*'""", (account,))
     cutoffs, changed = {}, {}
     for thread in {t for t, text in threads if _ERASE.search(text)}:
         speaker = advisory_routing.SpeakerState()
         previous = None
-        for seq, uid, text, at in con.execute("""SELECT rowid,id,content,created_at FROM messages
+        for seq, uid, text, at in con.execute("""SELECT rowid,id,content,created_at FROM memory_messages
                 WHERE conversation=? AND role='user' ORDER BY rowid""", (thread,)):
             owner = speaker.observe(text)
             plain = questions._QUOTE.sub('', text)
@@ -412,23 +413,25 @@ def _project_withdrawals(rows, changed, cutoffs, clean):
     return projected
 
 
-def _confirmed_diet(con, account, note):
+def _confirmed_diet(con, account, note, withdrawn_fields):
     # A lifestyle question can receive a confirmed note without running
     # meal retrieval. Reuse the same item-level corrections on this path.
-    memory = diet.DietaryMemory('', True)
-    speakers = defaultdict(advisory_routing.SpeakerState)
+    memory = diet.DietaryMemory('', True, withdrawn_fields=withdrawn_fields)
     original = None
-    for uid, thread, text in con.execute("""SELECT m.id,m.conversation,m.content FROM messages m
+    for seq, uid, thread, text in con.execute("""SELECT m.rowid,m.id,m.conversation,m.content FROM memory_messages m
             JOIN conversations c ON c.id=m.conversation WHERE c.account=? AND m.role='user'
             ORDER BY m.rowid""", (account,)):
-        owner = speakers[thread].observe(text)
         if uid == note['id']:
-            memory.observe(thread, note['source'])
+            if not memory.observe(thread, note['source']):
+                return None
             original = memory._facts.copy()
             if not original:
-                break
-        elif original and owner:
-            memory.observe(thread, text)
+                return note
+            memory._drop({key for key in original if seq <= withdrawn_fields.get(key, -1)})
+        elif original:
+            memory.observe(thread, text, sequence=seq)
+        else:
+            memory.speakers.setdefault(thread, advisory_routing.SpeakerState()).observe(text)
     if not original:
         return note
     kept = [v for k, v in original.items() if memory._facts.get(k) == v]
@@ -441,7 +444,7 @@ def _confirmed_diet(con, account, note):
 
 class Recall:
     """One App turn. Expanded search terms can find evidence but never grant permission."""
-    def __init__(self, con, account, thread, question, now, zone, *, translating=False):
+    def __init__(self, con, account, thread, question, now, zone, *, translating=False, withdrawn_fields=None):
         import impressions
         self.thread = thread
         self.question = question
@@ -461,16 +464,20 @@ class Recall:
         self.casual = self.ordinary and bool(_CASUAL.fullmatch(question))
         self.reset = self.casual or advisory_routing.GREETING.fullmatch(question) or _CUT.search(question)
         self.diet = None
+        # The owner of durable revocations can supply {fact_key: last_message_rowid}.
+        self.withdrawn_fields = withdrawn_fields or {}
         self.dietary_preferences = []
         self.needs_meal_intent = False
         self.candidate_menu = False
         self.clear_diet = not translating and diet.clears_diet(question)
         if not translating and diet.meal_request(question):
             planning = re.search(r'帮我写.{0,5}(?:清单|菜谱|食谱|菜单)', question)
-            # Declining unsolicited callbacks still permits an explicit question.
-            direct = self.recall and diet.proactive_only(self.rejected) and diet.meal_request(self.request)
-            allowed = (self.ordinary or planning) and (not self.veto or direct)
-            self.diet = diet.DietaryMemory(self.request if direct else question, bool(allowed))
+            # Using a preference and mentioning it are independent permissions.
+            answer_task = diet.response_request(question)
+            separate = answer_task != question and (not self.rejected or diet._SILENT.search(self.rejected)
+                                                    or diet._REVOKE.search(self.rejected))
+            allowed = (self.ordinary or planning) and (not self.veto or separate)
+            self.diet = diet.DietaryMemory(answer_task, bool(allowed), withdrawn_fields=self.withdrawn_fields)
         self.withdrawn, self.cutoffs = _withdrawals(con, account)
         self.hidden = set()
         self.edits = {}
@@ -485,7 +492,7 @@ class Recall:
             if row['welcomed'] and row['text']:
                 self.used[row['user_message']] = row['text'] if row['edited_at'] else row['source']
         self.used.update((row[0],row[1]) for row in con.execute("""
-            SELECT s.source,m.content FROM memory_mentions s JOIN messages m ON s.source=m.id
+            SELECT s.source,m.content FROM memory_mentions s JOIN memory_messages m ON s.source=m.id
             JOIN conversations c ON m.conversation=c.id WHERE c.account=?""", (account,)))
         self.film_task = not self.diet and bool(_FILM_TASK.search(question))
         self.film_source = None
@@ -519,14 +526,14 @@ class Recall:
             if len(recent) == 6:
                 break
         if recent and diet.meal_followup(self.question, recent[::-1]):
-            self.diet = diet.DietaryMemory(self.question, True)
+            self.diet = diet.DietaryMemory(self.question, True, withdrawn_fields=self.withdrawn_fields)
         elif diet.possible_meal(self.question):
             # An implicit choice needs both a food topic and a positive
             # reading of the user's intent from the router.
-            self.diet = diet.DietaryMemory(self.question, True)
+            self.diet = diet.DietaryMemory(self.question, True, withdrawn_fields=self.withdrawn_fields)
             self.needs_meal_intent = True
         elif diet.candidate_choice(self.question, recent[0] if recent else ""):
-            self.diet = diet.DietaryMemory(self.question, True)
+            self.diet = diet.DietaryMemory(self.question, True, withdrawn_fields=self.withdrawn_fields)
             self.candidate_menu = True
         return self.diet
 
@@ -536,8 +543,12 @@ class Recall:
                     or any(diet._food_topic(part) for part in re.split(r'[，,。；;！？!?\n]', self.question)))
 
     def meal_preferences(self, chart_subject, purpose=None):
-        # Classification can only narrow this turn's local projection.
-        if purpose in ('other', 'skip') or self.needs_meal_intent and purpose not in ('self', 'recall'):
+        # A model resolves an implicit diner. It cannot move an explicitly
+        # first-person meal to a different diner, or undo a local veto.
+        if purpose == 'skip' or self.needs_meal_intent and purpose not in ('self', 'recall'):
+            return []
+        if purpose == 'other' and not (self.diet and self.diet.diner == 'self'
+                                      and not self.other and diet.meal_request(self.question)):
             return []
         if self.candidate_menu and purpose != 'self':
             return []
@@ -554,14 +565,13 @@ class Recall:
             return
         prior_diner = None
         prior_text = ''
-        speakers = defaultdict(advisory_routing.SpeakerState)
         remaining = 0
         for row in rows:
             if row['role'] != 'user':
                 continue
             text = self.edits.get(row['id'], '') if row['id'] in self.hidden or row['photo'] else clean(row)
             thread = row['conversation']
-            if not speakers[thread].observe(text):
+            if not self.diet.observe(thread, text, sequence=row['seq']):
                 if row['conversation'] == self.thread:
                     prior_diner, prior_text = None, ''
                 continue
@@ -576,15 +586,15 @@ class Recall:
                     prior_diner = None
                 if diet._MEAL_CONTEXT.search(text) and (who := diet.diner(text)):
                     prior_diner, remaining = who, 6
-            self.diet.observe(row['conversation'], text)
         if _CUT.search(self.question):
             prior_diner = None
             prior_text = ''
-        if prior_diner == 'other':
+        # storage.memory excludes the pending user turn. Apply it once, using
+        # the same speaker, corrections and fact keys as the archived turns.
+        if not self.diet.observe(self.thread, self.question) or prior_diner == 'other':
             self.diet.allowed = False
-        else:
-            if not self.candidate_menu or diet.menu_matches(self.question, self.diet.active):
-                self.dietary_preferences = self.diet.preferences(prior_text)
+        elif not self.candidate_menu or diet.menu_matches(self.question, self.diet.active):
+            self.dietary_preferences = self.diet.preferences(prior_text)
         self.diet.done = True
 
     def select(self, rows, expanded, clean):
@@ -730,6 +740,8 @@ class Recall:
     def preferences(self, con, account, state):
         if self.veto or self.other:
             return {'answers':[]}
+        import storage
+        state = storage.memory_preferences(con, account, state)
         if self.cutoffs and state.get('answers'):
             dates = dict(con.execute("SELECT question_id,answered_at FROM impression_questions WHERE account=?", (account,)))
             state['answers'] = [a for a in state['answers'] if not any(
@@ -740,7 +752,7 @@ class Recall:
                 state.pop('impression')
             elif diet.dietary_turn(note['source']):
                 if not self.diet:
-                    state['impression'] = _confirmed_diet(con, account, note)
+                    state['impression'] = _confirmed_diet(con, account, note, self.withdrawn_fields)
             elif any((note.get('source_at') or '') <= at and (_names(term, note['source']) or _names(term, note['text']))
                      for term, (_, at) in self.cutoffs.items()):
                 state.pop('impression')
@@ -755,8 +767,8 @@ class Recall:
                 # Explicitly confirmed edits may be quoted on request, but
                 # only the clauses that survived later corrections and vetoes.
                 edited = [clause for clause in self.dietary_preferences if clause in source]
-                if self.recall and edited and note.get('source_kind') == 'user_edit':
-                    state['impression'] = dict(note, text='，'.join(edited))
+                if self.diet.usage == 'recall' and edited and note.get('source_kind') == 'user_edit':
+                    state['impression'] = dict(note, text='，'.join(edited), source='，'.join(edited))
                 else:
                     state.pop('impression')
                 return state

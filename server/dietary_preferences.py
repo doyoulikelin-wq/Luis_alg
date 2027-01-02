@@ -1,4 +1,5 @@
 """Project only first-person dietary clauses, independent of unsolicited callbacks."""
+from dataclasses import dataclass, replace
 import re
 
 import advisory_routing
@@ -80,8 +81,8 @@ _REASSIGN = re.compile(r'(?:习惯|忌口|口味|偏好)(?:其实|本来)?是([^
 _RELEASE = re.compile(r'(?<!不是)(?:别|不用|无需|不必|不需要|不再需要)(?:再|替我|帮我|为我){0,3}(?:避开|忌口|忌掉)'
                       r'|(?:现在|如今|目前)?我(?:现在|如今|目前|已经)*(?:能|可以)[吃喝]了')
 _REVOKE = re.compile(r'删|移除|清除|清空|忘[掉记]|忘了刚才|作废|撤销|撤回|取消|失效|'
-                     r'(?:别|不要|不再|禁止|不用|不允许|不许|不准|永久停)(?!(?:再|老|总|主动)*提)[^，,。；;]{0,12}(?:用|保存|记住|参考|考虑|保留|当[成作])')
-_DENY = re.compile(r'不是我|我(?:从来|并|根本)?没(?:有)?说过?|^你记错|这(?:句话|条|个说法)?不对|'
+                     r'(?:别|不要|不再|禁止|不用|不允许|不许|不准|永久停)(?!(?:再|老|总|主动)*提)[^，,。；;]{0,12}(?:用|保存|记住|参考|考虑|保留|留着?|当[成作])')
+_DENY = re.compile(r'不是我(?!(?:' + _OTHER.pattern + r'))|我(?:从来|并|根本)?没(?:有)?说过?|^你记错|这(?:句话|条|个说法)?不对|'
                    r'不[吃喝].+的是我|[那这](?:个|条)?是我.{1,8}的(?:忌口|口味|饮食偏好|习惯)')
 _PREVIOUS = re.compile(r'(?:[上前这那]一?|前面那|刚才那|刚刚那)(?:条|句|项)|刚[才刚](?:说|提)|这不是我的|这不算|[那这](?:个|条)?是我.{1,8}的(?:忌口|口味|饮食偏好|习惯)')
 _SILENT = re.compile(r'(?:别|不要|不再|不准|不许)(?:再|老|总|主动)*(?:提|问)')
@@ -129,9 +130,9 @@ _SEASON_TAIL = re.compile(_MEASURE + r'([一-龥]{1,7})(?:也|都)不[要放加�
 _LEVEL = r'(?:不加糖|[一二三五七]分糖|(?:完全|一点也)?(?:不|微|少|偏|中|重|特|超|多|低|半|无|全|去)?[辣甜咸糖冰盐油])'
 _LEVEL_CHANGE = re.compile(r'(?:改|换|调|更新)[成为]')
 _LEVEL_EDIT = re.compile(
-    r'(?:请|帮我|麻烦|把|将|我的|(?:以前|之前|原来)记的){0,5}'
+    r'(?:请|帮我|麻烦|把|将|我的?|现在|(?:以前|之前|原来)记的){0,5}'
     r'(?:(?:[吃喝点买])?([一-龥]{1,7}?)的?(?:口味|辣度|甜度|糖度|冰量)?(?:偏好|喜好|记录)?)??'
-    rf'从?({_LEVEL})(?:改|换|调|更新)(?:成|为)了?({_LEVEL})[吧了]?')
+    rf'(?:从?({_LEVEL}))?(?:改|换|调|更新)(?:成|为)了?({_LEVEL})[吧了]?')
 _DRINK_OPTION = re.compile(r'低因|脱因|无因|去冰|少冰|冰|冰块|珍珠|椰果|芋圆|奶盖|奶精|糖浆|低糖|半糖|无糖|全糖|[一二三五七]分糖|糖|奶|牛奶|燕麦奶|豆奶')
 _DRINK_TEMP = re.compile(r'([冰冷凉温热])饮(?:料|品)?')
 _SERVED = re.compile(r'(?<![很太真好天气])([冰冷凉温热])(?!箱|天|气|冻|水澡)(?:的)?[^，,。！？!?喝想来买吃配]{0,4}?(?:饮|茶|奶|汁|咖啡|拿铁|美式|水|酒|汤)')
@@ -149,15 +150,15 @@ def level_edit(sentence, facts):
     else:
         return None
     base, old, new = match.groups()
-    if old[-1] != new[-1]:
+    if (not old and not base) or old and old[-1] != new[-1]:
         return None
-    named = set(re.findall(r'我(?:现在|以后|要|改)*[吃喝点买]([一-龥]{1,7}?)(?=一点|不|要|只|了|，|,|$)', sentence))
+    named = set(re.findall(r'我(?:现在|以后|要|改)*[吃喝点买]([一-龥]{1,7}?)(?=一点|不|要|只|了|，|,|$)', sentence.replace(match[0], '')))
     if base:
         named.add(base)
     matches = [(k, fact) for k, source in facts.items()
-               if k.endswith(':' + old[-1]) and (fact := _SCOPED.fullmatch(source))
+               if k.endswith(':' + new[-1]) and (fact := _SCOPED.fullmatch(source))
                and (not named or named == {fact['base']})
-               and old == (fact['choice'] + fact['option'] if fact['choice'].startswith('不') else fact['option'])]
+               and (not old or old == (fact['choice'] + fact['option'] if fact['choice'].startswith('不') else fact['option']))]
     if len(matches) == 1:
         key, fact = matches[0]
         choice = '' if new.startswith('不加') else '要'
@@ -266,11 +267,6 @@ def current_limit(text):
     return '。'.join(limits)
 
 
-def proactive_only(text):
-    return bool(re.fullmatch(r'(?:请|你)?(?:别|不要)(?:再|老|总|主动)+(?:提|问)[^。；;，,！？!?]*[。；;，,！？!?]*', text)
-                and not re.search(r'忘|删|不用|别用|别再用|禁用', text))
-
-
 _DISH_COUNT = re.compile(r'(?:挑|选|推荐|点|配|来|加)(?:上|出)?' + _NUMBER + r'道(?!题|工序|关|光)')
 _FOLLOW_CHOICE = re.compile(
     r'(?:挑|选|点|加|换|来|配|调|搭|推荐|放)(?:个|些|点|一下|'+ _NUMBER + r'[个道份样种杯碗])?'
@@ -314,11 +310,20 @@ def _pair_recall(text):
 def preference_recall(text):
     """Only an explicit question permits naming an otherwise silent preference."""
     if _SILENT_CHOICE.search(text) or _NO_RECALL.search(text):
+        if (_SILENT.search(text) and not _NO_RECALL.search(text)
+                and re.search(r'(?:现在|今天|这次)我?自己问', text)):
+            return bool(_RECALL_FOOD.search(text) and _PREFERENCE.search(text))
         return False
     if _REMIND_TASTE.search(text) or _pair_recall(text):
         return True
-    if re.search(r'我(?:刚才?|之前|以前|上次)?(?:说过?|提过)?(?:[吃喝]不惯|(?:喜欢|爱|不(?:爱|喜欢|能)?)的?[吃喝碰])(?:哪|什么|啥)', text):
+    if re.search(r'我(?:刚才?|之前|以前|上次|平时|现在|通常)?(?:说过?|提过)?(?:[吃喝]不惯|(?:喜欢|爱|不(?:爱|喜欢|能)?)的?[吃喝碰])(?:哪|什么|啥)', text):
         return True
+    if _RECALL_FOOD.search(text) and re.search(r'我(?:现在|以前|平时)?(?:能|可以)[吃喝]', text):
+        return True
+    if _PREFERENCE.search(text) and re.search(r'变化|变了|变过|不同|区别', text) and re.search(r'[？?]|哪些|什么|有何', text):
+        return True
+    if _PREPARE.search(text) and not _RECALL_FOOD.search(text):
+        return False
     return bool((_PREFERENCE.search(text) or _DINING_DETAIL.search(text))
                 and _ASK_DETAIL.search(text) and (not _CHOICE.search(text)
                 or _RECALL_FOOD.search(text) and re.search(r'(?:什么|哪些|啥)(?:饮食|吃饭|口味|忌口)', text)))
@@ -353,7 +358,8 @@ def meal_request(question):
     text = questions._QUOTE.sub('', question)
     if _NON_MEAL.search(_REMIND_TASTE.sub('', text)) or _MEDICINE.search(text):
         return False
-    if _REMIND_TASTE.search(text) or _pair_recall(text):
+    if (_REMIND_TASTE.search(text) or _pair_recall(text)
+            or re.search(r'我(?:现在|以前|平时)?(?:能|可以)[吃喝]', text) and _RECALL_FOOD.search(text)):
         return True
     if (_PREFERENCE.search(text) and not _CANCEL_CHOICE.search(text)
             and re.search(r'记得|记不记得|回忆|说过|提过|什么|哪些|哪种|啥|[？?]', text)):
@@ -478,6 +484,8 @@ def diner(text):
               or re.search(r'(?:哪|什么|啥).{0,8}我(?:自己|本人)?不[吃喝]', part)):
             who = 'self'
         elif re.search(r'我(?:自己|本人)?(?:今天|这次|这顿)?不[吃喝](?:了|的)?$', part):
+            if (food := _FOOD_FIRST.fullmatch(part)) and _ingredient(food[1]):
+                continue
             who = 'other'
         elif re.search(r'我(?:自己|本人)?(?:不[吃喝分拿]|只负责|只是帮|不参加)', part):
             continue
@@ -491,6 +499,26 @@ def allows(question):
     return not (diner(question) == 'other' or _REMOVE.search(question) or _NO_USE.search(question) or _NO_RECALL.search(question)
                 or questions._QUOTE.search(question) or _NON_MEAL.search(_REMIND_TASTE.sub('', question))
                 or re.search(r'(?:假[设如]|如果|要是)我(?:不[吃喝碰]|忌口)', question))
+
+
+def response_request(text):
+    """Separate mutations from the task. A use veto still governs the request."""
+    if (_NO_USE.search(text) or _NO_RECALL.search(text) or _INDIRECT.search(text)
+            or questions._QUOTE.search(text) or _NON_MEAL.search(text)):
+        return text
+    parts = re.split(r'(?<=[，,。！？!?；;\n])', text)
+    if len(parts) < 2:
+        return text
+    keep = []
+    for part in parts:
+        if (_SILENT.search(part) or _DENY.search(part) or _reassigned(part) or clears_diet(part)
+                or _REVOKE.search(part) or _REMOVE.search(part) or _OWNER_CHANGE.search(part)
+                or _OBJECT_OWNER.fullmatch(part.rstrip('，,。！？!?；;\n'))
+                or _COPULA_OWNER.match(part) and _OTHER.search(part)):
+            continue
+        keep.append(part)
+    request = ''.join(keep)
+    return request if request != text and meal_request(request) else text
 
 
 _NONFACT = re.compile(r'小说|虚构|演戏|编造|设定|帮我写|替我写|模仿|告诉我|对我说|跟我说|[她他]说')
@@ -508,13 +536,88 @@ _POINTER = re.compile(r'(?:请|把|将|帮我|以前|之前|刚才|我|说的|�
                       r'[这那]一?[条句项](?:记录|记忆|偏好|忌口)?(?:都|也)?(?:删掉?|删除|忘掉|抹掉|停用|作废|别再存)?[了吧]*')
 
 
-_PRESERVE = re.compile(r'(?<!别)(?<!不要)(?<!别再)(?<!不再)(?:保留|留着|继续记|照旧|不变|只留)|别动'
+_PRESERVE = re.compile(r'(?<!别)(?<!不要)(?<!别再)(?<!不再)(?:保留|留着|继续记|照旧|不变|只留)|[别不]动'
                        r'|(?:还是|仍然|依旧)不[吃喝碰]')
-_NEW_FACT = re.compile(r'(?:请?记住)?(?:我?(?:现在|如今|目前)|我不[吃喝])')
+_NEW_FACT = re.compile(r'(?:请?记住)?(?:我?(?:现在|如今|目前)|我不[吃喝碰沾])')
+_PREDICATE = r'(?:不(?:爱|能|喜欢)?[吃喝]|不碰|喜欢[吃喝]|对)[一-龥、]{1,12}?'
+_OWNER_CHANGE = re.compile(rf'({_PREDICATE})(?:的人?)?(?:其实)?(才?是|不是)([^，,。！？!?；;]{{1,8}})')
+_OBJECT_OWNER = re.compile(r'([一-龥]{1,8}?)是(.{1,6}?)(不[吃喝碰])的')
+_COPULA_OWNER = re.compile(rf'(?:而|其实|才)?是(.{{1,6}}?)({_PREDICATE})(?=[，,。！？!?；;\n]|$)')
+_CORRECT = re.compile(r'^(?:上次|之前|刚才)?(?:我|你)?(?:更正|纠正|[说讲记弄][错反])(?:了|一下)?[，,]')
+_INVERT_LIFT = re.compile(r'([一-龥]{1,8}?)(?:我)?(?:现在|已经|如今)?(?:都)?(?:能|可以)([吃喝])了')
 
 
-def _statements(text):
-    for sentence in re.split(r'[。！!；;\n]|[，,](?=(?:现在|如今|目前)我(?!(?:能|可以)[吃喝]了))', text):
+def _normalize(sentence):
+    """Resolve who asserted a predicate before splitting the remaining facts."""
+    corrected = _CORRECT.match(sentence)
+    sentence = _CORRECT.sub('', sentence)
+    # A replacement has two targets even when the speaker omits a comma.
+    sentence = re.sub(r'((?:以前|之前|过去)?我(?:以前|之前|过去)?不[吃喝][一-龥、]{1,10}?)'
+                      r'[，,]?(?:现在)?改[成为]我?(?=不[吃喝])', r'\1，改成', sentence)
+    parts = re.split('[，,]', sentence)
+    if len(parts) > 1:
+        # An object in the request ("delete A, recommend B") must not become
+        # a second deletion target. Keep an embedded direct edit intact.
+        parts = [part for part in parts if _REVOKE.search(part) or _OWNER_CHANGE.search(part)
+                 or _reassigned(part) or _food_use(part) or not (_PREPARE.search(part) or meal_request(part))]
+    if not parts:
+        return
+    first = re.sub(r'^(?:现在|原来|其实|(?:之前|上次|刚才)说的)', '', parts[0])
+    if corrected and (other := _COPULA_OWNER.fullmatch(first)) and _OTHER.search(other[1]):
+        yield '不是我' + other[2]
+        parts.pop(0)
+    elif (obj := _OBJECT_OWNER.fullmatch(first)) and (_OTHER.search(obj[2]) or obj[2] == '我'):
+        yield ('我' if obj[2] == '我' else '不是我') + obj[3] + obj[1]
+        parts.pop(0)
+    elif assignment := _OWNER_CHANGE.fullmatch(first):
+        predicate, copula, person = assignment.groups()
+        mine = person in ('我', '我自己', '我本人')
+        if mine or _OTHER.search(person):
+            follow = parts[1] if len(parts) > 1 else ''
+            if copula != '不是' or mine or re.fullmatch(r'(?:而|才)?是我(?:自己|本人)?', follow):
+                yield ('我' if mine == (copula != '不是') else '不是我') + predicate
+                rest = parts[2:] if re.match(r'^(?:而|才|不)?是', follow) else parts[1:]
+                if rest:
+                    yield '，'.join(rest)
+                return
+    elif (other := re.fullmatch(rf'(.+?)才是({_PREDICATE})的(?:那个)?', first)) and _OTHER.search(other[1]):
+        yield '不是我' + other[2]
+        parts.pop(0)
+    elif len(parts) > 1:
+        if (claim := re.fullmatch(rf'是我({_PREDICATE})', first)) and parts[1].startswith('不是') and _OTHER.search(parts[1]):
+            yield '我' + claim[1]
+            parts = parts[2:]
+        elif (old := re.fullmatch(rf'不是(.+?)({_PREDICATE})', first)) and _OTHER.search(old[1]) and parts[1] == '是我':
+            yield '我' + old[2]
+            parts = parts[2:]
+        elif first.startswith('不是') and _OTHER.search(first) and (claim := re.fullmatch(rf'而?是我({_PREDICATE})', parts[1])):
+            yield '我' + claim[1]
+            parts = parts[2:]
+        elif first.startswith('我不吃的是') and parts[1].startswith('不是') and not _OTHER.search(parts[1]):
+            yield '不是我不吃' + parts[1][2:]
+            parts.pop(1)
+        elif (old := re.fullmatch(rf'(?:以前|之前|过去)?我(?:以前|之前|过去)?({_PREDICATE})', first)) and re.match(r'改[成为]我?不[吃喝碰]', parts[1]):
+            yield '不是我' + old[1]
+            parts.pop(0)
+    for i, part in enumerate(parts):
+        if (lift := _INVERT_LIFT.fullmatch(part)) and all(_ingredient(item, lift[2]) for item in _ITEM_LIST.split(lift[1])):
+            parts[i] = f'我现在能{lift[2]}{lift[1]}了'
+        elif re.match(r'改[成为]我?不[吃喝碰]', part) or i and re.match(r'不[吃喝]的是', part):
+            parts[i] = '我' + re.sub(r'^改[成为]我?', '', part)
+        elif i and '我' in first and not _OTHER.search(first) and re.match(r'(?:现在|如今|目前)?(?:不能|能|可以)[吃喝]', part):
+            parts[i] = '我' + part
+        elif ok := re.fullmatch(r'我(?:现在)?([吃喝])(.+?)没问题了', part):
+            parts[i] = f'我现在能{ok[1]}{ok[2]}了'
+    if parts:
+        yield '，'.join(parts)
+
+
+def _split_controls(text):
+    # A past statement ends at the present one. A temporary qualifier
+    # ("暂时改了，我现在…") still governs the following clause.
+    if re.match(r'(?:(?:以前|之前|过去)我|我(?:以前|之前|过去))', text):
+        text = re.sub(r'[，,]我(现在|如今|目前)(?!(?:能|可以)[吃喝]了)', r'，\1我', text)
+    for sentence in re.split(r'[，,](?=(?:现在|如今|目前)我(?!(?:能|可以)[吃喝]了)|(?:以后)?(?:别|不要)(?:再|主动)*提)', text):
         # Separate a preserved target or a fresh declaration from a deletion.
         if (re.search('[，,]', sentence) and not questions._QUOTE.search(sentence) and not _REPORTED_REQUEST.match(sentence)
                 and (_REVOKE.search(sentence) or _REMOVE.search(sentence) or _RELEASE.search(sentence))):
@@ -533,6 +636,14 @@ def _statements(text):
         yield sentence
 
 
+def _statements(text):
+    for raw in re.split(r'[。！!；;\n]', text):
+        if not raw:
+            continue
+        for sentence in _normalize(raw):
+            yield from _split_controls(sentence)
+
+
 def clears_diet(text):
     """A current, explicit reset takes effect before scanning the archive."""
     if _INDIRECT.search(text) or _NONFACT.search(text) or questions._QUOTE.search(text):
@@ -543,8 +654,47 @@ def clears_diet(text):
     return False
 
 
+@dataclass(frozen=True)
+class Fact:
+    """The last assertion for a food or a dish:attribute, in archive order."""
+    text: str
+    lifted: bool
+    previous: str = ''
+    usable: bool = True
+
+
+def _named_fields(sentence, keys):
+    """Match whole objects, including a dish immediately followed by its topping."""
+    terms = {part for key in keys for part in key.split(':')}
+    if not terms:
+        return set()
+    # First consume the longest non-overlapping span. Require both edges even
+    # if the longer object has never appeared in this account.
+    names = sorted(terms, key=len, reverse=True)
+    found = list(re.finditer('|'.join(map(re.escape, names)), sentence))
+    result = set()
+    for index, match in enumerate(found):
+        start = found[index - 1].end() if index else 0
+        end = found[index + 1].start() if index + 1 < len(found) else len(sentence)
+        left, right = sentence[start:match.start()], sentence[match.end():end]
+        if (left and re.search(r'[一-龥]$', left) and not re.search(
+                r'(?:[把将我吃喝加放撒碰沾忌对用的和与及]|关于|避开|吃惯|喝惯|记录|口味|忌口|偏好|'
+                r'删除|删掉|清除|撤销|取消|忘掉|忘记|抹掉|移除|参考|不喜欢|讨厌)$', left)):
+            continue
+        if right and re.match(r'[一-龥]', right) and not re.match(
+                r'[的那这我已要能不也都了和与及是]|以及|过敏|现在|以前|如今|目前|吃惯|喝惯|'
+                r'记录|口味|忌口|偏好|辣度|甜度|糖度|冰量|少|半|全|无|去|'
+                r'删除|删掉|清除|撤销|取消|忘掉|抹掉|停用|作废|失效|别', right):
+            continue
+        result.add(match[0])
+    return result
+
+
+_FACT_PREFIX = re.compile(r'^(?:请记住|记住|请记一下|请记下|以后记住|记一下|记住了)?(?:(?:我的忌口|我的口味)?[：:])?')
+
+
 class DietaryMemory:
-    def __init__(self, question, allowed):
+    def __init__(self, question, allowed, *, withdrawn_fields=None):
         self.allowed = allowed and allows(question) and not clears_diet(question)
         if _reassigned(question):
             self.allowed = False
@@ -552,20 +702,44 @@ class DietaryMemory:
         self.question = question
         self.filling = bool(_FILLING.search(question) or re.search(
             r'记得|记不记得|不吃什么|不吃哪些|忌口.{0,6}(?:是什么|有哪些|清单|分别)', question))
-        self.compare = bool(re.search(r'以前|之前|原来|过去', question) and re.search(r'现在|如今|后来', question))
-        self.corrections = {}
-        self._facts = {}
-        self.translating = set()
+        self.compare = bool(preference_recall(question) and re.search(r'以前|之前|原来|过去', question)
+                            and re.search(r'现在|如今|后来', question))
+        self._state = {}
+        self.withdrawn_fields = withdrawn_fields or {}
+        self.sequence = None
+        self.speakers = {}
         self.last_thread = {}
+        self.reported = {}
         self.done = False
 
+    @property
+    def _facts(self):
+        return {key: fact.text for key, fact in self._state.items() if fact.usable and not fact.lifted}
+
+    @property
+    def corrections(self):
+        if not self.compare:
+            return {}
+        return {key: f'已更正（原先「{fact.previous}」，后来「{fact.text}」）'
+                for key, fact in self._state.items() if fact.usable and fact.previous}
+
+    @property
+    def usage(self):
+        if not self.allowed:
+            return 'none'
+        return 'recall' if preference_recall(self.question) else 'silent'
+
     def _matches(self, key, question):
+        if not self.filling and '馅' in self._state[key].text:
+            return False
         base, scoped, _ = key.partition(':')
         if scoped and (temperature := _DRINK_TEMP.fullmatch(base)):
             # A temperature qualifies the beverage, not the weather or meal.
             wanted = '冰冷凉' if temperature[1] in '冰冷凉' else temperature[1]
             return any(m[1] in wanted for m in _SERVED.finditer(question))
-        return (not scoped or base in question
+        if not scoped:
+            return True
+        return (self._names_dish(base, question)
                 or base == '饮品' and _BEVERAGE.search(question)
                 or base == '咖啡' and re.search(r'拿铁|美式', question)
                 or base == '面条' and re.search(r'吃面|面馆', question)
@@ -573,19 +747,36 @@ class DietaryMemory:
                 or (not _CHOICE.search(question)
                     and re.search(r'记得|说过|以前|我的(?:饮食)?(?:忌口|口味)', question)))
 
+    def _names_dish(self, base, question):
+        # Strip longer dish names before trying their substrings.
+        for key in self._state:
+            other, sep, _ = key.partition(':')
+            if sep and other != base and base in other:
+                question = question.replace(other, ' ')
+        if len(base) == 1:
+            return re.search(r'(?:^|[喝吃点要来买煮冲做份杯碗壶的，,。])' + re.escape(base), question)
+        return base in question
+
     @property
     def active(self):
         if not _pair_recall(self.question):
             return {k: v for k, v in self._facts.items() if self._matches(k, self.question)}
         scope = _INGREDIENT_QUERY.search(self.question)
-        return {k: v for k, v in self._facts.items() if ':' in k
-                and (k.partition(':')[0].endswith(scope[1]) if scope else k.partition(':')[0] in self.question)}
+        if scope:
+            exact = any(k.startswith(scope[1] + ':') for k in self._state)
+            return {k: v for k, v in self._facts.items() if ':' in k
+                    and (k.startswith(scope[1] + ':') if exact else k.partition(':')[0].endswith(scope[1]))}
+        return {k: v for k, v in self._facts.items() if ':' in k and self._names_dish(k.partition(':')[0], self.question)}
 
     def preferences(self, prior_text=''):
         """Only the latest eligible local user turn can supply an omitted dish."""
         if not self.allowed:
             return []
         question = self.question
+        if self.usage == 'recall' and (target := re.search(r'我(?:现在|以前|平时)?(?:能|可以|不能|不)[吃喝]([一-龥]{1,8}?)了?[吗么]', question)):
+            if _ingredient(target[1]):
+                fact = self._state.get(target[1])
+                return [fact.text] if fact and fact.usable else []
         if _pair_recall(question):
             if level := _LEVEL_QUERY.search(question):
                 field = level[0].rstrip('度量')[-1]
@@ -600,9 +791,17 @@ class DietaryMemory:
         return [v for table in (self._facts, self.corrections)
                 for key, v in table.items() if self._matches(key, question)]
 
-    def observe(self, thread, text):
-        if not self.allowed:
-            return
+    def observe(self, thread, text, *, sequence=None):
+        """Advance a speaker once. Only owner statements can mutate the projection."""
+        if thread not in self.speakers:
+            self.speakers[thread] = advisory_routing.SpeakerState()
+        owner = self.speakers[thread].observe(text)
+        self._apply(thread, text if owner else '', sequence)
+        return owner
+
+    def _apply(self, thread, text, sequence):
+        self.sequence = sequence
+        reported = self.reported.pop(thread, '')
         # A reference to the prior message is thread-local and expires on
         # every user turn, even an unrelated one. Keep at most one owner per key.
         previous = {key for key, owner in self.last_thread.items() if owner == thread}
@@ -611,17 +810,22 @@ class DietaryMemory:
         recorded = set()
         if not _CANDIDATE.search(text):
             return
-        if feng_shui.STOP_TRANSLATION.search(text):
-            self.translating.discard(thread)
-        elif advisory_routing.ongoing_translation(text, [text]):
-            self.translating.add(thread)
-        if thread in self.translating or feng_shui.TRANSLATION.search(text):
+        if feng_shui.TRANSLATION.search(text):
             return
         # Only the surrounding request can authorize acting on a quotation.
         # A period inside the quoted source must not split a deletion request.
         outside = questions._QUOTE.sub('', text)
         if _INDIRECT.search(outside.replace('我的原话', '')) or _NONFACT.search(outside):
             return
+        if not questions._QUOTE.search(text):
+            # Only an explicit reversal can adopt another person's previous
+            # statement. The reference expires after one local user turn.
+            if (reported and re.search(r'说反|记反|弄反|不是', text)
+                    and re.search(r'(?:^|[，,。])(?:那|这|其实|而)?是我(?:本人|自己|的忌口|不[吃喝])?(?:[，,。！]|$)', text)):
+                text = '我' + reported + '。' + text
+            if other := re.fullmatch(rf'(.{{1,5}}?)({_PREDICATE})[。！!]*', text):
+                if _OTHER.search(other[1]) and not _TEMP.search(text):
+                    self.reported[thread] = other[2]
         statements = questions._QUOTE.sub(lambda m: m[0].replace('。',''), text)
         for sentence in _statements(statements):
             if not sentence:
@@ -640,7 +844,7 @@ class DietaryMemory:
                 # An unnamed singular reference can cross threads only if
                 # there is a single unambiguous restriction.
                 restrictions = {k for k, v in self._facts.items() if re.search(r'不|忌|过敏|讨厌', v)}
-                candidates = previous & restrictions or restrictions
+                candidates = (recorded or previous) & restrictions or restrictions
                 if len(candidates) == 1:
                     self._drop(candidates)
                 continue
@@ -657,18 +861,18 @@ class DietaryMemory:
                 sentence = request = '我' + restriction[1]
             denied = _DENY.search(request) or (request.startswith('不是') and questions._QUOTE.search(sentence))
             if denied or _reassigned(request):
-                self.revoke(sentence, previous)
+                self.revoke(sentence, recorded or previous)
                 continue
             if _KEEP.search(request) or (_SILENT.search(request) and not _REVOKE.search(request)):
                 continue
             if _RELEASE.search(request) and not _REVOKE.search(request):
                 if not (_OTHER.search(request) or _ONE_TURN.search(request)):
-                    self._drop({k for k in self._restrictions() if k in request})
+                    self._drop(self._restrictions() & _named_fields(request, self._state))
                 continue
             if _REVOKE.search(request) or _REMOVE.search(request):
                 if not _OTHER.search(request) and (not _ONE_TURN.search(request)
                                                    or re.search(r'删除|删掉|清除|忘掉|忘记', request)):
-                    self.revoke(sentence, previous)
+                    self.revoke(sentence, recorded or previous)
                 continue
             if quote := questions._QUOTE.search(sentence):
                 if not _QUOTED_OWNER.fullmatch(request):
@@ -702,7 +906,7 @@ class DietaryMemory:
             own = False
             parts = re.split(r'[,，]', sentence)
             for index, part in enumerate(parts):
-                clause = re.sub(r'^(?:请记住|记住|请记一下|请记下|以后记住|记一下|记住了)?(?:(?:我的忌口|我的口味)?[：:])?', '', part.strip())
+                clause = _FACT_PREFIX.sub('', part.strip())
                 if dish and (tail := _SEASON_TAIL.fullmatch(clause)) and _ingredient(tail[1], culinary_context=True):
                     key = dish + ':' + tail[1]
                     self.record(key, clause, False)
@@ -806,31 +1010,35 @@ class DietaryMemory:
         for key in recorded:
             self.last_thread[key] = thread
         self.last_thread = {key: owner for key, owner in self.last_thread.items()
-                            if key in self._facts or key in self.corrections}
+                            if key in self._state}
 
     def _restrictions(self):
-        return {k for k in self._facts.keys() | self.corrections.keys()
-                if _RESTRICTION.search(self._facts.get(k, '') + self.corrections.get(k, ''))}
+        return {key for key, fact in self._state.items() if _RESTRICTION.search(fact.text + fact.previous)}
 
     def revoke(self, sentence, previous=()):
-        keys = self._facts.keys() | self.corrections.keys()
+        keys = set(self._state)
+        mentioned = _named_fields(sentence, keys)
         dimension = re.search(r'[辣糖甜](?=度)|[冰盐油](?=量)|(?:微|少|半|低|无|全|去|不加)[糖冰辣盐油]', sentence)
         if dimension:
             field = dimension[0][-1]
             fields = ('甜', '糖') if field == '甜' else (field,)
-            self._drop({k for k in keys if k.partition(':')[2] in fields and k.partition(':')[0] in sentence})
+            self._drop({k for k in keys if k.partition(':')[2] in fields and k.partition(':')[0] in mentioned})
             return
         # Naming a dish and a topping narrows deletion to their intersection.
-        named = {k for k in keys if ':' in k and k.partition(':')[0] in sentence}
-        specific = {k for k in named if k.partition(':')[2] in sentence}
+        named = {k for k in keys if ':' in k and k.partition(':')[0] in mentioned}
+        specific = {k for k in named if k.partition(':')[2] in mentioned}
         if named:
             if specific or not re.search(r'(?:加|放|撒|不要)[一-龥]{1,5}(?:的|偏好|记录|删)', sentence):
                 self._drop(specific or named)
             return
-        targets = {key for key in keys if any(term in sentence for term in key.split(':'))}
+        targets = {key for key in keys if mentioned.intersection(key.split(':'))}
         if not targets and not questions._QUOTE.search(sentence):
             # A demonstrative after a named, absent fact is not a pointer
             # to the previous turn (which may hold an unrelated preference).
+            if assignment := _REASSIGN.search(sentence):
+                subject = re.split('[，,]', sentence[:assignment.start()])[-1].removesuffix('的')
+                if re.search(r'[吃喝碰]', subject) or _ingredient(subject):
+                    return
             ref = _PREVIOUS.search(sentence)
             if ref and re.fullmatch(r'[这那]一?[条项句]', ref[0]) and not _POINTER.fullmatch(sentence):
                 return
@@ -843,22 +1051,26 @@ class DietaryMemory:
                     targets = self._restrictions()
                 else:
                     targets = keys
-        self._drop(targets)
+        if _NO_USE.search(sentence) and not re.search(r'删|清除|忘掉|忘记|撤回|抹掉', sentence):
+            self._disable(self._state.keys() & targets)
+        else:
+            self._drop(targets)
+
+    def _disable(self, targets):
+        for key in targets:
+            self._state[key] = replace(self._state[key], usable=False)
 
     def _drop(self, targets):
         for key in targets:
-            self._facts.pop(key, None)
-            self.corrections.pop(key, None)
+            self._state.pop(key, None)
 
     def record(self, key, clause, lifted):
-        if not self.filling and ('馅' in clause or re.match(r'我吃(?:饺子|包子|馄饨).+吃', clause)):
+        if self.sequence is not None and self.sequence <= self.withdrawn_fields.get(key, -1):
             return
-        previous = self._facts.pop(key, None)
-        if self.compare and previous and previous != clause:
-            self.corrections[key] = f'已更正（原先「{previous}」，后来「{clause}」）'
-            if len(self.corrections) > 12:
-                self.corrections.pop(next(iter(self.corrections)))
-        if not lifted:
-            self._facts[key] = clause
-            if len(self._facts) > 12:
-                self._facts.pop(next(iter(self._facts)))
+        previous = self._state.pop(key, None)
+        old = ''
+        if previous and previous.usable:
+            old = previous.text if previous.text != clause else previous.previous
+        self._state[key] = Fact(clause, lifted, old)
+        if len(self._state) > 12:
+            self._state.pop(next(iter(self._state)))

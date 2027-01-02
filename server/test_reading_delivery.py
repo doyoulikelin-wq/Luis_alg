@@ -131,12 +131,52 @@ class ReadingDeliveryTests(unittest.TestCase):
         self.assertNotIn('detail', data['message'])
         app.expect('/gpt', '/gpt', '/gpt', '/gpt')
 
+    def test_verbatim_brief_and_copy_source_match_in_json_and_stream(self):
+        first = '先核对验收日期；2月初再确认回款; B组负责复核。'
+        detail = first + '\n\n' + REST
+        self.app.replies = [
+            loop.body(PERSONAL), loop.body({'answer': detail, 'source_ids': []}),
+            loop.body(PERSONAL), packet(first[:9]) + loop.text(detail[9:])]
+        saved = self.app.request(QUESTION, stream=False)['message']
+        visible, done = self.app.finish(self.app.request(QUESTION, client='two'))
+        self.assertEqual(visible, first)
+        for message in (saved, done['message']):
+            self.assertEqual((message['content'], message['detail']), (first, detail))
+            self.assertEqual(message['tianji_view'], dict(VIEW, summary=first, body=detail))
+        self.app.expect('/gpt', '/gpt', '/gpt', '/gpt')
+
+    def test_sent_brief_must_still_be_the_exact_standalone_opening(self):
+        first = '先把范围谈妥；3月再签。'
+        visible = []
+        delivery = turn_router.ReadingDelivery(visible.append, single_pass=True)
+        receive = delivery.begin()
+        receive(first + '\n\n' + NEXT + '。')
+        self.assertEqual(visible, [first])
+        for changed in (first.replace('；', '。') + '\n\n' + REST,
+                        first + '\n\n但如果对方改了条款，就先别签。' + REST):
+            with self.subTest(changed=changed), self.assertRaises(storage.Fault):
+                delivery.finish(QUESTION, changed)
+        self.assertEqual(visible, [first])
+
     def test_caveat_in_following_sentence_stays_with_verdict(self):
         verdict, condition = '可以接这个项目。', '但如果合同里没写回款时间，就先缓一缓。'
         detail = '\n\n'.join((verdict, condition, DETAIL))
         self.app.replies = [loop.body(PERSONAL), packet(verdict + '\n\n但') + loop.text(detail[len(verdict)+3:])]
         text, data = self.app.finish(self.app.request(QUESTION))
         self.assertEqual((text, data['message']['detail']), (verdict + condition, detail))
+        self.app.expect('/gpt', '/gpt')
+
+    def test_long_attached_condition_is_not_rewritten_or_dropped(self):
+        verdict = '可以接这个项目；3月再排期。'
+        condition = ('但如果对方没有把需求范围、付款节点、交付日期、质量验收、验收负责人、逾期责任'
+                     '和双方提出变更时应当采用的书面确认流程都写进合同，同时约定延期付款时由谁承担'
+                     '已经产生的成本，就先不要接这个项目。')
+        detail = verdict + '\n\n' + condition + '\n\n' + REST
+        self.app.replies = [loop.body(PERSONAL), loop.text(detail)]
+        text, data = self.app.finish(self.app.request(QUESTION))
+        self.assertEqual(text, '这段判断的条件不能省，请点「详细推演」看原文。')
+        self.assertEqual(data['message']['detail'], detail)
+        self.assertNotIn('summary', data['message']['tianji_view'])
         self.app.expect('/gpt', '/gpt')
 
     def test_detail_invitations_are_not_answers(self):

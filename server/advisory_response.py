@@ -461,30 +461,73 @@ _MISSING_LAYER = re.compile(
     rf'|(?:你的?)?({_LAYERS})(?:干支)?(?:这次|本轮|这轮|目前|现在)?{_ABSENT}')
 
 
-_NATAL_ASSERTION = re.compile(r'你的([年月日时]柱|日主|日干|日元)(?:是|为|[：:])([^。！!]{1,2})[。！!]?')
-_UNSUPPORTED_APOLOGY = re.compile(
-    r'(?:(?:抱歉|对不起|你说得对)[，,])?我?(?:刚才|之前|前面|上一轮|上次)我?(?:说|算|写|看|报|弄)错了')
+_NATAL_SLOT = {name: key for key, name in reading_context._POSITIONS.items()}
+_MASTER = ('日主', '日干', '日元')
+_FIELD = '|'.join((*_NATAL_SLOT, *_MASTER, *reading_context._PERIOD_LABELS.values()))
+_VALUE = rf'[{reading_context._STEMS}][{reading_context._BRANCHES}{reading_context._ELEMENTS}]?'
+_REQUEST = r'(?:请|麻烦|能不能)?你?(?:再?帮我)?(?:再|重新)?(?:核[对实]|复[核查]|校验|确认|确定)(?:一下|下|一遍)?'
+_TARGET = rf'(?P<owner>我(?:本人|自己)?的?|本人的?)?(?P<field>{_FIELD})(?:(?:是不是|是否为){_VALUE})?'
+_SINGLE_CHECK = (re.compile(_REQUEST + '[，,]?' + _TARGET), re.compile(_TARGET + '[，,]?' + _REQUEST))
+_PRIOR_FACT = re.compile(rf'(?:核对过了，)?你的({_FIELD})(?:是|为|[：:])({_VALUE})(?:，和上一答一致)?[。！!]?')
 
 
-def _confirmed_natal(question, prior, chart):
-    """Only a single, explicit self-check of the exact assertion in the prior reply."""
-    if chart.get('status') != 'ready' or not (claim := _NATAL_ASSERTION.fullmatch(prior.strip())):
+def _natal_facts(data, positions):
+    """Each checked slot has a preferred display value and equivalent spellings."""
+    pillars = data['chart_reading'].get('natal', {}).get('pillars', {})
+    recorded = positions.get('已知柱', {})
+    facts = {}
+    for label, slot in _NATAL_SLOT.items():
+        pillar = pillars.get(slot, {}).get('ganzhi')
+        if reading_context.valid_pillar(pillar) and recorded.get(label[0], recorded.get(label, pillar)) == pillar:
+            facts[label] = (pillar,)
+    if (data.get('saved_profile') or {}).get('hour_known') is False:
+        facts['时柱'] = ()
+    if '日柱' in facts:
+        stem = facts['日柱'][0][0]
+        full = stem + reading_context._ELEMENTS[reading_context._STEMS.index(stem) // 2]
+        facts.update(日主=(full, stem), 日元=(full, stem), 日干=(stem, full))
+    return facts
+
+
+def _fact_receipt(data, prior, periods, checks):
+    """Answer a closed, single-field check from this turn's chart, before generation."""
+    question = re.sub(r'\s+', '', data['question']).rstrip('吧吗呢。？！!?')
+    request = _SINGLE_CHECK[0].fullmatch(question) or _SINGLE_CHECK[1].fullmatch(question)
+    claim = _PRIOR_FACT.fullmatch(prior.strip())
+    if not request and not claim:
         return
-    label, value = claim.groups()
-    if not re.fullmatch(rf'(?:请|麻烦)?(?:帮我|你)?(?:再|重新)?(?:核对|核实|复查|校验|确认)(?:一下|下|一遍)?'
-                        rf'我(?:本人|自己)?的{label}[吧吗呢。？！!?]*', question.strip()):
+    positions = data.get('position_checks', {}).get('字位', {})
+    natal = _natal_facts(data, positions)
+    if claim and claim[2] in natal.get(claim[1], ()):
+        # CitedProse also preserves a quoted opening in an open-ended follow-up.
+        checks['confirmed_natal'] = claim.groups()
+    # An elliptical check can only inherit a single direct assertion, never
+    # the subject of a quoted, conditional or multiple-field answer.
+    if request:
+        label = request['field']
+    elif claim and re.fullmatch(_REQUEST, question):
+        label = claim[1]
+    else:
         return
-    slot = next((k for k, name in reading_context._POSITIONS.items() if label == name), 'day')
-    pillar = chart.get('natal', {}).get('pillars', {}).get(slot, {}).get('ganzhi')
-    if not reading_context.valid_pillar(pillar):
+    previous = claim[2] if claim and (claim[1] == label or claim[1] in _MASTER and label in _MASTER) else None
+    if request and not request['owner'] and not previous:
         return
-    expected = pillar
-    if not label.endswith('柱'):
-        expected = pillar[0]
-        if len(value) == 2:
-            expected += reading_context._ELEMENTS[reading_context._STEMS.index(expected) // 2]
-    if expected == value:
-        return label, value
+    if label in periods:
+        layer = positions.get('外来流层', {}).get(label, {})
+        if layer.get('柱', periods[label]) == periods[label]:
+            return f'本次核对的{label}是{periods[label]}。'
+        return
+    if label not in natal:
+        return
+    if not natal[label]:
+        return '出生时辰未确定，暂时无法核实时柱。'
+    value = natal[label][0]
+    if previous in natal[label]:
+        return f'核对过了，你的{label}是{value}，和上一答一致。'
+    if previous and (label in _MASTER and previous[-1] not in reading_context._BRANCHES
+                     or label in _NATAL_SLOT and reading_context.valid_pillar(previous)):
+        return f'上一答把你的{label}说成了{previous}，应更正为{value}。'
+    return f'核对过了，你的{label}是{value}。'
 
 
 def _review_claims(data, checks, emit):
@@ -502,23 +545,24 @@ def _review_claims(data, checks, emit):
         pillar = period.get('pillar', {}).get('ganzhi')
         if (name in reading_context._PERIOD_LABELS and period.get('status') == 'ready'
                 and name not in chart.get('unavailable_periods', ()) and not period.get('requested_period')
+                and not period.get('windows')
                 and not (name == 'luck' and chart.get('requested_other_luck')) and reading_context.valid_pillar(pillar)):
             known[reading_context._PERIOD_LABELS[name]] = pillar
 
     rows = feng_shui.current_thread(data.get('memory', {}))
     prior = rows[-1]['content'] if rows and rows[-1]['role'] == 'assistant' and rows[-1].get('is_current', True) else ''
-    confirmed = _confirmed_natal(question, prior, chart) if data['route'] == 'personal' and checks else None
-    if confirmed:
-        checks['confirmed_natal'] = confirmed
-    if confirmed or known or _READING_CONTEXT.search(prior):
+    receipt = None
+    if data['route'] == 'personal' and checks and chart.get('status') == 'ready':
+        receipt = _fact_receipt(data, prior, known, checks)
+    if receipt or known or _READING_CONTEXT.search(prior):
         verify = re.search(r'核实|重算|核对|复查|说错|算错|不对|有误|纠正|你确定|是不是错|你记错', question)
-        return _ClaimReview(known, prior, checks, emit, verify)
+        return _ClaimReview(known, prior, checks, emit, verify, receipt)
 
 
 class _ClaimReview:
     """Hold candidate sentences only. Ordinary text can stream from the first chunk."""
-    def __init__(self, known, prior, checks, emit, verify):
-        self.confirmed = (checks or {}).get('confirmed_natal')
+    def __init__(self, known, prior, checks, emit, verify, receipt):
+        self.receipt = receipt
         self.known, self.prior, self.checks = known, prior, checks
         self.emit, self.verify = emit, verify
         self.fallback = None
@@ -526,14 +570,8 @@ class _ClaimReview:
         self.inside = False
         self.shown = self.changed = False
 
-    def check(self, text, opening):
+    def check(self, text):
         line = text.rstrip().rstrip('。！!')
-        if opening and self.confirmed:
-            label, value = self.confirmed
-            if _UNSUPPORTED_APOLOGY.fullmatch(line):
-                return '核对过了，和上一答一致。'
-            if re.fullmatch(rf'(?:我)?(?:目前|现在|暂时)?(?:无法|不能|没法)(?:确认|核实)(?:你的)?{label}', line):
-                return f'你的{label}是{value}。'
         if self.known and (missing := _MISSING_LAYER.fullmatch(line)):
             labels = re.split('[、和及]', missing[1] or missing[2])
             if all(label in self.known for label in labels):
@@ -572,7 +610,7 @@ class _ClaimReview:
                         prefix.startswith(_EARLIER) or any(p.startswith(prefix) for p in _EARLIER))):
                     self.pending = piece
                     break
-                reviewed = self.check(start, not self.shown and not output) if len(start) <= 48 else start
+                reviewed = self.check(start) if len(start) <= 48 else start
                 if reviewed != start:
                     self.changed = True
                     piece = piece[:len(piece) - len(start)] + reviewed if reviewed else ''
@@ -626,6 +664,10 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
         system += ('\n账号已有生辰档案，本轮只传保存状态。不要推断用户没有填写、索要重填或要求上传排盘截图。'
                    '闲聊不主动提档案，解释术语时不从前文推算个人日期。')
     review = _review_claims(data, checks, on_delta)
+    if review and review.receipt:
+        if on_delta:
+            on_delta(review.receipt)
+        return review.receipt, []
     if review and on_delta:
         on_delta = review.feed
     # Use short turn-local handles for archive record identifiers. GX result
@@ -639,6 +681,40 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
         data = dict(data, quote_options=options)
     require_source = sources and bool(quotation_to_verify(data['question'])) and data['route']=='theory'
     missing_basis = '这处说法，我还没有找到能直接印证的篇章。'
+    import streaming
+
+    # One format repair for the whole write, including a restarted writer after
+    # a transport failover. Never start a second write after visible output.
+    scope = streaming._writer_scope.get()
+    retry = False
+    call = None
+
+    def write(rule, emit=None):
+        nonlocal call
+        previous = usage_meter.last_call()
+        try:
+            if emit is None:
+                return model_json(system + rule, data, 'answer')
+            return streaming.model_text(system + rule, data, 'answer', emit)
+        finally:
+            call = usage_meter.last_call()
+            if call is previous:
+                call = None
+            elif retry and call is not None:
+                call['format_retry'] = True
+
+    def invalid_format(error, *, repair=True):
+        nonlocal retry
+        error.model_issue = 'invalid_format'
+        usage_meter.record_issue(call, 'invalid_format', 'stop')
+        turn = streaming._turn.get()
+        if (not repair or retry or (scope and scope.get('answer_format_retry'))
+                or (turn and (turn.visible or not turn.allow_takeover))):
+            raise error
+        retry = True
+        if scope is not None:
+            scope['answer_format_retry'] = True
+
     result = None
     month = data.get('chart_reading',{}).get('periods',{}).get('month',{})
     if on_delta is None and any(row.get('solar_months') for row in month.get('windows',[month])):
@@ -647,27 +723,30 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
         on_delta = lambda chunk: None
     if on_delta is None:
         try:
-            result = model_json(system + JSON_REPLY + language_rule, data, 'answer')
+            result = write(JSON_REPLY + language_rule)
         except Fault as error:
-            if getattr(error, 'model_issue', None) in ('refusal', 'truncated'):
+            # Legacy chart writers can signal an unreadable response without a
+            # typed fault. Never recover a transport rejection or failed tool.
+            issue = getattr(error, 'model_issue', None)
+            chart_format = (error.code == 'model_response' and issue is None
+                            and data.get('chart_reading', {}).get('status') == 'ready')
+            if not (chart_format or (isinstance(error, InvalidJSONAnswer) and issue in (None, 'invalid_format'))):
                 raise
-            if not isinstance(error, InvalidJSONAnswer) and not (
-                    error.code == 'model_response' and data.get('chart_reading',{}).get('status') == 'ready'):
-                raise
-            # No text reached the client. Collect the normal text stream and
-            # apply the same citation and completeness checks as streaming iOS.
+            invalid_format(error)
+        else:
+            message = streaming.plain_text(result.get('answer')) if isinstance(result, dict) else None
+            ids = result.get('source_ids', []) if isinstance(result, dict) else []
+            if not isinstance(ids, list) or (sources and any(not isinstance(i, str) or i not in sources for i in ids)):
+                invalid_format(Fault(502, 'model_response', '模型返回的依据无法核对，请重试。'), repair=False)
+            if not isinstance(message, str) or not message.strip():
+                # A supplied, wrongly typed evidence-bearing answer stays a
+                # contract error. Never reinterpret the field as cited prose.
+                invalid_format(Fault(502, 'model_response', '模型答复不完整，请重试。'),
+                               repair=not sources or message is None or isinstance(message, str))
+        if retry:
+            result = None
             on_delta = lambda chunk: None
     if result is not None:
-        from streaming import plain_text
-        message, ids = result.get('answer'), result.get('source_ids', [])
-        if isinstance(message, str):
-            message = plain_text(message)
-        if not isinstance(message,str) or not message.strip() or not isinstance(ids,list):
-            usage_meter.record_issue(usage_meter.last_call(), 'invalid_format', 'stop')
-            raise Fault(502,'model_response','模型答复不完整，请重试。')
-        if sources and any(not isinstance(i,str) or i not in sources for i in ids):
-            usage_meter.record_issue(usage_meter.last_call(), 'invalid_format', 'stop')
-            raise Fault(502,'model_response','模型返回的依据无法核对，请重试。')
         if require_source and not ids:
             return missing_basis,[]
         if professional or checks:
@@ -676,14 +755,13 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
             message = prose.finish()
             ids = prose.citations(ids)
     else:
-        from streaming import PlainStream, model_text
         if not sources:
             if professional or checks:
                 prose = CitedProse({}, [], {}, on_delta, data['question'], checks=checks)
-                model_text(system + TEXT_REPLY + language_rule, data, 'answer', prose.feed)
+                write(TEXT_REPLY + language_rule, prose.feed)
                 message = prose.finish()
             else:
-                message = model_text(system + TEXT_REPLY + language_rule, data, 'answer', on_delta)
+                message = write(TEXT_REPLY + language_rule, on_delta)
             ids = []
         else:
             # Only IDs validated against this turn can authorize a quotation.
@@ -712,27 +790,19 @@ def compose(data, sources, on_delta, on_progress, *, model_json):
                         return
                     ids = parsed
                     prose = CitedProse(sources, ids, options, on_delta, data['question'], checks=checks)
-                    cleaner = PlainStream(prose.feed)
+                    cleaner = streaming.PlainStream(prose.feed)
                 if part and (ids or not require_source):
                     cleaner.feed(part)
             format_rule = '\n第一行仅写 JSON 数组，列出本次实际使用的 evidence 键（见本轮数据）；没有用到就写 []。换行后写展示给用户的中文正文。正文只用纯文本，禁用 **、*、#、反引号、> 等 Markdown 符号，不加来源编号、JSON 或代码块。'
             format_rule += ' 可用来源键为 '+json.dumps(list(sources),ensure_ascii=False)+'。引文占位符用于正文。'
             # A malformed first line has sent no prose. One retry can safely
             # correct it without replaying any text already shown in the app.
-            for attempt in range(2):
+            while ids is None:
                 header = ''
-                previous = usage_meter.last_call()
-                try:
-                    model_text(system + format_rule, data, 'answer', receive)
-                finally:
-                    call = usage_meter.last_call()
-                    if attempt and call is not None and call is not previous:
-                        call['format_retry'] = True
+                write(format_rule, receive)
                 if ids is not None:
                     break
-                usage_meter.record_issue(call, 'invalid_format', 'stop')
-                if attempt:
-                    raise Fault(502,'model_response','模型返回的依据无法核对，请重试。')
+                invalid_format(Fault(502, 'model_response', '模型返回的依据无法核对，请重试。'))
                 format_rule += ' 上次首行未通过核对，请从上面清单原样选键，第一行只输出其 JSON 数组。'
             if require_source and not ids:
                 on_delta(missing_basis)

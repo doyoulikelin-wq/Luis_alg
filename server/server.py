@@ -465,7 +465,9 @@ def save_turn(con, token, acct, thread, body, stream=None, request_ip=None):
                     with BACKGROUND_LOCK:
                         if BACKGROUND_TURNS.pop(turn_key, None) is None:
                             raise PeerClosed()
-            if stream is not None and not sent_mode and (route.local or detail):
+            # A deterministic answer can bypass both the model stream and
+            # the detail renderer. Give every new answer one first-text event.
+            if stream is not None and not sent_mode and text.strip():
                 # The quota and answer are now durable; a retry replays this exact result.
                 attempt=None
                 emit_delta(text)
@@ -912,9 +914,8 @@ class Handler(BaseHTTPRequestHandler):
         deletion=re.fullmatch(r'/conversations/('+ID+r')',path)
         if verb=='DELETE' and deletion:
             with con:
-                con.execute('BEGIN IMMEDIATE');db.authenticate(con,token);db.own_thread(con,acct,deletion[1])
-                con.execute('DELETE FROM conversations WHERE id=? AND account=?',(deletion[1],acct))
-                con.execute('INSERT INTO archive_versions VALUES(?,1) ON CONFLICT(account) DO UPDATE SET revision=revision+1',(acct,))
+                con.execute('BEGIN IMMEDIATE');db.authenticate(con,token)
+                db.delete_conversation(con,acct,deletion[1])
             return {'ok':True}
         cancel = re.fullmatch(r'/conversations/('+ID+r')/messages/('+CLIENT_ID+r')/cancel',path)
         if verb == 'POST' and cancel:
